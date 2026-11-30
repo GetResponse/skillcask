@@ -92,6 +92,8 @@ public struct TokensPreview: View {
             swatches(.selectionSoft, .diffAdded, .diffRemoved, .diffRisk, .diffInvisible)
             GroupHeading("Badge text")
             swatches(.badgeWarningText)
+            GroupHeading("Control text")
+            swatches(.controlErrorText)
         }
     }
 

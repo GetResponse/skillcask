@@ -66,6 +66,7 @@ colour always uses the `.text` variant; the dot colours are only for the 8 pt do
 | `diffAdded` / `diffRemoved` | `#E6F6EA` / `#FDE8E6` | `#1B3323` / `#3B1F1F` | Diff lines |
 | `diffRisk` / `diffInvisible` | `#FFF0C2` / `#F3E8FF` | `#3A2F10` / `#2E2444` | Risky pattern; invisible character |
 | `badgeWarningText` | `#3B2600` | `#3B2600` | Count on an amber badge (4.6:1) |
+| `controlErrorText` | `#C42B22` | `#FFBDB8` | Remove… on a bordered button (5.6:1 · 4.6:1 on its fill) |
 
 Type (`Font.Token.<name>`): SF Pro, except SF Mono for what the user meets verbatim in a repository
 (package names, versions, paths, file names, diff and transcript text). Nothing is under 11 pt.
@@ -97,6 +98,7 @@ The diff grid draws `monoSmall` on an 18 pt line, the Activity transcript on a 1
 | Badge (small) · button (small) · tab · search · mini progress | 18 (16) · 24 (22) · 22 · 26 · 3 |
 | Icons: toolbar · sidebar · inline | 13 · 16 · 12 |
 | Window min width · sidebar ideal / min · list ideal / min · detail min | 960 · 220 / 180 · 360 / 300 · 400 |
+| Window default (no saved frame) · min height | 1280×720 · 600 |
 | Sheets: Review Update · Add Skill (min · max) · Adopt · App Update | 960×700 · 900×660 · 1600×1100 · 592×340 · 680 wide |
 | Settings width · label column · env remove column · env row | 600 · 200 · 40 · 28 |
 
@@ -107,7 +109,10 @@ Code comments cite these by number.
 - **G4** `selectionSoft` and the four diff colours were literal values on the boards; they are
   tokens.
 - **G5** White on the system accent (selected rows, pills, badges) is `Color.white`, not a token;
-  the amber badge's dark count text is the one extra token, `badgeWarningText`.
+  the amber badge's dark count text is the one extra token, `badgeWarningText`. The destructive
+  title of a system bordered button (Remove…) has a token of its own as well, `controlErrorText`:
+  the button's dark fill (`#565656`) is lighter than every surface token, and `statusErrorText` is
+  2.9:1 on it.
 - **G9** The column ideals sum to 980 with a fixed detail minimum of 400 (the boards drew 420), so
   at the 960 pt minimum width the list gives first; the user can narrow either column to its
   minimum.
@@ -212,6 +217,16 @@ Code comments cite these by number.
   own refresh was superseded or failed) no count is stated: the summary reads `Added skills to api`.
   The run's headline names no version. With an older CLI the list keeps one selection, the first
   newly selected row in list order.
+- **G20** Text on the selected row's accent in the sidebar and the Review Update file list (no board):
+  white for the name, the subtitle, the glyph, the file's path and its diff counts, since no grey or
+  status colour reads on that fill (measured 1.1:1 to 2.7:1); the file's dot keeps its colour inside
+  the skill row's white ring. The sidebar's subtitle is opaque white, not the skill row's 82 %: on
+  the system blue that is 3.1:1 (light) and 3.9:1 (dark) against 3.9:1 and 5.0:1. A row is on the
+  accent when it is the selection of the list that has the keyboard, in the key window: the list
+  tells its rows (`@FocusState`), because `backgroundProminence` was observed to stay `.standard` on
+  such a row (macOS 27). The grey fill of a list without the keyboard keeps the normal colours.
+  `SkillRow` and Add Skill's `ResultRow` use another condition (selected in an active window,
+  whichever list has the keyboard) and are not changed here.
 - The toast's shadow (`0 8pt 24pt`, black at 0.16 light / 0.5 dark) lives in `Toast.Shadow`; no
   shadow token exists yet. Cards never have a shadow.
 
@@ -331,6 +346,12 @@ them by number; the numbers have gaps.
   zero width, where vertically fixed text wraps a letter per line and pushes every column out of the
   window. The inset (the U1 card and Open Folder…) also has the column's minimum width, so a fixed text
   there is measured at 180 pt. A single-line `.fixedSize()` label, such as a card header's, is fine.
+- The detail column lays out at its 400 pt minimum (the `narrow…` renders of P2-6, P3-1, P3-3 and
+  P3-7): a row of fixed columns beside a wrapping one is a layout that moves cells under the others
+  when they do not fit (`VersionRows`, `AgentLines`), not a `Grid`, which gives the wrapping cell no
+  width and runs past the column. The header's actions sit beside the name while both fit and under
+  it otherwise (`DetailHeaderRow`); a name wider than the column is cut on one line. Such a layout
+  never reports or places anything wider than it is offered.
 - A switch between layouts by width keeps the views: one layout that places the same views (the
   Overview's `CardRows`, one or two columns), not `if` branches that rebuild them and lose their state
   (an open disclosure) at the break.

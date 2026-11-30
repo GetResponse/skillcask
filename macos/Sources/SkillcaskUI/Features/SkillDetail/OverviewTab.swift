@@ -29,6 +29,7 @@ struct OverviewTab: View {
     var onEmptyClick: () -> Void = {}
 
     @Environment(\.openURL) private var openURL
+    @Environment(\.displayScale) private var displayScale
 
     /// The board's `.kv` label column, `grid-template-columns: 150px minmax(0,1fr)`.
     static let labelWidth: CGFloat = 150
@@ -179,30 +180,34 @@ struct OverviewTab: View {
     /// one in the warning colour; the remedy hint below in caption.
     private func agentLines(_ reach: AgentReach) -> some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
-            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Spacing.m, verticalSpacing: Spacing.xs) {
+            // Not a `Grid`: in the detail column at the window's minimum width it cut all three cells
+            // (`Claude…  .cl…ills  link…`). `AgentLines` puts the directory under the name there.
+            AgentLines(spacing: Spacing.m, rowSpacing: Spacing.xs, displayScale: displayScale) {
                 ForEach(reach.links) { link in
-                    GridRow {
-                        Text(AgentCopy.name(link.target))
-                            .font(Font.Token.body)
-                            .foregroundStyle(Color.textPrimary)
-                            .lineLimit(1)
-                        Text(link.target.shownPath)
-                            .font(Font.Token.mono)
-                            .foregroundStyle(Color.textSecondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        HStack(spacing: Spacing.xs) {
-                            if link.state.isProblem {
-                                Image(systemName: SkillRow.findingsSymbol)
-                                    .accessibilityHidden(true)
-                            }
-                            Text(AgentCopy.state(link.state, readsStore: link.target.directory == nil))
-                        }
-                        .font(link.state.isProblem ? Font.Token.calloutMedium : Font.Token.callout)
-                        .foregroundStyle(agentStateColor(link.state))
+                    let state = AgentCopy.state(link.state, readsStore: link.target.directory == nil)
+                    // One element per agent for VoiceOver, as the grid's row was: the name speaks for the three.
+                    Text(AgentCopy.name(link.target))
+                        .font(Font.Token.body)
+                        .foregroundStyle(Color.textPrimary)
                         .lineLimit(1)
+                        .accessibilityLabel(
+                            [AgentCopy.name(link.target), link.target.shownPath, state].joined(separator: ", "))
+                    Text(link.target.shownPath)
+                        .font(Font.Token.mono)
+                        .foregroundStyle(Color.textSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .accessibilityHidden(true)
+                    HStack(spacing: Spacing.xs) {
+                        if link.state.isProblem {
+                            Image(systemName: SkillRow.findingsSymbol)
+                        }
+                        Text(state)
                     }
-                    .accessibilityElement(children: .combine)
+                    .font(link.state.isProblem ? Font.Token.calloutMedium : Font.Token.callout)
+                    .foregroundStyle(agentStateColor(link.state))
+                    .lineLimit(1)
+                    .accessibilityHidden(true)
                 }
             }
             if let hint = AgentCopy.hint(reach) {

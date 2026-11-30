@@ -14,6 +14,12 @@ import SwiftUI
 public struct MainWindow: View {
     /// The window's minimum height; the boards are 800 tall, 600 keeps the Overview grid readable.
     public static let minHeight: CGFloat = 600
+    /// The size of a window opened with no saved frame (the scene's `defaultSize`; the window's frame came out at
+    /// exactly this, the toolbar inside it): the boards' 1280 pt width, where the detail column has room for its
+    /// header and the Versions tab's columns, and a height that fits a 13-inch display at its default resolution
+    /// above the Dock. A saved frame wins over it, the minimum size included: only a first launch, or a new window
+    /// with nothing saved, opens at it.
+    public static let defaultSize = CGSize(width: 1280, height: 720)
     /// The scene's id, so Settings and the app menu can open the window when none is open; SwiftUI starts its
     /// windows' identifiers with it (`Workspace.isMainScene`).
     public nonisolated static let sceneID = "main"

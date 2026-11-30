@@ -11,31 +11,40 @@ import SwiftUI
 /// (`AppStore.open(dropped:)`). Until the CLI answers (Flow-F1 step 0) the rows are dimmed and cannot be selected.
 struct SidebarView: View {
     @Environment(AppStore.self) private var app
+    /// The list has the keyboard: its selection is then drawn on the accent, and that row turns white (`ScopeRow`).
+    @FocusState private var hasKeyboard: Bool
 
     var body: some View {
         @Bindable var app = app
         List(selection: $app.selectedScope) {
             Section(ShellCopy.personal) {
-                ScopeRow(item: personal, attention: app.attention(for: .personal))
-                    .tag(Scope.personal)
-                    .modifier(Locating(isLocating: !app.isReady))
+                ScopeRow(
+                    item: personal, attention: app.attention(for: .personal),
+                    isEmphasized: isEmphasized(.personal)
+                )
+                .tag(Scope.personal)
+                .modifier(Locating(isLocating: !app.isReady))
             }
             Section(ShellCopy.projects) {
                 if SidebarHint.isShown(projects: app.projects) {
                     hint
                 } else {
                     ForEach(app.projects) { item in
-                        ScopeRow(item: item, attention: app.attention(for: item.scope))
-                            .tag(item.scope)
-                            .modifier(Locating(isLocating: !app.isReady))
-                            .contextMenu {
-                                Button(ShellCopy.removeFromSidebar) { app.removeFromSidebar(item.scope) }
-                            }
+                        ScopeRow(
+                            item: item, attention: app.attention(for: item.scope),
+                            isEmphasized: isEmphasized(item.scope)
+                        )
+                        .tag(item.scope)
+                        .modifier(Locating(isLocating: !app.isReady))
+                        .contextMenu {
+                            Button(ShellCopy.removeFromSidebar) { app.removeFromSidebar(item.scope) }
+                        }
                     }
                 }
             }
         }
         .listStyle(.sidebar)
+        .focused($hasKeyboard)
         .accessibilityLabel(ShellCopy.scopesLabel)
         // The inset is outside the `List`: the split view was observed (macOS 26 and 27) to take the sidebar's minimum
         // height from it measured at zero width, where any vertically fixed text wraps a letter per line and pushes
@@ -45,6 +54,11 @@ struct SidebarView: View {
     }
 
     // MARK: - Derived
+
+    /// `scope` is the selection while the list has the keyboard.
+    private func isEmphasized(_ scope: Scope) -> Bool {
+        hasKeyboard && app.selectedScope == scope
+    }
 
     private var personal: AppStore.ScopeItem {
         app.item(for: .personal) ?? AppStore.ScopeItem(scope: .personal, name: ShellCopy.personalScope, subtitle: nil)

@@ -9,7 +9,10 @@ extension PreviewRegistry {
     /// The state line states `status.state` (`DetailHeader.stateHealth`), so `project` and
     /// `notManagedUnknown` read "Project skill" / "Not managed" although their fixtures carry findings.
     /// `projectClean` is my-notes without findings and renders the same line. `notManaged` (caveman in the api
-    /// project) is a planned shape: 0.9.4 reports not managed skills in the personal scope only.
+    /// project) is a planned shape: 0.9.4 reports not managed skills in the personal scope only. `narrow` is the
+    /// header at `Size.detailMinWidth` with the longest name of the fixtures, cut on one line beside Remove…;
+    /// `narrowUpdate` is review-pr there, whose name and two buttons do not fit one row: the buttons go under
+    /// the name with their titles whole.
     static let detailHeader: [Entry] = [
         Entry(id: "P2-6", state: "update", size: CGSize(width: 600, height: 260)) {
             AnyView(DetailHeaderSample(entry: DesignFixtures.pdf))
@@ -41,6 +44,12 @@ extension PreviewRegistry {
         Entry(id: "P2-6", state: "offline", size: CGSize(width: 600, height: 200)) {
             AnyView(
                 DetailHeaderSample(entry: DesignFixtures.entry("pdf", in: DesignFixtures.apiOffline), offline: true))
+        },
+        Entry(id: "P2-6", state: "narrow", size: CGSize(width: Size.detailMinWidth, height: 260)) {
+            AnyView(DetailHeaderSample(entry: DesignFixtures.jiraCommunication))
+        },
+        Entry(id: "P2-6", state: "narrowUpdate", size: CGSize(width: Size.detailMinWidth, height: 260)) {
+            AnyView(DetailHeaderSample(entry: DesignFixtures.reviewPr))
         },
     ]
 }

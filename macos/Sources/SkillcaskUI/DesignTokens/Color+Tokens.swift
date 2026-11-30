@@ -112,6 +112,13 @@ extension Color {
     /// badge fill takes white text.
     public static let badgeWarningText = Token.badgeWarningText.color
 
+    // MARK: - Control text
+
+    /// `control.error.text`: a destructive title on a system bordered button (the detail header's Remove…). The
+    /// button's dark fill is lighter than any surface token, where `statusErrorText` measured 2.9:1; this is
+    /// 4.6:1 on it. The light value is `statusErrorText`'s (5.6:1 on the light fill). No board names it.
+    public static let controlErrorText = Token.controlErrorText.color
+
     // MARK: - Severity
 
     /// The dot colour of a severity: the only use of the `.dot` tokens besides badge fills.
@@ -191,9 +198,10 @@ extension Color {
         case diffRisk
         case diffInvisible
         case badgeWarningText
+        case controlErrorText
 
         /// The CSS custom property every screen board uses for this token (`badgeWarningText` has none: the boards
-        /// inline its hex, so the name here is the proposed one).
+        /// inline its hex, so the name here is the proposed one; `controlErrorText` is on no board, likewise).
         public var cssVariable: String { spec.css }
         /// The light-appearance hex, character-exact from the board (`#RRGGBB`).
         public var lightHex: String { spec.light }
@@ -245,6 +253,7 @@ extension Color {
             case .diffRisk: Spec("--diff-risk", "#FFF0C2", "#3A2F10", "Diff line with a risky pattern")
             case .diffInvisible: Spec("--diff-inv", "#F3E8FF", "#2E2444", "Diff line with an invisible character")
             case .badgeWarningText: Spec("--badge-warn-t", "#3B2600", "#3B2600", "Count on an amber badge")
+            case .controlErrorText: Spec("--ctrl-err-t", "#C42B22", "#FFBDB8", "Remove… on a bordered button")
             }
         }
     }

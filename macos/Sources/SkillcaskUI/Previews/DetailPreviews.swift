@@ -34,6 +34,10 @@ extension PreviewRegistry {
         entry("agentsStoreLink") {
             DetailSample(entry: DesignFixtures.agentsNotes, info: nil, snapshot: DesignFixtures.agents)
         },
+        // The column at `Size.detailMinWidth`: the directory under the name, a long state whole, the name cut.
+        entry("narrowStoreLink", width: Size.detailMinWidth) {
+            DetailSample(entry: DesignFixtures.agentsNotes, info: nil, snapshot: DesignFixtures.agents)
+        },
         entry("agentsNotInstalled") {
             DetailSample(entry: DesignFixtures.agentsJiraSyntax, info: nil, snapshot: DesignFixtures.agents)
         },
@@ -48,8 +52,10 @@ extension PreviewRegistry {
         },
     ]
 
-    private static func entry(_ state: String, _ make: @escaping @MainActor @Sendable () -> DetailSample) -> Entry {
-        Entry(id: "P3-3", state: state, size: CGSize(width: 720, height: 800)) { AnyView(make()) }
+    private static func entry(
+        _ state: String, width: CGFloat = 720, _ make: @escaping @MainActor @Sendable () -> DetailSample
+    ) -> Entry {
+        Entry(id: "P3-3", state: state, size: CGSize(width: width, height: 800)) { AnyView(make()) }
     }
 }
 

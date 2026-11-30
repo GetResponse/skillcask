@@ -33,6 +33,7 @@ struct SkillcaskApp: App {
                     app: stores.app, runner: stores.runner, settings: stores.settings, client: stores.client,
                     updates: stores.updates)
         }
+        .defaultSize(MainWindow.defaultSize)
         .commands { SkillcaskCommands(updates: stores.updates) }
         // S14: the system Settings window, ⌘, from the app menu.
         Settings {
