@@ -426,7 +426,8 @@ import Testing
         let words = ActivityDrawerHostTests.texts(in: host)
         let states = words.filter { $0.contains("store link broken") }.count
         #expect(states == Self.brokenStore.links.count, "the tab reads: \(words)")
-        #expect(words.contains { $0.contains(".claude/skills") }, "the tab reads: \(words)")
+        // Without the leading dot: text recognition read it as a bullet on a CI runner.
+        #expect(words.contains { $0.contains("claude/skills") }, "the tab reads: \(words)")
     }
 
     // MARK: - Window
