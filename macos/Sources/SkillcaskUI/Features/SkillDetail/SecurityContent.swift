@@ -124,7 +124,7 @@ struct SecurityContent: Hashable {
     /// The restore replaces edited files of at least one skill (its confirmation is destructive); when every
     /// restored skill is only missing, no edit is lost.
     var restoreReplacesFiles: Bool {
-        restores.contains { $0.reason == .changed }
+        RestoreConfirmation.replacesFiles(restores)
     }
 
     /// Whether a group is about the folder differing from the lock (rule `modified`).

@@ -1,0 +1,297 @@
+import AppKit
+import Foundation
+import SkillcaskCore
+import SkillcaskDomain
+import SwiftUI
+import Testing
+
+@testable import SkillcaskUI
+
+/// The detail's Sync and Repair as AppKit draws them, pressed in a window on screen: a click starts the run the
+/// toolbar and the Scope menu start (`ActionRunner.start`), with the same command and the same Activity record; a
+/// Sync that would touch more than its skill opens the Security tab's confirmation and runs only from its yes; a
+/// run in flight, in any scope, leaves the click without effect; a healthy skill has no such button.
+@Suite(.serialized) @MainActor struct DetailFixHostTests {
+    let scope = Scope.project(URL(fileURLWithPath: "/tmp/detail-fix"))
+    let other = Scope.project(URL(fileURLWithPath: "/tmp/detail-fix-other"))
+    let capabilities = Capabilities(version: Capabilities.minimum)
+    static let size = NSSize(width: 720, height: 600)
+    static let mutations: Set<Invocation.Command> = [
+        .install(frozen: false), .install(frozen: true), .doctor(fix: true),
+    ]
+
+    /// A scope store over `snapshot` and its own fake CLI, scripted for one Sync and one Repair.
+    func scripted(
+        _ snapshot: ScopeSnapshot, selecting skill: SkillEntry.ID?
+    ) async -> (store: ScopeStore, client: FakeCLIClient) {
+        let client = FakeCLIClient()
+        await client.lines(.install(frozen: false), in: scope, ["installed jira-syntax (netresearch/x 4.3.0)"])
+        await client.json(.doctor(fix: true), in: scope, ScopeStoreTests.cleanDoctor)
+        let store = ScopeStore(scope: scope, client: client, capabilities: capabilities) { _ in SkillText.parse("") }
+        store.preload(snapshot: snapshot, selection: skill, detail: SkillDetail(info: nil))
+        return (store, client)
+    }
+
+    /// The detail of `store`'s selection in a borderless window, on screen without taking focus (an offscreen
+    /// window gets no click). The caller closes the window.
+    func host(_ store: ScopeStore, _ runner: ActionRunner) -> (window: NSWindow, view: NSView) {
+        _ = NSApplication.shared
+        let app = Boot.fixtures().app
+        let view = NSHostingView(
+            rootView: SkillDetailView(store: store).environment(runner).environment(app)
+                .frame(width: Self.size.width, height: Self.size.height))
+        view.frame = NSRect(origin: .zero, size: Self.size)
+        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = view
+        // Closed by the test, released by ARC: AppKit's release on close would free it a second time.
+        window.isReleasedWhenClosed = false
+        window.orderFrontRegardless()
+        ActivityDrawerHostTests.settle(window, view)
+        return (window, view)
+    }
+
+    /// The middle of the header button titled `title`, in window coordinates, read back from the pixels. Only the
+    /// header's top 120 pt count, so the same word in the Overview's hint is not taken for the button.
+    static func button(_ title: String, in view: NSView) -> CGPoint? {
+        guard let box = OverviewLayoutCostTests.box(of: title, in: view), box.minY > view.bounds.height - 120 else {
+            return nil
+        }
+        return CGPoint(x: box.midX, y: box.midY)
+    }
+
+    /// How the header button titled `title` is drawn: the mean sRGB components (0...1) of its title's box grown by
+    /// 4 pt, so both the title and the fill around it count.
+    static func look(of title: String, in view: NSView) -> [CGFloat]? {
+        guard let box = OverviewLayoutCostTests.box(of: title, in: view),
+            let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+        else { return nil }
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        let scale = CGFloat(bitmap.pixelsWide) / view.bounds.width
+        let area = box.insetBy(dx: -4, dy: -4)
+        var sum: [CGFloat] = [0, 0, 0]
+        var count: CGFloat = 0
+        for x in stride(from: Int(area.minX * scale), to: Int(area.maxX * scale), by: 1) {
+            for y in stride(from: Int(area.minY * scale), to: Int(area.maxY * scale), by: 1) {
+                // The bitmap counts rows from the top, the box from the bottom.
+                guard let color = bitmap.colorAt(x: x, y: bitmap.pixelsHigh - 1 - y)?.usingColorSpace(.sRGB) else {
+                    continue
+                }
+                sum[0] += color.redComponent
+                sum[1] += color.greenComponent
+                sum[2] += color.blueComponent
+                count += 1
+            }
+        }
+        return count > 0 ? sum.map { $0 / count } : nil
+    }
+
+    /// One click on the header button titled `title`, then a few turns for what it starts.
+    static func press(_ title: String, in window: NSWindow, _ view: NSView) throws {
+        let point = try #require(button(title, in: view), "the header draws no \(title) button")
+        OverviewLayoutCostTests.click(window, at: point)
+        ActivityDrawerHostTests.settle(window, view)
+    }
+
+    /// Waits, at most about 10 s, for `runner` to have recorded `count` runs and to be idle.
+    static func finished(_ count: Int, _ runner: ActionRunner) async -> Bool {
+        for _ in 0..<400 where runner.activity.count < count || runner.isRunning {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        return runner.activity.count >= count && !runner.isRunning
+    }
+
+    /// A few turns of the run loop and the main actor: time for a run that must not start to start.
+    static func idle(_ window: NSWindow, _ view: NSView) async {
+        for _ in 0..<5 {
+            ActivityDrawerHostTests.settle(window, view)
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    /// The texts and the buttons of the confirmation attached to `window`, nil when none is.
+    static func confirmation(of window: NSWindow) -> (texts: [String], buttons: [NSButton])? {
+        guard let sheet = window.attachedSheet, let root = sheet.contentView else { return nil }
+        var texts: [String] = []
+        var buttons: [NSButton] = []
+        func walk(_ view: NSView) {
+            if let button = view as? NSButton {
+                buttons.append(button)
+            } else if let field = view as? NSTextField {
+                texts.append(field.stringValue)
+            }
+            view.subviews.forEach(walk)
+        }
+        walk(root)
+        return (texts, buttons)
+    }
+
+    /// What a run leaves that the user and the CLI see: its Activity record, without its id and times.
+    struct Record: Equatable {
+        let title: String
+        let headline: String
+        let command: String
+        let isMutation: Bool
+        let transcript: [OutputLine]
+        let scope: Scope
+
+        init(_ entry: ActionRunner.ActivityEntry) {
+            title = entry.title
+            headline = entry.headline
+            command = entry.command
+            isMutation = entry.isMutation
+            transcript = entry.transcript
+            scope = entry.scope
+        }
+    }
+
+    /// What `action` leaves when the toolbar or the Scope menu starts it: `runner.start(action, in: store)`.
+    func toolbarRun(_ action: ActionRunner.Action, _ snapshot: ScopeSnapshot) async throws -> Record {
+        let (store, client) = await scripted(snapshot, selecting: nil)
+        let runner = ActionRunner(queue: MutationQueue())
+        runner.start(action, in: store)
+        #expect(await Self.finished(1, runner))
+        #expect(await client.commands.filter(Self.mutations.contains).count == 1)
+        return Record(try #require(runner.activity.first))
+    }
+
+    // MARK: - A click runs
+
+    @Test(
+        .timeLimit(.minutes(1)),
+        arguments: [
+            ("jira-syntax", "Sync", ActionRunner.Action.sync, Invocation.Command.install(frozen: false)),
+            ("review-notes", "Repair", .repair, .doctor(fix: true)),
+            ("notes", "Repair", .repair, .doctor(fix: true)),
+        ])
+    func aClickStartsTheToolbarsRun(
+        skill: String, title: String, action: ActionRunner.Action, command: Invocation.Command
+    ) async throws {
+        let toolbar = try await toolbarRun(action, DetailFixTests.alone)
+        let (store, client) = await scripted(DetailFixTests.alone, selecting: skill)
+        let runner = ActionRunner(queue: MutationQueue())
+        let (window, view) = host(store, runner)
+        defer { window.close() }
+        try Self.press(title, in: window, view)
+        #expect(window.attachedSheet == nil, "nothing else is touched, so nothing is asked")
+        #expect(await Self.finished(1, runner), "the click started no run")
+        let entry = try #require(runner.activity.first)
+        #expect(Record(entry) == toolbar)
+        #expect(await client.commands.filter(Self.mutations.contains) == [command])
+        #expect(runner.activity.count == 1)
+    }
+
+    // MARK: - A click asks
+
+    /// The agents fixture holds a package row that is not in skills.toml, so Sync would rewrite the lock.
+    func asked() async throws -> (NSWindow, NSView, ActionRunner, FakeCLIClient) {
+        let (store, client) = await scripted(DesignFixtures.agents, selecting: "jira-syntax")
+        let runner = ActionRunner(queue: MutationQueue())
+        let (window, view) = host(store, runner)
+        try Self.press("Sync", in: window, view)
+        await Self.idle(window, view)
+        return (window, view, runner, client)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func syncAsksBeforeItTouchesMoreThanItsSkill() async throws {
+        let toolbar = try await toolbarRun(.sync, DesignFixtures.agents)
+        let (window, view, runner, client) = try await asked()
+        defer { window.close() }
+        let confirmation = try #require(Self.confirmation(of: window), "the click opened no confirmation")
+        #expect(await client.commands.filter(Self.mutations.contains).isEmpty, "nothing runs before the yes")
+        #expect(runner.activity.isEmpty && !runner.isRunning)
+        #expect(confirmation.texts.contains("Install jira-syntax from the lock?"))
+        #expect(
+            confirmation.texts.contains(
+                "Installs the version skills.lock pins.\n\nSync also resolves skills.toml and updates skills.lock."),
+            "\(confirmation.texts)")
+        #expect(Set(confirmation.buttons.map(\.title)) == ["Install", "Cancel"])
+
+        try #require(confirmation.buttons.first { $0.title == "Install" }).performClick(nil)
+        ActivityDrawerHostTests.settle(window, view)
+        #expect(await Self.finished(1, runner), "the yes started no run")
+        let entry = try #require(runner.activity.first)
+        #expect(Record(entry) == toolbar)
+        #expect(await client.commands.filter(Self.mutations.contains) == [.install(frozen: false)])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func cancellingTheQuestionRunsNothing() async throws {
+        let (window, view, runner, client) = try await asked()
+        defer { window.close() }
+        let confirmation = try #require(Self.confirmation(of: window), "the click opened no confirmation")
+        try #require(confirmation.buttons.first { $0.title == "Cancel" }).performClick(nil)
+        await Self.idle(window, view)
+        #expect(window.attachedSheet == nil)
+        #expect(await client.commands.filter(Self.mutations.contains).isEmpty)
+        #expect(runner.activity.isEmpty && !runner.isRunning)
+    }
+
+    // MARK: - A click does nothing
+
+    /// One run at a time in the whole app: a run in another scope disables the button here too.
+    @Test(.timeLimit(.minutes(1)), arguments: ["jira-syntax", "notes"])
+    func aRunInAnyScopeDisablesTheButton(skill: String) async throws {
+        let (store, client) = await scripted(DetailFixTests.alone, selecting: skill)
+        let runner = ActionRunner(queue: MutationQueue())
+        runner.preloadRunning(title: ActionCopy.checking, in: other)
+        let entry = try #require(store.selectedEntry)
+        let header = SkillDetailView.header(for: entry, store: store, runner: runner, tab: .constant(.overview)) { _ in
+        }
+        let fix = try #require(header.fix)
+        #expect(!fix.isEnabled)
+
+        let (window, view) = host(store, runner)
+        defer { window.close() }
+        // The runner would refuse the run anyway, so the button is also looked at: drawn dimmed, not as the idle one.
+        let (idleWindow, idleView) = host(store, ActionRunner(queue: MutationQueue()))
+        defer { idleWindow.close() }
+        let dimmed = try #require(Self.look(of: fix.title, in: view))
+        let idle = try #require(Self.look(of: fix.title, in: idleView))
+        let distance = zip(dimmed, idle).map { abs($0 - $1) }.max() ?? 0
+        #expect(distance > 0.05, "the button of a busy app is drawn as the idle one: \(dimmed) vs \(idle)")
+
+        try Self.press(fix.title, in: window, view)
+        await Self.idle(window, view)
+        #expect(window.attachedSheet == nil)
+        #expect(await client.commands.filter(Self.mutations.contains).isEmpty)
+        #expect(runner.activity.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aHealthySkillHasNoFixButton() async {
+        let (store, _) = await scripted(DesignFixtures.agents, selecting: "handy-notes")
+        let (window, view) = host(store, ActionRunner(queue: MutationQueue()))
+        defer { window.close() }
+        #expect(Self.button("Sync", in: view) == nil)
+        #expect(Self.button("Repair", in: view) == nil)
+    }
+
+    // MARK: - What the header hands the button
+
+    /// The help (a tooltip, which these tests do not read back from the window) and the question, as the header
+    /// built by `SkillDetailView` holds them.
+    @Test func theHeaderSaysItsScope() async throws {
+        let runner = ActionRunner(queue: MutationQueue())
+        func fix(_ snapshot: ScopeSnapshot, _ skill: String) async throws -> DetailHeader.Fix {
+            let (store, _) = await scripted(snapshot, selecting: skill)
+            let entry = try #require(store.selectedEntry)
+            let header = SkillDetailView.header(
+                for: entry, store: store, runner: runner, tab: .constant(.overview)
+            ) { _ in }
+            return try #require(header.fix)
+        }
+        let alone = try await fix(DetailFixTests.alone, "jira-syntax")
+        #expect(alone.isEnabled && !alone.asks && alone.note == nil)
+        #expect(alone.help == DetailCopy.fixHelp(.sync, resolves: false))
+        #expect(alone.restores.map(\.skill) == ["jira-syntax"])
+
+        let resolving = try await fix(DesignFixtures.agents, "jira-syntax")
+        #expect(resolving.asks && resolving.note == DetailCopy.syncAlsoResolves)
+        #expect(resolving.help == DetailCopy.fixHelp(.sync, resolves: true))
+
+        let api = try await fix(DesignFixtures.api, "sql-review")
+        #expect(api.asks && api.restores.map(\.skill) == ["sql-review", "jira-syntax"])
+
+        let repair = try await fix(DesignFixtures.agents, "notes")
+        #expect(repair.title == "Repair" && !repair.asks && repair.restores.isEmpty && repair.note == nil)
+        #expect(repair.help == DetailCopy.fixHelp(.repair, resolves: true))
+    }
+}

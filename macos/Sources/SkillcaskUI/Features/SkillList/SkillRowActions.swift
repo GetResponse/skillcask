@@ -29,7 +29,8 @@ public struct SkillRowActions: Hashable, Sendable {
     public static func resolve(_ entry: SkillEntry, offline: Bool) -> SkillRowActions {
         let actions = DetailActions.resolve(entry, offline: offline)
         var package: String?
-        if case .update = actions.primary {
+        // The update slot, not the primary: a row that is not installed keeps its Update… beside the detail's Sync.
+        if case .update = DetailActions.updateSlot(of: entry, offline: offline) {
             package = entry.package
         }
         var menu: [MenuItem] = []

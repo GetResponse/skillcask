@@ -37,6 +37,32 @@ public enum DetailCopy {
     /// The primary button of a not managed skill.
     public static let adopt = "Adopt…"
 
+    /// The primary button of a skill that is not installed (`Sync`) or has a link to repair (`Repair`): the
+    /// toolbar's and the Scope menu's words, since it starts their run for the whole scope. Nil for any other run.
+    public static func fix(_ action: ActionRunner.Action) -> String? {
+        switch action {
+        case .sync: ShellCopy.sync
+        case .repair: ShellCopy.repair
+        case .check, .setUp, .restoreFromLock: nil
+        }
+    }
+
+    /// That button's help: it acts on the whole scope, then what the run does. `resolves` is
+    /// `ActionRunner.syncResolves`, as for the toolbar's Sync. Invented.
+    public static func fixHelp(_ action: ActionRunner.Action, resolves: Bool) -> String? {
+        switch action {
+        case .sync where resolves:
+            "Sync the whole scope, not only this skill: resolve skills.toml, update skills.lock and install"
+        case .sync: "Sync the whole scope, not only this skill: install exactly what skills.lock pins"
+        case .repair: "Repair the whole scope, not only this skill: fix links, the git index and .gitignore"
+        case .check, .setUp, .restoreFromLock: nil
+        }
+    }
+
+    /// One more paragraph of the header Sync's confirmation when a row needs sync: plain `install` resolves
+    /// skills.toml and rewrites the lock before it installs. Invented, after `ShellCopy.resolveHelp`.
+    public static let syncAlsoResolves = "Sync also resolves skills.toml and updates skills.lock."
+
     /// The text in the button's place when the lock is current.
     public static let upToDate = "Up to date"
 

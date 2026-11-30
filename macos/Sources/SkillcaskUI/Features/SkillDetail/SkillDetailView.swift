@@ -22,14 +22,8 @@ struct SkillDetailView: View {
         Group {
             if let entry = store.selectedEntry {
                 VStack(spacing: 0) {
-                    DetailHeader(
-                        entry: entry, isOffline: store.isOffline, selectedTab: tabBinding(for: entry),
-                        requiredBy: store.requirerSkills(for: entry),
-                        allowedRange: store.detail?.info.flatMap { DetailOverviewCopy.allowedRange(why: $0.why) },
-                        onUpdate: { request(.update(for: entry)) },
-                        onAdopt: { request(.adopt(skills: [entry.id])) },
-                        onRemove: { request(.remove(skills: [entry.id])) },
-                        onReviewChanges: { request(.update(for: entry)) })
+                    Self.header(
+                        for: entry, store: store, runner: runner, tab: tabBinding(for: entry), request: request)
                     tabBody(for: entry)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
@@ -54,6 +48,24 @@ struct SkillDetailView: View {
     }
 
     // MARK: - Subviews
+
+    /// The header of `entry` over `store`: its sheets go through `request`, and its Sync and Repair start the run
+    /// the toolbar starts (`ActionRunner.start`), enabled as there. A function of its arguments, so tests build it.
+    static func header(
+        for entry: SkillEntry, store: ScopeStore, runner: ActionRunner, tab: Binding<DetailTab>,
+        request: @escaping (AppStore.Sheet) -> Void
+    ) -> DetailHeader {
+        DetailHeader(
+            entry: entry, isOffline: store.isOffline, selectedTab: tab,
+            requiredBy: store.requirerSkills(for: entry),
+            allowedRange: store.detail?.info.flatMap { DetailOverviewCopy.allowedRange(why: $0.why) },
+            agents: store.agentReach(for: entry), snapshot: store.snapshot, isBusy: runner.isRunning,
+            onUpdate: { request(.update(for: entry)) },
+            onAdopt: { request(.adopt(skills: [entry.id])) },
+            onRemove: { request(.remove(skills: [entry.id])) },
+            onReviewChanges: { request(.update(for: entry)) },
+            onRun: { runner.start($0, in: store) })
+    }
 
     @ViewBuilder private func tabBody(for entry: SkillEntry) -> some View {
         switch DetailTabs.resolve(tab, in: DetailTabs.tabs(for: entry)) {

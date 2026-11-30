@@ -67,7 +67,9 @@ private struct DetailSample: View {
         VStack(spacing: 0) {
             DetailHeader(
                 entry: entry, isOffline: offline, selectedTab: $tab, requiredBy: snapshot.requirerSkills(of: entry),
-                allowedRange: info.flatMap { DetailOverviewCopy.allowedRange(why: $0.why) })
+                allowedRange: info.flatMap { DetailOverviewCopy.allowedRange(why: $0.why) },
+                agents: DesignFixtures.agentIndex(snapshot, isGlobal: scope.isPersonal, check: check).reach(of: entry),
+                snapshot: snapshot)
             OverviewTab(
                 content: OverviewContent(
                     entry: entry, detail: detail, snapshot: snapshot, scope: scope, isOffline: offline,
