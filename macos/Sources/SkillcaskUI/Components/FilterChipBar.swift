@@ -4,6 +4,11 @@ import SwiftUI
 /// The segmented filter above the list: one `FilterChip` per `Filter`, titles from `FilterCopy`, exactly one
 /// active. "Needs attention" counts in the error colour, "Updates" in the update colour, the rest carry no badge.
 /// A dimmed chip (List-States offline: "Updates" at 50 %) stays selectable but reads as unavailable.
+///
+/// The chips wrap rather than scroll or hide (`StableFlowLayout`, G21): five of them outgrow the 360 pt list
+/// column. Line breaks count every chip that can carry a count as if it showed a two-digit badge, so the bar's
+/// height changes only with the column's width, never with the counts; it is one line only where all five fit
+/// with those reserved badges, a few points more than the drawn chips need.
 public struct FilterChipBar: View {
     public let filters: [Filter]
     public let counts: [Filter: Int]
@@ -42,18 +47,27 @@ public struct FilterChipBar: View {
         }
     }
 
-    /// The chips scroll sideways rather than clip: five of them outgrow the 360 pt list column.
+    /// The count a chip's line break allows for (`StableFlowLayout`): a two-digit badge of the widest digits.
+    nonisolated public static let reservedCount = 88
+
+    /// Whether a filter's chip can carry a count, and so reserves the room of one when lines break.
+    nonisolated public static func reservesCount(_ filter: Filter) -> Bool {
+        countSeverity(filter) != .neutral
+    }
+
     public var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: Spacing.inline) {
-                ForEach(filters, id: \.self) { filter in
-                    FilterChip(
-                        FilterCopy.title(filter), count: counts[filter], countSeverity: Self.countSeverity(filter),
-                        isActive: selection == filter
-                    ) {
-                        selection = filter
-                    }
-                    .opacity(dimmed.contains(filter) ? Self.dimmedOpacity : 1)
+        StableFlowLayout(spacing: Spacing.inline) {
+            ForEach(filters, id: \.self) { filter in
+                FilterChip(
+                    FilterCopy.title(filter), count: counts[filter], countSeverity: Self.countSeverity(filter),
+                    isActive: selection == filter
+                ) {
+                    selection = filter
+                }
+                .opacity(dimmed.contains(filter) ? Self.dimmedOpacity : 1)
+                if Self.reservesCount(filter) {
+                    FilterChipSizer(title: FilterCopy.title(filter), count: Self.reservedCount)
+                        .flowBreakTemplate()
                 }
             }
         }

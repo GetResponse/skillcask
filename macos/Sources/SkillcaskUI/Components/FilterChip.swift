@@ -40,20 +40,54 @@ public struct FilterChip: View {
 
     public var body: some View {
         Button(action: action) {
-            HStack(spacing: Spacing.xs) {
-                if let symbol {
-                    Image(systemName: symbol)
-                        .imageScale(.small)
-                        .accessibilityHidden(true)
-                }
-                Text(title)
-                if let count {
-                    CountBadge(count, severity: countSeverity, variant: .small)
-                }
-            }
+            FilterChipLabel(title: title, symbol: symbol, count: count, countSeverity: countSeverity)
         }
         .buttonStyle(ChipButtonStyle(isActive: isActive))
         .accessibilityAddTraits(isActive ? .isSelected : [])
+    }
+}
+
+/// What a chip holds: the optional glyph, the title and the count's badge.
+private struct FilterChipLabel: View {
+    let title: String
+    let symbol: String?
+    let count: Int?
+    let countSeverity: Severity
+
+    var body: some View {
+        HStack(spacing: Spacing.xs) {
+            if let symbol {
+                Image(systemName: symbol)
+                    .imageScale(.small)
+                    .accessibilityHidden(true)
+            }
+            Text(title)
+            if let count {
+                CountBadge(count, severity: countSeverity, variant: .small)
+            }
+        }
+    }
+}
+
+/// A chip's label at the chip's size with no button and no drawing: what `FilterChipBar` measures to reserve
+/// the room of a count (G21). Not a control, so the keyboard and the pointer have nothing to reach.
+struct FilterChipSizer: View {
+    let title: String
+    let count: Int?
+
+    var body: some View {
+        FilterChipLabel(title: title, symbol: nil, count: count, countSeverity: .neutral)
+            .chipMetrics()
+    }
+}
+
+extension View {
+    /// The type and box of a chip's label: what sets a chip's size.
+    fileprivate func chipMetrics() -> some View {
+        font(Font.Token.calloutMedium)
+            .lineLimit(1)
+            .padding(.horizontal, Spacing.m)
+            .frame(height: Size.chip)
     }
 }
 
@@ -63,11 +97,8 @@ private struct ChipButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(Font.Token.calloutMedium)
             .foregroundStyle(isActive ? Color.accent : Color.textSecondary)
-            .lineLimit(1)
-            .padding(.horizontal, Spacing.m)
-            .frame(height: Size.chip)
+            .chipMetrics()
             .background(isActive ? Color.accentSoft : Color.clear, in: Capsule())
             .overlay {
                 CapsuleRing(width: Size.hairline)

@@ -214,6 +214,15 @@ Code comments cite these by number.
   newly selected row in list order.
 - The toast's shadow (`0 8pt 24pt`, black at 0.16 light / 0.5 dark) lives in `Toast.Shadow`; no
   shadow token exists yet. Cards never have a shadow.
+- **G21** The Skills list's filter chips wrap (no board: Main draws four chips on one line, and
+  five outgrow the 360 pt list column, where a sideways scroll hid the fifth and cut the fourth).
+  Every chip stays whole and in view at every column width: one line where all fit with their
+  reserved badges (drawn as before), two at the 360 pt ideal, three at the 300 pt minimum
+  (`StableFlowLayout`). A line break counts each chip that can carry a count (Needs attention,
+  Updates) as if it showed a two-digit badge, so the bar's height follows the column's width only:
+  the list does not move when a count appears, changes or goes away offline, short of a
+  three-digit count. Add Skill's source bar still scrolls sideways: its row spans the sheet, 900 pt
+  or more.
 
 ## Open questions
 
