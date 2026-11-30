@@ -465,9 +465,19 @@ extension View {
     static func contrast(_ first: String, _ second: String) -> Double {
         func luminance(_ hex: String) -> Double {
             let value = UInt32(hex.dropFirst(), radix: 16) ?? 0
-            let channels = [16, 8, 0].map { Double((value >> $0) & 0xFF) / 255 }
-                .map { $0 <= 0.03928 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
-            return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+            // One typed step per channel: as a single expression this timed out the type checker on a CI runner.
+            func channel(_ shift: UInt32) -> Double {
+                let level: Double = Double((value >> shift) & 0xFF) / 255
+                if level <= 0.03928 {
+                    return level / 12.92
+                }
+                let base: Double = (level + 0.055) / 1.055
+                return pow(base, 2.4)
+            }
+            let red: Double = 0.2126 * channel(16)
+            let green: Double = 0.7152 * channel(8)
+            let blue: Double = 0.0722 * channel(0)
+            return red + green + blue
         }
         let (one, two) = (luminance(first), luminance(second))
         return (max(one, two) + 0.05) / (min(one, two) + 0.05)
