@@ -64,6 +64,15 @@ public enum ShellCopy {
     public static let sortMenu = "Sort By"
     /// The subtitle of a project row whose folder has no skills.toml yet (Main board).
     public static let notSetUp = Labels.notSetUp
+    /// The subtitle of a project row whose folder is not on disk.
+    public static let folderMissing = EmptyCopy.folderMissingTitle
+
+    /// What a project row says in its path's place, and to VoiceOver as its value: nothing for a project that is
+    /// set up.
+    public static func rowState(isSetUp: Bool, isMissing: Bool) -> String? {
+        isMissing ? folderMissing : isSetUp ? nil : notSetUp
+    }
+
     public static let setUp = EmptyCopy.setUp
     public static let skillsLabel = "Skills"
 

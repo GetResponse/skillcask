@@ -125,7 +125,7 @@ extension ActionRunner {
             case .noDocument, .decode, .outputTooLarge:
                 return .unreadable
             case .binaryMissing, .binaryIsApp, .unreadableVersion, .tooOld, .unsupported, .invalidInvocation,
-                .launchFailed:
+                .launchFailed, .folderMissing:
                 return .notRun
             }
         }

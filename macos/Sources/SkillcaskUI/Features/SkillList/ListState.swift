@@ -93,6 +93,13 @@ public struct ListState: Hashable, Sendable {
             chipCounts: counts)
     }
 
+    /// Whether the search field, the sort menu and the filter chips are drawn: not over a scope that was never set
+    /// up (My Skills before its first Set Up; a project without skills.toml never gets this column), where there
+    /// is nothing to search, sort or filter.
+    public static func showsControls(snapshot: ScopeSnapshot?, presentation: Presentation) -> Bool {
+        snapshot != nil || presentation != .noManifest
+    }
+
     /// The state of `store`, with the runner's action when it runs in the store's scope from the window; a sheet's
     /// run keeps its progress inside the sheet (S11).
     @MainActor public static func resolve(store: ScopeStore, running: ActionRunner.RunningAction?) -> ListState {

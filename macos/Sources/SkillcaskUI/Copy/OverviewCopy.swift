@@ -50,6 +50,8 @@ public enum OverviewCopy {
     public static let allMatch = "All match the lock"
     /// Overview-States "Folder without skills.toml": the strip's one segment behind the dashed dot.
     public static let notSetUp = Labels.notSetUp
+    /// The strip of a project whose folder is not on disk, behind the same dashed dot.
+    public static let folderMissing = EmptyCopy.folderMissingTitle
 
     /// `Checked 4 min ago`, `Checked just now`.
     public static func checked(_ date: Date, now: Date = .now, timeZone: TimeZone = .current) -> String {

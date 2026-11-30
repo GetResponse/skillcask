@@ -3,7 +3,8 @@ import SkillcaskDomain
 
 /// The health strip under the Overview header, as data: `14 skills · 3 need sync · 5 need a decision · 2 updates`
 /// then `Checked 4 min ago` and Check Now (Overview), `3 skills · All match the lock` (Overview-States Healthy),
-/// `23 skills · 12 not managed` (No projects yet), the dashed `Not set up` (Folder without skills.toml) or
+/// `23 skills · 12 not managed` (No projects yet), the dashed `Not set up` (Folder without skills.toml) and
+/// `Folder not found` (a project whose folder is not on disk), or
 /// `Checking this project…` (Loading). "From status.ok + row counts + app-side lastChecked".
 struct OverviewStrip: Hashable {
     /// What sits before a segment's words.
@@ -51,6 +52,9 @@ struct OverviewStrip: Hashable {
 
     static let notSetUp = OverviewStrip(
         segments: [Segment(nil, OverviewCopy.notSetUp, dot: .notSetUp)], checked: nil, isLoading: false)
+
+    static let folderMissing = OverviewStrip(
+        segments: [Segment(nil, OverviewCopy.folderMissing, dot: .notSetUp)], checked: nil, isLoading: false)
 
     /// The counts of a snapshot. Updates count packages (`availableUpdates`, as the Update All badge does), so
     /// the board's "2 updates" for api. Warnings read "not managed" when every warning row is a skill another tool

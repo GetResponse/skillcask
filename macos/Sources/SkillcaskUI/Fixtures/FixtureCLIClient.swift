@@ -8,10 +8,17 @@ import SkillcaskCore
 public struct FixtureCLIClient: CLIClient {
     /// How long a mutation "runs", so the progress header is visible in the demo.
     public var mutationDelay: Duration
+    /// False answers every read of My Skills as the CLI does before `init --global`: `skills.toml not found`.
+    public var personalSetUp: Bool
 
-    public init(mutationDelay: Duration = .milliseconds(600)) {
+    public init(mutationDelay: Duration = .milliseconds(600), personalSetUp: Bool = true) {
         self.mutationDelay = mutationDelay
+        self.personalSetUp = personalSetUp
     }
+
+    /// What the CLI answers in the personal scope before its first `init` (`src/manifest.rs` `Manifest::load`).
+    static let personalNotSetUp = CLIError.failed(
+        code: .problem, message: "skills.toml not found", hint: "run skillcask --global init", stderr: "")
 
     /// The board scope a `Scope` stands for: `~/work/api` → `api`, `~/work/site` → `website`, personal → `personal`.
     static func board(for scope: Scope) -> String {
@@ -39,6 +46,12 @@ public struct FixtureCLIClient: CLIClient {
         _ invocation: Invocation, onLine: @escaping @Sendable (OutputLine) -> Void
     ) async throws(CLIError) -> RunResult {
         let board = Self.board(for: invocation.scope)
+        if !personalSetUp, invocation.scope.isPersonal {
+            switch invocation.command {
+            case .status, .audit, .doctor(fix: false), .outdated: throw Self.personalNotSetUp
+            default: break
+            }
+        }
         switch invocation.command {
         case .version:
             return answer(invocation, text: "skillcask 0.9.4 (fixture)\n")

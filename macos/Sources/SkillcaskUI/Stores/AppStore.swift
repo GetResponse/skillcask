@@ -26,14 +26,18 @@ import SkillcaskDomain
         /// A project folder has a skills.toml (else `.noManifest`, the Set Up block); always true for the
         /// personal scope here (its `init -g` state is only known from `status -g`).
         public let isSetUp: Bool
+        /// The project's folder cannot be found (deleted, moved, its volume not mounted, or inside a folder the
+        /// user may not open): never set up, and nothing to set up either. Always false for the personal scope.
+        public let isMissing: Bool
 
         public var id: Scope { scope }
 
-        public init(scope: Scope, name: String, subtitle: String?, isSetUp: Bool = true) {
+        public init(scope: Scope, name: String, subtitle: String?, isSetUp: Bool = true, isMissing: Bool = false) {
             self.scope = scope
             self.name = name
             self.subtitle = subtitle
-            self.isSetUp = isSetUp
+            self.isSetUp = isSetUp && !isMissing
+            self.isMissing = isMissing
         }
     }
 
@@ -122,6 +126,7 @@ import SkillcaskDomain
     private let makeClient: @Sendable (URL) -> any CLIClient
     private let textReader: ScopeStore.TextReader
     private let manifestExists: @Sendable (URL) -> Bool
+    private let folderExists: @Sendable (URL) -> Bool
 
     // MARK: - State
 
@@ -130,9 +135,19 @@ import SkillcaskDomain
     public private(set) var bootError: CLIError?
     /// Project roots without a skills.toml, from the last manifest check (`refreshSetUp`).
     public private(set) var notSetUp: Set<URL> = []
+    /// The ones among `notSetUp` whose folder is not on disk, from the same check.
+    public private(set) var missingFolders: Set<URL> = []
     public var selectedScope: Scope? {
-        didSet { settings.lastScope = selectedScope }
+        didSet {
+            settings.lastScope = selectedScope
+            // A row that reads "Folder not found" is looked for again when it is opened: the folder may be back.
+            if let selectedScope, selectedScope != oldValue, item(for: selectedScope)?.isMissing == true {
+                missingRecheck = Task { await refreshSetUp() }
+            }
+        }
     }
+    /// The check a selected missing project asked for; tests await it.
+    @ObservationIgnored private(set) var missingRecheck: Task<Void, Never>?
     /// The sheet or alert on screen; see `request(_:)` and `dismiss(_:)`.
     public private(set) var presentation: Presentation?
     /// A detection failed and none has succeeded since: the S13 onboarding sheet stays up, also while Try Again
@@ -214,6 +229,7 @@ import SkillcaskDomain
         environment: EnvironmentPolicy = .default, makeClient: (@Sendable (URL) -> any CLIClient)? = nil,
         textReader: @escaping ScopeStore.TextReader = ScopeStore.readText,
         manifestExists: @escaping @Sendable (URL) -> Bool = GuardedClient.manifestOnDisk,
+        folderExists: @escaping @Sendable (URL) -> Bool = GuardedClient.folderOnDisk,
         liveRefresh: LiveRefresh = LiveRefresh(watcher: FSEventsWatcher())
     ) {
         self.settings = settings
@@ -233,15 +249,18 @@ import SkillcaskDomain
             }
         self.textReader = textReader
         self.manifestExists = manifestExists
+        self.folderExists = folderExists
         liveRefresh.app = self
     }
 
-    /// A ready app over a known client: tests and the fixture boot skip the location and the version gate.
+    /// A ready app over a known client: tests and the fixture boot skip the location and the version gate. Every
+    /// project folder counts as on disk unless `folderExists` says otherwise, so sample paths need not exist.
     public init(
         settings: SettingsStore, queue: MutationQueue = MutationQueue(), client: any CLIClient,
         capabilities: Capabilities, environment: EnvironmentPolicy = .default,
         textReader: @escaping ScopeStore.TextReader = ScopeStore.readText,
         manifestExists: @escaping @Sendable (URL) -> Bool = GuardedClient.manifestOnDisk,
+        folderExists: @escaping @Sendable (URL) -> Bool = { _ in true },
         liveRefresh: LiveRefresh = LiveRefresh(watcher: NoFileWatcher())
     ) {
         self.settings = settings
@@ -255,6 +274,7 @@ import SkillcaskDomain
         makeClient = { _ in client }
         self.textReader = textReader
         self.manifestExists = manifestExists
+        self.folderExists = folderExists
         self.client = client
         cli = .ready(capabilities)
         liveRefresh.app = self
@@ -268,7 +288,8 @@ import SkillcaskDomain
             + settings.recentProjects.map {
                 ScopeItem(
                     scope: .project($0), name: Self.name(of: $0), subtitle: Self.subtitle(of: $0),
-                    isSetUp: !notSetUp.contains($0.standardizedFileURL))
+                    isSetUp: !notSetUp.contains($0.standardizedFileURL),
+                    isMissing: missingFolders.contains($0.standardizedFileURL))
             }
     }
 
@@ -577,23 +598,42 @@ import SkillcaskDomain
     }
 
     /// Which recent projects have a skills.toml, through `manifestExists` off the main actor, so the
-    /// sidebar can draw the not-set-up rows and the detail the Set Up block. Runs on boot, after Open Folder…
-    /// and after Find Projects; the fixture boot injects a check that never touches the disk.
+    /// sidebar can draw the not-set-up rows and the detail the Set Up block; and, for those without one, whether
+    /// the folder itself is on disk (`folderExists`), so a deleted or moved project reads "Folder not found"
+    /// rather than offering Set Up. Runs on boot, after Open Folder…, after Find Projects, on ⌘R and, while a
+    /// listed folder is missing, when the app becomes active or that project is selected, so a folder that is
+    /// back is found; the fixture boot injects checks that never touch the disk.
     public func refreshSetUp() async {
         let roots = settings.recentProjects.map(\.standardizedFileURL)
-        let exists = manifestExists
-        let missing = await Task.detached { Set(roots.filter { !exists($0) }) }.value
-        notSetUp = missing
+        let (manifestExists, folderExists) = (manifestExists, folderExists)
+        let check = await Task.detached { SetUpCheck(roots, manifestExists, folderExists) }.value
+        notSetUp = check.notSetUp
+        missingFolders = check.missing
     }
 
     /// Previews: the manifest check's answer at once, without the hop off the main actor (fixture checks only).
     func preloadSetUp() {
-        notSetUp = Set(settings.recentProjects.map(\.standardizedFileURL).filter { !manifestExists($0) })
+        let check = SetUpCheck(settings.recentProjects.map(\.standardizedFileURL), manifestExists, folderExists)
+        notSetUp = check.notSetUp
+        missingFolders = check.missing
+    }
+
+    /// One manifest check: the roots without a skills.toml and, among them, those whose folder is gone. A folder
+    /// with a skills.toml is never asked about again: it exists.
+    private struct SetUpCheck: Sendable {
+        let notSetUp: Set<URL>
+        let missing: Set<URL>
+
+        init(_ roots: [URL], _ manifestExists: (URL) -> Bool, _ folderExists: (URL) -> Bool) {
+            notSetUp = Set(roots.filter { !manifestExists($0) })
+            missing = notSetUp.filter { !folderExists($0) }
+        }
     }
 
     /// Set Up (Overview-States "Folder without skills.toml"): `init` through the runner, whose refresh fills the
     /// store, then the manifest check again, so the row drops "Not set up" and the list shows "No skills yet"
-    /// without a restart (Flow-F1 "Empty after Set Up"). The check runs whatever `init` said: the disk decides.
+    /// without a restart (Flow-F1 "Empty after Set Up"). The check runs whatever `init` said: the disk decides,
+    /// also that the folder went away since the last check.
     public func setUp(_ store: ScopeStore, runner: ActionRunner) async {
         await runner.setUp(in: store)
         await refreshSetUp()
@@ -605,6 +645,7 @@ import SkillcaskDomain
     @discardableResult public func removeFromSidebar(_ scope: Scope) -> Bool {
         guard case .project(let url) = scope, canRemoveFromSidebar(scope) else { return false }
         settings.forget(project: url)
+        missingFolders.remove(url.standardizedFileURL)
         stores.removeValue(forKey: scope)
         summaries.forget(scope)
         if selectedScope == scope {

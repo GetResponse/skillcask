@@ -2,7 +2,8 @@ import SkillcaskDomain
 import SwiftUI
 
 extension PreviewRegistry {
-    /// The Overview's dashed hint blocks (no projects yet, folder without skills.toml) in the detail column,
+    /// The Overview's dashed hint blocks (no projects yet, folder without skills.toml, folder not on disk, My
+    /// Skills before its first Set Up) in the detail column,
     /// the list's empty and no-matches messages in the 360 pt list column, and the Contents tab's too-large and
     /// unreadable messages in the detail column.
     static let emptyStates: [Entry] = [
@@ -11,6 +12,12 @@ extension PreviewRegistry {
         },
         Entry(id: "P2-11", state: "notSetUp", size: EmptyStateSamples.overview) {
             AnyView(OverviewSample(EmptyStateSamples.notSetUp))
+        },
+        Entry(id: "P2-11", state: "folderMissing", size: EmptyStateSamples.overview) {
+            AnyView(OverviewSample(EmptyStateSamples.folderMissing))
+        },
+        Entry(id: "P2-11", state: "personalNotSetUp", size: EmptyStateSamples.overview) {
+            AnyView(OverviewSample(EmptyStateSamples.personalNotSetUp))
         },
         Entry(id: "P2-11", state: "emptyList", size: EmptyStateSamples.list) {
             AnyView(ColumnSample(EmptyStateSamples.emptyList))
@@ -27,7 +34,8 @@ extension PreviewRegistry {
     ]
 }
 
-/// The six board states built from `EmptyCopy` and `DesignFixtures`; actions do nothing in a sample.
+/// The six board states built from `EmptyCopy` and `DesignFixtures`, and the two invented blocks from `SetUpBlock`;
+/// actions do nothing in a sample.
 private enum EmptyStateSamples {
     /// The detail column of the 1280 pt boards (about 620 pt beside the sidebar and the list).
     static let detailWidth: CGFloat = 620
@@ -50,6 +58,33 @@ private enum EmptyStateSamples {
             icon: "folder.badge.questionmark", title: EmptyCopy.notSetUpTitle,
             body: EmptyCopy.notSetUpBody(agents: DesignFixtures.notSetUpAgents),
             actions: [.primary(EmptyCopy.setUp) {}, .secondary(EmptyCopy.removeFromSidebar) {}],
+            style: .dashed, textWidth: EmptyState.notSetUpTextWidth)
+    }
+
+    @MainActor static var folderMissing: EmptyState {
+        block(.folderMissing(path: AppStore.subtitle(of: Boot.infraScope.root)))
+    }
+
+    @MainActor static var personalNotSetUp: EmptyState {
+        block(.notSetUp(.personal, manifest: "~/.config/skillcask/skills.toml"))
+    }
+
+    /// `block` as the Overview draws it: the first action primary, Open Folder… with its shortcut.
+    @MainActor private static func block(_ block: SetUpBlock) -> EmptyState {
+        EmptyState(
+            icon: block.icon, title: block.title, body: block.body,
+            actions: block.actions.enumerated()
+                .map { index, action in
+                    let title =
+                        switch action {
+                        case .setUp: EmptyCopy.setUp
+                        case .openFolder: EmptyCopy.openFolder
+                        case .removeFromSidebar: EmptyCopy.removeFromSidebar
+                        }
+                    let hint = action == .openFolder ? EmptyCopy.openFolderShortcut : nil
+                    return index == 0
+                        ? .primary(title, shortcutHint: hint) {} : .secondary(title, shortcutHint: hint) {}
+                },
             style: .dashed, textWidth: EmptyState.notSetUpTextWidth)
     }
 

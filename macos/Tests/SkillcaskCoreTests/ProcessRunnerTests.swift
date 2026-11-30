@@ -171,6 +171,22 @@ import os
         }
     }
 
+    /// A working directory that is gone is not a tool that cannot start: the error names the folder, whether or
+    /// not the tool exists; with the folder on disk a missing tool stays a launch failure.
+    @Test func aMissingWorkingDirectoryIsNamedAsSuch() async throws {
+        let gone = FileManager.default.temporaryDirectory.standardizedFileURL
+            .appending(path: "ProcessRunnerTests-gone-\(UUID().uuidString)")
+        let invocation = try status(in: .project(gone))
+        for runner in [runner(), ProcessRunner(executable: URL(fileURLWithPath: "/nonexistent/skillcask"))] {
+            await #expect(throws: CLIError.folderMissing(path: gone.path)) {
+                try await runner.run(invocation)
+            }
+        }
+        try FileManager.default.createDirectory(at: gone, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: gone) }
+        #expect(try await runner().run(invocation).status == .exited(0))
+    }
+
     @Test func versionGateThroughTheClient() async throws {
         let version = try Fixture.invocation(.version, in: scope)
         #expect(try await runner().capabilities(via: version) == Capabilities(version: Version(0, 9, 4)))
