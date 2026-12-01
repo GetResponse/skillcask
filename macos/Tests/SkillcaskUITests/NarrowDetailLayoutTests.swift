@@ -82,10 +82,30 @@ import Testing
     }
 
     /// A probe narrower than the label and version columns measures the row at those columns' width, not a letter
-    /// per line (`macos/DESIGN.md`, Layout).
+    /// per line: the one floor under the width the rows report (`macos/DESIGN.md`, Layout).
     @Test(arguments: [CGFloat(0), 1, 100]) func aNarrowProbeMeasuresNoTallerThanTheMinimumColumn(width: CGFloat) {
         let narrow = Self.size(Self.versionRows(), width: width)
+        let floor: CGFloat = VersionsTab.labelWidth + Spacing.m + VersionsTab.versionWidth
+        #expect(narrow.width == floor, "the row reports \(narrow.width) pt measured at \(width) pt")
         #expect(narrow.height <= 140, "the row is \(narrow.height) pt tall measured at \(width) pt")
+    }
+
+    /// A view that did not say which cell it is belongs to no row: it does not take the place of its row's detail.
+    @Test func anUntaggedViewIsInNoRow() {
+        #expect(VersionCellKey.defaultValue == nil)
+        let cells: [(cell: VersionRows.Cell?, item: Int)] = [
+            (.label, 0), (.version, 1), (.detail, 2), (nil, 3), (.trailing, 4),
+            (.separator, 5), (nil, 6), (.label, 7), (.detail, 8),
+        ]
+        let grouped = VersionRows.cells(of: cells)
+        #expect(grouped.untagged == [3, 6])
+        let rows = grouped.rows
+        #expect(rows.count == 2)
+        #expect(rows.map(\.label) == [0, 7])
+        #expect(rows.map(\.version) == [1, nil])
+        #expect(rows.map(\.detail) == [2, 8])
+        #expect(rows.map(\.trailing) == [4, nil])
+        #expect(rows.map(\.separator) == [nil, 5])
     }
 
     /// The whole tab asks for no more width than the minimum column, with every agent of a long list in the
@@ -106,6 +126,114 @@ import Testing
         #expect(
             minimum.width <= Size.detailMinWidth,
             "the tab needs \(minimum.width) pt, the column has \(Size.detailMinWidth)")
+    }
+
+    // MARK: - Stray views
+
+    /// Lines under the content, a gap over each; without content the first starts at the top.
+    @Test func strayViewsAreLinesUnderTheContent() {
+        let under = StrayViews.lines(under: 40, heights: [15, 10], spacing: 4)
+        #expect(under.tops == [44, 63] && under.bottom == 73)
+        let alone = StrayViews.lines(under: 0, heights: [15, 10], spacing: 4)
+        #expect(alone.tops == [0, 19] && alone.bottom == 29)
+        let none = StrayViews.lines(under: 40, heights: [], spacing: 4)
+        #expect(none.tops.isEmpty && none.bottom == 40)
+    }
+
+    /// What the layouts said of stray views while `body` ran. A debug build stops at the first; here they are
+    /// collected, so the release build's placement shows.
+    static func strayReports(_ body: () throws -> Void) rethrows -> [String] {
+        let report = StrayViews.report
+        var reports: [String] = []
+        StrayViews.report = { reports.append($0) }
+        defer { StrayViews.report = report }
+        try body()
+        return reports
+    }
+
+    /// A view without `versionCell(_:)` is drawn under the rows, in the card's height, and every cell keeps the
+    /// place it has without it: nothing is left unplaced, which SwiftUI draws centred over the card.
+    @Test(arguments: [true, false]) func anUntaggedViewGoesUnderTheRows(wide: Bool) throws {
+        let width = wide ? Self.wideCardWidth : Self.cardWidth
+        let plainFrames = Frames()
+        let plain = Self.recordedVersionRows(plainFrames)
+        let plainSize = Self.size(plain, width: width)
+        Self.host(plain, width: width)
+        let frames = Frames()
+        let view = Self.recordedVersionRows(frames, stray: true)
+        var size = CGSize.zero
+        let reports = Self.strayReports {
+            size = Self.size(view, width: width)
+            Self.host(view, width: width)
+        }
+        #expect(!reports.isEmpty)
+        let stray = try #require(frames.rects["stray"])
+        Self.expectInside(frames, size)
+        #expect(stray.minX == 0)
+        for name in ["label", "version", "detail", "trailing"] {
+            let cell = try #require(frames.rects[name])
+            #expect(cell == plainFrames.rects[name], "\(name) is at \(cell)")
+            #expect(stray.minY >= cell.maxY, "the view is at \(stray), \(name) at \(cell)")
+        }
+        let grown: CGFloat = size.height - plainSize.height
+        #expect(abs(grown - VersionRows.stackGap - stray.height) <= 1, "the card grew \(grown) pt")
+    }
+
+    static func agentLines(_ frames: Frames, agent: Bool, stray: Bool) -> some View {
+        AgentLines(spacing: Spacing.m, rowSpacing: Spacing.xs, displayScale: 2) {
+            if agent {
+                Text("Claude Code").font(Font.Token.body).lineLimit(1).recording("name", in: frames)
+                Text(".claude/skills").font(Font.Token.mono).lineLimit(1).recording("path", in: frames)
+                Text("link wrong").font(Font.Token.callout).lineLimit(1).recording("state", in: frames)
+            }
+            if stray {
+                Text("A view after the last whole agent").font(Font.Token.callout).lineLimit(1)
+                    .recording("stray", in: frames)
+            }
+        }
+        .coordinateSpace(.named(space))
+    }
+
+    /// A view after the last whole agent is drawn under the table, in its height, and widens no column.
+    @Test func aViewLeftOverGoesUnderTheAgents() throws {
+        let width: CGFloat = 474
+        let plainFrames = Frames()
+        let plain = Self.agentLines(plainFrames, agent: true, stray: false)
+        let plainSize = Self.size(plain, width: width)
+        Self.host(plain, width: width)
+        let frames = Frames()
+        let view = Self.agentLines(frames, agent: true, stray: true)
+        var size = CGSize.zero
+        let reports = Self.strayReports {
+            size = Self.size(view, width: width)
+            Self.host(view, width: width)
+        }
+        #expect(!reports.isEmpty)
+        let stray = try #require(frames.rects["stray"])
+        Self.expectInside(frames, size)
+        #expect(stray.minX == 0)
+        for name in ["name", "path", "state"] {
+            let cell = try #require(frames.rects[name])
+            #expect(cell == plainFrames.rects[name], "\(name) is at \(cell)")
+            #expect(stray.minY >= cell.maxY + Spacing.xs - 0.5, "the view is at \(stray), \(name) at \(cell)")
+        }
+        let grown: CGFloat = size.height - plainSize.height
+        #expect(abs(grown - Spacing.xs - stray.height) <= 1, "the table grew \(grown) pt")
+    }
+
+    /// Without a whole agent the view left over starts at the top: no gap over the first line.
+    @Test func aViewLeftOverAloneStartsAtTheTop() throws {
+        let frames = Frames()
+        let view = Self.agentLines(frames, agent: false, stray: true)
+        var size = CGSize.zero
+        let reports = Self.strayReports {
+            size = Self.size(view, width: 474)
+            Self.host(view, width: 474)
+        }
+        #expect(!reports.isEmpty)
+        let stray = try #require(frames.rects["stray"])
+        #expect(stray.minY == 0 && abs(size.height - stray.height) <= 1, "the view is at \(stray) in \(size)")
+        Self.expectInside(frames, size)
     }
 
     // MARK: - Placement
@@ -144,7 +272,7 @@ import Testing
     }
 
     static func recordedVersionRows(
-        _ frames: Frames, detail: String = "Released 30 Nov 2026 · in skills.lock"
+        _ frames: Frames, detail: String = "Released 30 Nov 2026 · in skills.lock", stray: Bool = false
     ) -> some View {
         VersionRows(
             labelWidth: VersionsTab.labelWidth, versionWidth: VersionsTab.versionWidth, spacing: Spacing.m,
@@ -169,6 +297,12 @@ import Testing
                 .font(Font.Token.caption)
                 .recording("trailing", in: frames)
                 .versionCell(.trailing)
+            if stray {
+                // No `versionCell(_:)`.
+                Text("A view that is no cell")
+                    .font(Font.Token.caption)
+                    .recording("stray", in: frames)
+            }
         }
         .coordinateSpace(.named(space))
     }
@@ -285,6 +419,108 @@ import Testing
             path: entry.path, description: entry.description)
     }
 
+    /// What `element` answers to the accessibility getter `name`. SwiftUI's nodes answer without declaring the
+    /// protocol, so they are asked by name; nil when the element has no such getter.
+    static func accessibilityAnswer(_ name: String, of element: NSObject) -> AnyObject? {
+        let selector = NSSelectorFromString(name)
+        guard element.responds(to: selector) else { return nil }
+        return element.perform(selector)?.takeUnretainedValue()
+    }
+
+    /// The words of an element: a text says them as its value, a button as its label.
+    static func spoken(_ element: NSObject) -> String? {
+        for getter in ["accessibilityValue", "accessibilityLabel", "accessibilityTitle"] {
+            if let words = accessibilityAnswer(getter, of: element) as? String, !words.isEmpty {
+                return words
+            }
+        }
+        return nil
+    }
+
+    /// Every accessibility element under `root`, each as its path from `root` down to itself.
+    static func accessibilityPaths(under root: NSObject, above: [NSObject] = []) -> [[NSObject]] {
+        let path = above + [root]
+        let children = (accessibilityAnswer("accessibilityChildren", of: root) as? [NSObject]) ?? []
+        return children.flatMap { child in [path + [child]] + accessibilityPaths(under: child, above: path) }
+    }
+
+    /// The elements under `container` in the order VoiceOver visits them, which is where
+    /// `accessibilitySortPriority` shows; nil when `container` does not say that order.
+    static func readingOrder(under container: NSObject) -> [NSObject]? {
+        guard let children = accessibilityAnswer("accessibilityChildrenInNavigationOrder", of: container) as? [NSObject]
+        else { return nil }
+        return children.flatMap { child in [child] + (readingOrder(under: child) ?? []) }
+    }
+
+    /// The name, the package and the action buttons are in one accessibility container that is the header's alone:
+    /// not the root, and without the views above and under the header. In it the sort priorities order them: the
+    /// name, the package, then the actions, beside the name and under it alike. Without the container the
+    /// priorities ordered the header's neighbours too, and a view above it was read after Remove….
+    @Test(.timeLimit(.minutes(1)), arguments: [CGFloat(400), 700])
+    func theHeaderIsOneAccessibilityContainerReadInItsOwnOrder(width: CGFloat) throws {
+        _ = NSApplication.shared
+        // Without it an offscreen hosting view builds no accessibility tree. Sent by name: the methods are the
+        // deprecated informal protocol's, and nothing newer reads or sets this attribute. It is the application's,
+        // so it is put back: the suites after this one build no tree they do not ask for.
+        let enhanced = "AXEnhancedUserInterface"
+        let setter = NSSelectorFromString("accessibilitySetValue:forAttribute:")
+        let before =
+            NSApp.perform(NSSelectorFromString("accessibilityAttributeValue:"), with: enhanced)?
+            .takeUnretainedValue() as? NSNumber
+        NSApp.perform(setter, with: NSNumber(value: true), with: enhanced)
+        defer { NSApp.perform(setter, with: before ?? NSNumber(value: false), with: enhanced) }
+        let entry = DesignFixtures.reviewPr
+        let view = VStack(spacing: 0) {
+            Text("Above")
+            Self.header(entry)
+            Text("Under")
+        }
+        let host = NSHostingView(rootView: view.frame(width: width))
+        host.frame = NSRect(x: 0, y: 0, width: width, height: 400)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        // Closed here, released by ARC: AppKit's release on close would free it a second time.
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        ActivityDrawerHostTests.settle(window, host)
+
+        let paths = Self.accessibilityPaths(under: host)
+        let path = { (words: String) in paths.first { $0.last.flatMap(Self.spoken) == words } }
+        let update = DetailCopy.update(to: try #require(DetailActions.updateTarget(of: entry)))
+        let texts = [entry.name, try #require(DetailActions.packageText(of: entry))]
+        let buttons = [update, DetailCopy.remove]
+        let neighbours = ["Above", "Under"]
+        // The buttons are found by their labels on every system; a text only where it says its words.
+        let members = try buttons.map { try #require(path($0), "no button reads \($0)") } + texts.compactMap(path)
+        let outside = neighbours.compactMap(path)
+
+        // The container: the deepest element all of them are under.
+        var container: NSObject = host
+        let depth = members.map { $0.count - 1 }.min() ?? 0
+        for level in 0..<depth {
+            let candidate = members[0][level]
+            guard members.allSatisfy({ $0[level] === candidate }) else { break }
+            container = candidate
+        }
+        #expect(container !== host, "the header's elements share only the root")
+        #expect(!outside.contains { $0.contains { $0 === container } }, "the header's container holds its neighbours")
+
+        let found = (texts + buttons).filter { path($0) != nil }
+        if let order = Self.readingOrder(under: container) {
+            let read = order.compactMap(Self.spoken)
+            #expect(read.filter(found.contains) == found, "the header reads: \(read)")
+        } else {
+            withKnownIssue("this system's accessibility nodes do not say their navigation order") {
+                Issue.record("the reading order inside the header was not checked")
+            }
+        }
+        if found.count < 4 || outside.count < 2 {
+            withKnownIssue("this system's accessibility texts do not say their words") {
+                Issue.record("only \(found) and \(outside.count) of the neighbours were found")
+            }
+        }
+    }
+
     /// A name wider than the whole column stays on one line: the header is as tall as with a name that fits the
     /// column on a row of its own.
     @Test func aNameWiderThanTheColumnIsCutOnOneLine() {
@@ -356,6 +592,14 @@ import Testing
             let line = AgentLines.firstLine(width: width, name: 320, state: 128, spacing: 12)
             #expect(line.name >= 0 && line.state >= 0 && line.name + line.state <= max(width - 12, 0))
         }
+    }
+
+    /// The cells come in threes; what is left after the last whole agent is placed under the table.
+    @Test func onlyViewsAfterTheLastWholeAgentAreLeftOver() {
+        #expect(AgentLines.leftovers(count: 0).isEmpty)
+        #expect(AgentLines.leftovers(count: 6).isEmpty)
+        #expect(AgentLines.leftovers(count: 7) == 6..<7)
+        #expect(AgentLines.leftovers(count: 2) == 0..<2)
     }
 
     @Test func theAgentCellsArePlacedInsideAWideTableOnOneLine() throws {
@@ -490,6 +734,22 @@ extension View {
         #expect(ScopeRow.isOnAccent(isEmphasized: true, isKey: true))
         #expect(!ScopeRow.isOnAccent(isEmphasized: true, isKey: false))
         #expect(!ScopeRow.isOnAccent(isEmphasized: false, isKey: true))
+    }
+
+    /// The review sheet's file row decides as the sidebar's: its list's word or a raised prominence, and the key
+    /// window with either. A raised prominence alone used to turn it white in a window that is not key.
+    @Test func aFileRowIsOnTheAccentOnlyInTheKeyWindow() {
+        let onAccent = { (isEmphasized: Bool, prominence: BackgroundProminence, state: ControlActiveState) in
+            FileRow.isOnAccent(isEmphasized: isEmphasized, prominence: prominence, controlActiveState: state)
+        }
+        #expect(onAccent(true, .standard, .key))
+        #expect(onAccent(false, .increased, .key))
+        #expect(!onAccent(false, .standard, .key))
+        #expect(!onAccent(true, .standard, .active))
+        #expect(!onAccent(false, .increased, .active))
+        #expect(!onAccent(true, .standard, .inactive))
+        #expect(!onAccent(false, .increased, .inactive))
+        #expect(!onAccent(true, .increased, .inactive))
     }
 
     @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])

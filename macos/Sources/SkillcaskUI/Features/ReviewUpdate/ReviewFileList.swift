@@ -87,7 +87,7 @@ struct ReviewFileList: View {
 }
 
 /// One file: dot, path, counts or word.
-private struct FileRow: View {
+struct FileRow: View {
     let file: UnifiedDiff.File
     let flagged: Bool
     /// The row is the selection of a list that has the keyboard.
@@ -100,6 +100,15 @@ private struct FileRow: View {
     @Environment(\.controlActiveState) private var controlActiveState
 
     private var isSelected: Bool {
+        Self.isOnAccent(isEmphasized: isEmphasized, prominence: prominence, controlActiveState: controlActiveState)
+    }
+
+    /// The row lies on the accent fill: told so by its list or by a raised `backgroundProminence`, and either only
+    /// in the key window, as the sidebar's row (`ScopeRow.isOnAccent`). The selected row of a window that is not key
+    /// lies on grey and keeps its colours.
+    nonisolated static func isOnAccent(
+        isEmphasized: Bool, prominence: BackgroundProminence, controlActiveState: ControlActiveState
+    ) -> Bool {
         ScopeRow.isOnAccent(
             isEmphasized: isEmphasized || prominence == .increased, isKey: controlActiveState == .key)
     }

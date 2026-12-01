@@ -80,6 +80,8 @@ public struct DetailHeader: View {
                     .padding(.top, Spacing.l)
             }
         }
+        // One accessibility container: the sort priorities order the header's own elements, not its neighbours'.
+        .accessibilityElement(children: .contain)
         .background(Color.surfaceWindow)
     }
 

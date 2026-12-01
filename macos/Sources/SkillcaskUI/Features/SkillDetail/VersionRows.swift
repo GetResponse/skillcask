@@ -8,7 +8,8 @@ import SwiftUI
 /// its own, so no cell is ever narrower than the text it holds.
 ///
 /// One layout for both arrangements (`macos/DESIGN.md`, Layout): the cells are the same views either way. A cell
-/// says what it is with `versionCell(_:)`; a row starts at its label.
+/// says what it is with `versionCell(_:)`; a row starts at its label. A view that does not say (a debug build stops
+/// at one) is in no row and goes on a line of its own under the rows (`StrayViews`).
 struct VersionRows: Layout {
     enum Cell {
         case separator
@@ -41,13 +42,13 @@ struct VersionRows: Layout {
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let rows = rows(of: subviews)
-        let width = width(for: proposal.width, rows)
-        return CGSize(width: width, height: frames(rows, width: width).height)
+        let cells = cells(of: subviews)
+        let width = width(for: proposal.width, cells.rows)
+        return CGSize(width: width, height: frames(cells, width: width).height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for placement in frames(rows(of: subviews), width: bounds.width).placements {
+        for placement in frames(cells(of: subviews), width: bounds.width).placements {
             placement.subview.place(
                 at: CGPoint(x: bounds.minX + placement.origin.x, y: bounds.minY + placement.origin.y),
                 anchor: .topLeading, proposal: placement.proposal)
@@ -56,12 +57,13 @@ struct VersionRows: Layout {
 
     // MARK: - Rows
 
-    private struct Row {
-        var separator: LayoutSubview?
-        var label: LayoutSubview?
-        var version: LayoutSubview?
-        var detail: LayoutSubview?
-        var trailing: LayoutSubview?
+    /// One row's cells.
+    struct Row<Item> {
+        var separator: Item?
+        var label: Item?
+        var version: Item?
+        var detail: Item?
+        var trailing: Item?
     }
 
     private struct Placement {
@@ -70,42 +72,63 @@ struct VersionRows: Layout {
         let proposal: ProposedViewSize
     }
 
-    /// The cells in rows: a separator belongs to the row it precedes, and each label starts a row.
-    private func rows(of subviews: Subviews) -> [Row] {
-        var rows: [Row] = []
-        var pending: LayoutSubview?
-        for subview in subviews {
-            switch subview[VersionCellKey.self] {
+    /// The views of the layout: the rows, and the views that did not say which cell they are.
+    struct Cells<Item> {
+        var rows: [Row<Item>] = []
+        var untagged: [Item] = []
+    }
+
+    /// The subviews in rows. A view without `versionCell(_:)` is in none: it used to count as a detail and took
+    /// the place of its row's.
+    private func cells(of subviews: Subviews) -> Cells<LayoutSubview> {
+        let cells = Self.cells(of: subviews.map { (cell: $0[VersionCellKey.self], item: $0) })
+        if !cells.untagged.isEmpty {
+            StrayViews.report("a view in VersionRows has no versionCell(_:)")
+        }
+        return cells
+    }
+
+    /// `cells` in rows: a separator belongs to the row it precedes, and each label starts a row. A cell before
+    /// the first label is left out; one without a kind is untagged.
+    static func cells<Item>(of cells: [(cell: Cell?, item: Item)]) -> Cells<Item> {
+        var rows: [Row<Item>] = []
+        var untagged: [Item] = []
+        var pending: Item?
+        for (cell, item) in cells {
+            switch cell {
             case .separator:
-                pending = subview
+                pending = item
             case .label:
-                rows.append(Row(separator: pending, label: subview))
+                rows.append(Row(separator: pending, label: item))
                 pending = nil
             case .version where !rows.isEmpty:
-                rows[rows.count - 1].version = subview
+                rows[rows.count - 1].version = item
             case .detail where !rows.isEmpty:
-                rows[rows.count - 1].detail = subview
+                rows[rows.count - 1].detail = item
             case .trailing where !rows.isEmpty:
-                rows[rows.count - 1].trailing = subview
+                rows[rows.count - 1].trailing = item
             case .version, .detail, .trailing:
                 break
+            case nil:
+                untagged.append(item)
             }
         }
-        return rows
+        return Cells(rows: rows, untagged: untagged)
     }
 
     /// The width of the widest trailing cell on one line.
-    private func trailingWidth(_ rows: [Row]) -> CGFloat {
+    private func trailingWidth(_ rows: [Row<LayoutSubview>]) -> CGFloat {
         rows.compactMap { $0.trailing?.sizeThatFits(.unspecified).width }.max() ?? 0
     }
 
     /// Where the version column starts.
     private var versionX: CGFloat { labelWidth + spacing }
 
-    /// The card's width: the proposed one, never under the label and version columns (a zero-width probe would
-    /// otherwise measure the stacked text a letter per line); without a proposal, the four columns on one line,
-    /// the detail at `minDetailWidth` at least, so that `frames` draws four columns at the width reported.
-    private func width(for proposed: CGFloat?, _ rows: [Row]) -> CGFloat {
+    /// The card's width: the proposed one, never under the label and version columns, which are fixed (a zero-width
+    /// probe would otherwise measure the stacked text a letter per line). That floor is the one place where the
+    /// layout reports more than it is offered (`macos/DESIGN.md`, Layout). Without a proposal, the four columns on
+    /// one line, the detail at `minDetailWidth` at least, so that `frames` draws four columns at the width reported.
+    private func width(for proposed: CGFloat?, _ rows: [Row<LayoutSubview>]) -> CGFloat {
         guard let proposed, proposed.isFinite else {
             let detail = rows.compactMap { $0.detail?.sizeThatFits(.unspecified).width }.max() ?? 0
             return versionX + versionWidth + max(detail, Self.minDetailWidth) + trailingWidth(rows) + 2 * spacing
@@ -114,7 +137,10 @@ struct VersionRows: Layout {
     }
 
     /// Every cell's place in a card `width` wide, and the rows' height.
-    private func frames(_ rows: [Row], width: CGFloat) -> (placements: [Placement], height: CGFloat) {
+    private func frames(
+        _ cells: Cells<LayoutSubview>, width: CGFloat
+    ) -> (placements: [Placement], height: CGFloat) {
+        let rows = cells.rows
         let trailing = trailingWidth(rows)
         let stacked = Self.isStacked(
             width: width, labelWidth: labelWidth, versionWidth: versionWidth, trailing: trailing, spacing: spacing)
@@ -168,12 +194,20 @@ struct VersionRows: Layout {
             }
             y += rowPadding
         }
-        return (placements, y)
+        // Views that are no cell, under the rows (`StrayViews`).
+        let proposal = ProposedViewSize(width: width, height: nil)
+        let lines = StrayViews.lines(
+            under: y, heights: cells.untagged.map { $0.sizeThatFits(proposal).height }, spacing: Self.stackGap)
+        for (subview, top) in zip(cells.untagged, lines.tops) {
+            placements.append(Placement(subview: subview, origin: CGPoint(x: 0, y: top), proposal: proposal))
+        }
+        return (placements, lines.bottom)
     }
 }
 
-private struct VersionCellKey: LayoutValueKey {
-    static let defaultValue = VersionRows.Cell.detail
+/// Which cell a view is; nil for a view that did not say.
+struct VersionCellKey: LayoutValueKey {
+    static let defaultValue: VersionRows.Cell? = nil
 }
 
 extension View {

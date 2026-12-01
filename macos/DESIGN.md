@@ -225,6 +225,10 @@ Code comments cite these by number.
   accent when it is the selection of the list that has the keyboard, in the key window: the list
   tells its rows (`@FocusState`), because `backgroundProminence` was observed to stay `.standard` on
   such a row (macOS 27). The grey fill of a list without the keyboard keeps the normal colours.
+  Both rows need the key window (`ScopeRow.isOnAccent`, `FileRow.isOnAccent`): the file row used
+  to turn white on a raised `backgroundProminence` alone, and now keeps its status colours on the
+  grey selection of a window that is not key. Tests cover the two decisions, not a hosted list: a
+  test process has no key window.
   `SkillRow` and Add Skill's `ResultRow` use another condition (selected in an active window,
   whichever list has the keyboard) and are not changed here.
 - The toast's shadow (`0 8pt 24pt`, black at 0.16 light / 0.5 dark) lives in `Toast.Shadow`; no
@@ -351,7 +355,11 @@ them by number; the numbers have gaps.
   when they do not fit (`VersionRows`, `AgentLines`), not a `Grid`, which gives the wrapping cell no
   width and runs past the column. The header's actions sit beside the name while both fit and under
   it otherwise (`DetailHeaderRow`); a name wider than the column is cut on one line. Such a layout
-  never reports or places anything wider than it is offered.
+  never reports or places anything wider than it is offered, with one floor: `VersionRows` is never
+  narrower than its label and version columns (242 pt), which are fixed. Offered less, it reports
+  that width, so a zero-width probe measures the stacked row (113 pt tall), not the detail a letter
+  per line (775 pt). In the minimum column the rows are offered 324 pt, so nothing is drawn at the
+  floor.
 - A switch between layouts by width keeps the views: one layout that places the same views (the
   Overview's `CardRows`, one or two columns), not `if` branches that rebuild them and lose their state
   (an open disclosure) at the break.

@@ -6,6 +6,8 @@ import SwiftUI
 /// directory goes under the name and the state at the column's width, so a long directory is cut, in its
 /// middle, before anything else. When even the name and the state are wider than the column, the name is cut and
 /// the state stays whole (it says what is wrong); nothing is ever placed outside the width the table is given.
+/// The subviews come in threes: a view left over (a debug build stops at one) goes on a line of its own under the
+/// agents, not over them, and widens no column (`StrayViews`).
 ///
 /// One layout for both arrangements (`macos/DESIGN.md`, Layout): the cells are the same views either way.
 struct AgentLines: Layout {
@@ -26,6 +28,11 @@ struct AgentLines: Layout {
         widths.reduce(0, +) + spacing * CGFloat(max(widths.count - 1, 0)) > width
     }
 
+    /// The subviews after the last whole agent, of `count` subviews: none when they come in threes.
+    static func leftovers(count: Int) -> Range<Int> {
+        (count - count % columns)..<count
+    }
+
     /// The least of a cut name that is left beside the state: a few characters and the ellipsis.
     static let minNameWidth: CGFloat = 32
 
@@ -42,8 +49,14 @@ struct AgentLines: Layout {
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard !subviews.isEmpty else { return .zero }
+        let leftovers = Self.leftovers(count: subviews.count)
+        if !leftovers.isEmpty {
+            StrayViews.report("AgentLines takes a name, a directory and a state per agent")
+        }
         let widths = columnWidths(subviews)
-        let ideal = widths.reduce(0, +) + spacing * CGFloat(Self.columns - 1)
+        let columnsWidth: CGFloat = widths.reduce(0, +) + spacing * CGFloat(Self.columns - 1)
+        let widestLeftover: CGFloat = leftovers.map { subviews[$0].sizeThatFits(.unspecified).width }.max() ?? 0
+        let ideal = max(columnsWidth, widestLeftover)
         // Never wider than proposed: every cell is one line and gives way (`firstLine`), so a narrow probe
         // measures the same height as the column does.
         let width = proposal.width.map { $0.isFinite ? min(max($0, 0), ideal) : ideal } ?? ideal
@@ -82,11 +95,12 @@ struct AgentLines: Layout {
         let proposal: ProposedViewSize
     }
 
-    /// Each column's width: its widest cell on one line.
+    /// Each column's width: its widest cell on one line, among the whole agents.
     private func columnWidths(_ subviews: Subviews) -> [CGFloat] {
-        (0..<Self.columns)
+        let cells = Self.leftovers(count: subviews.count).lowerBound
+        return (0..<Self.columns)
             .map { column in
-                stride(from: column, to: subviews.count, by: Self.columns)
+                stride(from: column, to: cells, by: Self.columns)
                     .map { subviews[$0].sizeThatFits(.unspecified).width }
                     .max() ?? 0
             }
@@ -133,6 +147,14 @@ struct AgentLines: Layout {
                 y += path.sizeThatFits(proposal).height
             }
         }
-        return (placements, y)
+        // Views after the last whole agent, under the table (`StrayViews`).
+        let proposal = ProposedViewSize(width: width, height: nil)
+        let leftovers = Self.leftovers(count: subviews.count).map { subviews[$0] }
+        let lines = StrayViews.lines(
+            under: y, heights: leftovers.map { $0.sizeThatFits(proposal).height }, spacing: rowSpacing)
+        for (subview, top) in zip(leftovers, lines.tops) {
+            placements.append(Placement(subview: subview, origin: CGPoint(x: 0, y: top), proposal: proposal))
+        }
+        return (placements, lines.bottom)
     }
 }
