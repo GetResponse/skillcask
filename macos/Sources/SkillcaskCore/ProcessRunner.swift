@@ -74,7 +74,9 @@ public actor ProcessRunner: CLIClient {
             // The working directory is the one cause the user can see and fix in Finder: named as such, so the
             // message does not send them to the tool's path. Asked only after the failure, so no run pays for it.
             let root = invocation.scope.root
-            guard GuardedClient.folderOnDisk(root) else { throw .folderMissing(path: root.path) }
+            guard GuardedClient.folderOnDisk(root) else {
+                throw .folderMissing(path: root.path, reason: error.localizedDescription)
+            }
             throw .launchFailed(error.localizedDescription)
         }
         running[id] = process

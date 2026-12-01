@@ -562,6 +562,7 @@ import SkillcaskDomain
         store: ScopeStore, record: Record
     ) -> RunEnd {
         current = nil
+        let transcript = Self.transcript(transcript, of: error)
         let output = record.output ?? transcript
         let said = error == nil ? outcomeText(ShellCopy.name(of: store.scope), output) : failure
         insert(
@@ -591,6 +592,19 @@ import SkillcaskDomain
                     id: id, text: said, emphasizing: record.emphasis, tone: record.tone?(output) ?? .success))
         }
         return .succeeded
+    }
+
+    /// The transcript a run is recorded with. A run that never started (`CLIError.folderMissing`, `.launchFailed`)
+    /// printed nothing: the system's error stands in, so the Activity row's Details and Copy say why and not
+    /// "No output.".
+    nonisolated static func transcript(_ lines: [OutputLine], of error: CLIError?) -> [OutputLine] {
+        guard lines.isEmpty else { return lines }
+        switch error {
+        case .folderMissing(_, let reason), .launchFailed(let reason):
+            return reason.split(whereSeparator: \.isNewline).map { .stderr(String($0)) }
+        default:
+            return lines
+        }
     }
 
     /// Records a read the user started (`ScopeStore`, `ReviewStore` through their `ActivitySink`).

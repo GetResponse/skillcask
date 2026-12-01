@@ -92,7 +92,8 @@ import Testing
 
         let client = FakeCLIClient()
         let scope = Boot.infraScope
-        await client.script(.initialize, in: scope, .error(.folderMissing(path: scope.root.path)))
+        let gone = CLIError.folderMissing(path: scope.root.path, reason: "No such file or directory")
+        await client.script(.initialize, in: scope, .error(gone))
         let store = ScopeStore(scope: scope, client: client, capabilities: Capabilities(version: Capabilities.minimum))
         await stores.runner.setUp(in: store)
         #expect(stores.runner.banner != nil)

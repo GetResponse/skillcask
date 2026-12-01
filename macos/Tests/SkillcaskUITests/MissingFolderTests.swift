@@ -153,6 +153,100 @@ import os
         #expect(app.missingRecheck != nil && app.item(for: scope)?.isMissing == false)
     }
 
+    /// Checks overlap (activation, a selection, ⌘R). An earlier one that answers last, here one that found no
+    /// folder, does not undo what a later one found.
+    @Test(.timeLimit(.minutes(1))) func aSlowEarlierCheckDoesNotOverwriteANewerOne() async {
+        let project = URL(fileURLWithPath: "/tmp/missing-folder-tests/overlap").standardizedFileURL
+        let scope = Scope.project(project)
+        let settings = FlowTests.settings()
+        settings.recentProjects = [project]
+        let app = AppStore(settings: settings, client: client, capabilities: capabilities)
+        let gate = CheckGate()
+        app.setUpChecker = { _ in await gate.check() }
+        let older = Task { await app.refreshSetUp() }
+        await gate.wait(for: 1)
+        let newer = Task { await app.refreshSetUp() }
+        await gate.wait(for: 2)
+        gate.answer(2, AppStore.SetUpCheck(notSetUp: [project], missing: []))
+        await newer.value
+        #expect(app.item(for: scope)?.isMissing == false, "the newer check found the folder")
+        gate.answer(1, AppStore.SetUpCheck(notSetUp: [project], missing: [project]))
+        await older.value
+        #expect(app.item(for: scope)?.isMissing == false, "the older answer is dropped")
+        #expect(app.missingFolders.isEmpty && app.notSetUp == [project])
+    }
+
+    /// A check that a newer one replaced returns only once that one has answered: ⌘R and activation read the row
+    /// right after their check, and must not act on the state from before both.
+    @Test(.timeLimit(.minutes(1))) func aReplacedCheckReturnsWithTheNewerAnswer() async {
+        let project = URL(fileURLWithPath: "/tmp/missing-folder-tests/replaced").standardizedFileURL
+        let scope = Scope.project(project)
+        let settings = FlowTests.settings()
+        settings.recentProjects = [project]
+        let app = AppStore(settings: settings, client: client, capabilities: capabilities)
+        let gate = CheckGate()
+        app.setUpChecker = { _ in await gate.check() }
+        let gone = AppStore.SetUpCheck(notSetUp: [project], missing: [project])
+        let first = Task { await app.refreshSetUp() }
+        await gate.wait(for: 1)
+        gate.answer(1, gone)
+        await first.value
+        #expect(app.item(for: scope)?.isMissing == true)
+
+        let older = Task {
+            await app.refreshSetUp()
+            return app.item(for: scope)?.isMissing
+        }
+        await gate.wait(for: 2)
+        let newer = Task { await app.refreshSetUp() }
+        await gate.wait(for: 3)
+        // The older check ends first and is dropped; its call is given every turn it needs to return, were it
+        // not waiting for the newer one. The gate and the store share the main actor, so the turns are in order.
+        gate.answer(2, gone)
+        for _ in 0..<100 {
+            await Task.yield()
+        }
+        gate.answer(3, AppStore.SetUpCheck(notSetUp: [project], missing: []))
+        await newer.value
+        #expect(app.item(for: scope)?.isMissing == false)
+        #expect(await older.value == false, "the older call saw the newer answer, not the state before both")
+    }
+
+    /// A project removed from the sidebar while a check that saw it is in flight is not marked again: a mark left
+    /// behind would keep every activation checking folders.
+    @Test(.timeLimit(.minutes(1))) func aCheckInFlightDoesNotMarkARemovedProject() async {
+        let kept = URL(fileURLWithPath: "/tmp/missing-folder-tests/kept").standardizedFileURL
+        let removed = URL(fileURLWithPath: "/tmp/missing-folder-tests/removed-in-flight").standardizedFileURL
+        let settings = FlowTests.settings()
+        settings.recentProjects = [kept, removed]
+        let app = AppStore(settings: settings, client: client, capabilities: capabilities)
+        let gate = CheckGate()
+        app.setUpChecker = { _ in await gate.check() }
+        let check = Task { await app.refreshSetUp() }
+        await gate.wait(for: 1)
+        #expect(app.removeFromSidebar(.project(removed)))
+        gate.answer(1, AppStore.SetUpCheck(notSetUp: [kept, removed], missing: [removed]))
+        await check.value
+        #expect(app.missingFolders.isEmpty, "\(app.missingFolders)")
+        #expect(app.notSetUp == [kept], "the answer for the folders still listed is kept")
+    }
+
+    /// The toolbar's Reveal skills.toml and Open in Terminal need a folder: both are off for a project that reads
+    /// "Folder not found", and on for one that only lacks skills.toml and for My Skills.
+    @Test func aMissingFolderHasNothingToRevealOrOpenInTerminal() async {
+        let bare = URL(fileURLWithPath: "/tmp/missing-folder-tests/bare")
+        let gone = URL(fileURLWithPath: "/tmp/missing-folder-tests/gone")
+        let settings = FlowTests.settings()
+        settings.recentProjects = [bare, gone]
+        let app = AppStore(
+            settings: settings, client: client, capabilities: capabilities, manifestExists: { _ in false },
+            folderExists: { $0 != gone.standardizedFileURL })
+        await app.refreshSetUp()
+        #expect(!app.hasFolder(.project(gone)))
+        #expect(app.hasFolder(.project(bare)) && app.hasFolder(.personal))
+        #expect(app.hasFolder(.project(URL(fileURLWithPath: "/tmp/missing-folder-tests/unlisted"))))
+    }
+
     /// A project removed while missing leaves no mark: the same path added again does not start as "Folder not
     /// found" before its check ran.
     @Test func removingAMissingProjectForgetsThatItWasMissing() async {
@@ -241,14 +335,31 @@ import os
 
     @Test func aMissingFolderIsNotBlamedOnTheToolsPath() {
         let path = NSHomeDirectory() + "/work/api"
-        let message = ErrorCopy.message(for: .folderMissing(path: path), title: "Couldn’t set up api.")
+        let message = ErrorCopy.message(
+            for: .folderMissing(path: path, reason: "Operation not permitted"), title: "Couldn’t set up api.")
         #expect(message.title == "Couldn’t set up api.")
         #expect(message.reason == "This project’s folder can’t be found or opened.")
         #expect(message.action == "Put it back at ~/work/api, or remove the project from the sidebar.")
         #expect(message.monoFragment == "~/work/api" && message.remedy == nil && message.severity == .error)
+        #expect(message.details == "Operation not permitted", "Details tell not found from not permitted")
         let launch = ErrorCopy.message(for: .launchFailed("Permission denied"))
         #expect(launch.action == ErrorCopy.launchFailedAction, "a tool that cannot start still points at Settings")
         #expect(message.action != launch.action)
+    }
+
+    /// My Skills runs in the home folder: no project to name and no sidebar row to remove.
+    @Test func aMissingHomeFolderIsNotCalledAProject() {
+        let home = Scope.personal.root.path
+        let message = ErrorCopy.message(for: .folderMissing(path: home, reason: "No such file or directory"))
+        #expect(message.title == "Your home folder can’t be found or opened.")
+        #expect(message.action == "Check that it is available, then try again.")
+        #expect(message.details == "No such file or directory" && message.remedy == nil)
+        for word in ["project", "sidebar"] {
+            let text = message.title + " " + (message.action ?? "")
+            #expect(!text.localizedCaseInsensitiveContains(word), "\(word)")
+        }
+        let project = ErrorCopy.message(for: .folderMissing(path: home + "/work/api", reason: ""))
+        #expect(project.title == ErrorCopy.folderMissingTitle && project.details == nil)
     }
 
     /// The folder goes away between the check and Set Up: the banner names the folder, the run is recorded as not
@@ -264,11 +375,18 @@ import os
         #expect(app.item(for: scope)?.isMissing == false && app.item(for: scope)?.isSetUp == false)
         try FileManager.default.removeItem(at: root)
         // What `ProcessRunner` answers when the working directory is gone (`ProcessRunnerTests`).
-        await client.script(.initialize, in: scope, .error(.folderMissing(path: root.path)))
+        await client.script(
+            .initialize, in: scope, .error(.folderMissing(path: root.path, reason: "No such file or directory")))
         let runner = ActionRunner(queue: app.queue)
         let store = try #require(app.store(for: scope))
         await app.setUp(store, runner: runner)
         #expect(runner.banner?.reason == ErrorCopy.folderMissingTitle)
+        // Retry would run `init` in the same missing folder: the banner does not offer it.
+        #expect(runner.banner.map(FailureBanner.showsRetry) == false)
+        // The run printed nothing: the Activity row's Details and Copy show what the system said.
+        let entry = try #require(runner.activity.first)
+        #expect(ActivityCopy.transcriptLines(of: entry) == ["No such file or directory"])
+        #expect(ActivityCopy.copyText(of: entry).contains("No such file or directory"))
         #expect(runner.banner?.action?.contains("Settings") == false)
         #expect(runner.activity.first?.ending == .notRun)
         #expect(app.item(for: scope)?.isMissing == true)
@@ -319,5 +437,35 @@ import os
         gone.app.preloadSetUp()
         #expect(gone.app.projects.map(\.isMissing) == [false, false, true])
         #expect(Boot.fixtures().app.projects.map(\.isMissing) == [false, false, false])
+    }
+}
+
+/// Holds each overlapping manifest check of a test until the test answers it, by call number: no thread waits.
+/// On the main actor, like the store, so every step of a test runs in one order.
+@MainActor final class CheckGate {
+    private var pending: [CheckedContinuation<AppStore.SetUpCheck, Never>] = []
+    private var waiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
+
+    /// A check: suspends until `answer(_:_:)` names it.
+    func check() async -> AppStore.SetUpCheck {
+        await withCheckedContinuation { continuation in
+            pending.append(continuation)
+            let ready = waiters.filter { $0.count <= pending.count }
+            waiters.removeAll { $0.count <= pending.count }
+            for waiter in ready {
+                waiter.continuation.resume()
+            }
+        }
+    }
+
+    /// Returns once `count` checks have started.
+    func wait(for count: Int) async {
+        guard pending.count < count else { return }
+        await withCheckedContinuation { waiters.append((count, $0)) }
+    }
+
+    /// Ends check number `call` (from 1, in the order they started) with `check`.
+    func answer(_ call: Int, _ check: AppStore.SetUpCheck) {
+        pending[call - 1].resume(returning: check)
     }
 }

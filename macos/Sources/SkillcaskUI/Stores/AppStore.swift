@@ -148,6 +148,14 @@ import SkillcaskDomain
     }
     /// The check a selected missing project asked for; tests await it.
     @ObservationIgnored private(set) var missingRecheck: Task<Void, Never>?
+    /// Counts the manifest checks started (`refreshSetUp`), so an answer that lands after a newer check began is
+    /// dropped.
+    @ObservationIgnored private var setUpGeneration = 0
+    /// Tests: answers the manifest check in place of the one off the main actor, so a test decides when each
+    /// overlapping check ends. Nil reads the disk through `manifestExists` and `folderExists`.
+    @ObservationIgnored var setUpChecker: (@Sendable ([URL]) async -> SetUpCheck)?
+    /// The check started last, which the calls it replaced wait for.
+    @ObservationIgnored private var setUpCheck: Task<Void, Never>?
     /// The sheet or alert on screen; see `request(_:)` and `dismiss(_:)`.
     public private(set) var presentation: Presentation?
     /// A detection failed and none has succeeded since: the S13 onboarding sheet stays up, also while Try Again
@@ -423,6 +431,12 @@ import SkillcaskDomain
         scope.manifest(environment: environment.environment(from: base))
     }
 
+    /// Whether `scope` has a folder to show in Finder or open in Terminal (the toolbar's Reveal skills.toml and
+    /// Open in Terminal): not a project whose folder the last check did not find, where both would do nothing.
+    public func hasFolder(_ scope: Scope) -> Bool {
+        item(for: scope)?.isMissing != true
+    }
+
     /// The sidebar row of `scope`; nil when the scope is not listed.
     public func item(for scope: Scope) -> ScopeItem? {
         scopes.first { $0.scope == scope }
@@ -603,12 +617,33 @@ import SkillcaskDomain
     /// rather than offering Set Up. Runs on boot, after Open Folder…, after Find Projects, on ⌘R and, while a
     /// listed folder is missing, when the app becomes active or that project is selected, so a folder that is
     /// back is found; the fixture boot injects checks that never touch the disk.
+    ///
+    /// The callers overlap (activation, a selected missing project, ⌘R, Set Up), and a check may be slow (a
+    /// folder on a volume that stopped answering): only the check started last writes its answer, and an earlier
+    /// one that ends after it is dropped. A call whose check was replaced returns once the newest one has
+    /// answered, so what its caller reads next (⌘R, activation) is that answer. Only folders still listed are
+    /// written: a project removed from the sidebar while its check ran is not marked again.
     public func refreshSetUp() async {
+        setUpGeneration += 1
+        let generation = setUpGeneration
         let roots = settings.recentProjects.map(\.standardizedFileURL)
         let (manifestExists, folderExists) = (manifestExists, folderExists)
-        let check = await Task.detached { SetUpCheck(roots, manifestExists, folderExists) }.value
-        notSetUp = check.notSetUp
-        missingFolders = check.missing
+        let checker =
+            setUpChecker ?? { roots in await Task.detached { SetUpCheck(roots, manifestExists, folderExists) }.value }
+        let task = Task {
+            let check = await checker(roots)
+            guard generation == setUpGeneration else { return }
+            let listed = Set(settings.recentProjects.map(\.standardizedFileURL))
+            notSetUp = check.notSetUp.intersection(listed)
+            missingFolders = check.missing.intersection(listed)
+        }
+        setUpCheck = task
+        await task.value
+        var seen = generation
+        while seen != setUpGeneration {
+            seen = setUpGeneration
+            await setUpCheck?.value
+        }
     }
 
     /// Previews: the manifest check's answer at once, without the hop off the main actor (fixture checks only).
@@ -620,9 +655,14 @@ import SkillcaskDomain
 
     /// One manifest check: the roots without a skills.toml and, among them, those whose folder is gone. A folder
     /// with a skills.toml is never asked about again: it exists.
-    private struct SetUpCheck: Sendable {
+    struct SetUpCheck: Sendable {
         let notSetUp: Set<URL>
         let missing: Set<URL>
+
+        init(notSetUp: Set<URL>, missing: Set<URL>) {
+            self.notSetUp = notSetUp
+            self.missing = missing
+        }
 
         init(_ roots: [URL], _ manifestExists: (URL) -> Bool, _ folderExists: (URL) -> Bool) {
             notSetUp = Set(roots.filter { !manifestExists($0) })

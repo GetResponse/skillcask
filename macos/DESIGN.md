@@ -260,7 +260,10 @@ them by number; the numbers have gaps.
   Folder… and Remove from Sidebar, never Set Up; the app cannot move a project. My Skills before
   its first Set Up: "My Skills isn’t set up yet", the path of the skills.toml Set Up writes, and
   Set Up alone. A run that fails in such a scope shows its banner in the empty list column; one
-  whose folder went away since the check says so, not "Check its path in Settings".
+  whose folder went away since the check says so, not "Check its path in Settings", with no Retry;
+  Details opens its Activity row, whose transcript is the system's own error (as for any run that
+  could not start). The toolbar's Reveal skills.toml and Open in Terminal are disabled while the
+  folder is missing.
 - A missing folder is looked for with the manifests (launch, Open Folder…, Find Projects, ⌘R) and,
   while any listed folder is missing, each time the app becomes active and when such a project is
   selected (D53): nothing watches a folder that is not there. Once it is back, the row offers Set

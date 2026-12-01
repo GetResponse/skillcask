@@ -17,7 +17,7 @@ import Testing
         .unsupported(feature: "addRename"),
         .invalidInvocation("empty package list"),
         .launchFailed("Permission denied"),
-        .folderMissing(path: "/Volumes/work/api"),
+        .folderMissing(path: "/Volumes/work/api", reason: "The file “api” doesn’t exist."),
         .failed(code: .problem, message: "skills.toml not found", hint: "run skillcask init", stderr: "error: x"),
         .failed(code: .signIn, message: "api.github.com: denied", hint: nil, stderr: ""),
         .failed(code: .network, message: "packagist.org: timed out", hint: nil, stderr: ""),
