@@ -38,7 +38,7 @@ import Testing
     /// named.
     static func snapshot(
         _ status: String, audit: String? = nil, doctor: String? = nil, without dropped: Set<String> = [],
-        states: [String: String] = [:]
+        states: [String: String] = [:], drifted: [String: String] = [:]
     ) -> ScopeSnapshot {
         let data = Data(DesignFixtures.text(status, "json").utf8)
         guard var object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
@@ -49,8 +49,12 @@ import Testing
                 !dropped.contains((row["skill"] as? String) ?? (row["package"] as? String) ?? "")
             }
             .map { row in
+                // A drifted package is one row without a skill, as `status` prints it.
+                if let why = (row["skill"] as? String).flatMap({ drifted[$0] }) {
+                    return row.merging(["skill": NSNull(), "state": why, "ok": false]) { _, new in new }
+                }
                 guard let state = (row["skill"] as? String).flatMap({ states[$0] }) else { return row }
-                return row.merging(["state": state, "ok": false]) { _, new in new }
+                return row.merging(["state": state, "ok": state == "ok"]) { _, new in new }
             }
         guard let edited = try? JSONSerialization.data(withJSONObject: object) else {
             preconditionFailure("\(status) cannot be written back")
@@ -63,6 +67,37 @@ import Testing
 
     /// The agents fixture without the package row that needs sync: jira-syntax is all Sync would touch.
     static let alone = snapshot("status.agents", doctor: "doctor.agents", without: ["acme/gone"])
+
+    /// The agents fixture after a refresh that found jira-syntax installed: its header offers no Sync.
+    static let installed = snapshot("status.agents", doctor: "doctor.agents", states: ["jira-syntax": "ok"])
+
+    /// The api fixture with a drifted package (one row, no skill, as `status` prints it) beside its two skills that
+    /// are not installed: Sync would both rewrite the lock and restore another skill.
+    static let both = snapshot(
+        "status.api", audit: "audit.api", drifted: ["commit-message": "constraint changed from ^3.0 to ^3.1"])
+
+    /// The api fixture with commit-message changed on disk: Sync would replace its edits.
+    static let edited = snapshot("status.api", audit: "audit.api", states: ["commit-message": "modified"])
+
+    /// What the header's Sync asks in each case, as the user reads it.
+    static let restoreOnlyMessage =
+        "Sync installs exactly what skills.lock pins, in the whole scope, not only this skill.\n"
+        + "Not installed: sql-review, jira-syntax."
+    static let resolveLead =
+        "Sync resolves skills.toml and updates skills.lock, then installs, in the whole scope, not only this skill. "
+        + "A package that needs sync can add, remove or change the version of its skills. Edits inside those skills "
+        + "may be replaced and are not kept."
+    static let editedMessage =
+        "Sync installs exactly what skills.lock pins, in the whole scope, not only this skill.\n"
+        + "Changed on disk: commit-message.\nNot installed: sql-review, jira-syntax.\n\n"
+        + "Sync replaces the edited files with the locked version. Your changes are not kept; copy them first if you "
+        + "need them."
+    static let resolveOnlyMessage =
+        resolveLead + "\n"
+        + "Needs sync: acme/gone.\nNot installed: jira-syntax."
+    static let bothMessage =
+        resolveLead + "\n"
+        + "Needs sync: acme/commit.\nNot installed: sql-review, jira-syntax."
 
     // MARK: - Derivation
 
@@ -172,41 +207,94 @@ import Testing
         #expect(restores.map(\.skill) == ["sql-review", "jira-syntax"])
         #expect(restores.map(\.reason) == [.notInstalled, .notInstalled])
         #expect(DetailActions.syncAsks(of: sql, in: api))
-        #expect(SecurityCopy.restoreQuestion(restores) == "Install 2 skills from the lock?")
-        #expect(
-            RestoreConfirmation.message(restores, note: nil)
-                == "The command-line tool restores every skill that differs from the lock, not only this one.\n"
-                + "Not installed: sql-review, jira-syntax.\n\n" + SecurityCopy.installNote)
-        #expect(!RestoreConfirmation.replacesFiles(restores))
+        #expect(DetailActions.syncResolved(in: api).isEmpty && !ActionRunner.syncResolves(api))
 
         // Alone: nothing else to restore, nothing to resolve.
         let jira = DesignFixtures.agentsJiraSyntax
         #expect(DetailActions.syncRestores(of: jira, in: Self.alone).map(\.skill) == ["jira-syntax"])
         #expect(!DetailActions.syncAsks(of: jira, in: Self.alone))
+        #expect(DetailActions.syncQuestion(of: jira, in: Self.alone) == nil)
         #expect(!ActionRunner.syncResolves(Self.alone))
 
         // The agents fixture has a package row that is not in skills.toml: Sync would rewrite the lock.
         #expect(ActionRunner.syncResolves(DesignFixtures.agents))
         #expect(DetailActions.syncRestores(of: jira, in: DesignFixtures.agents).map(\.skill) == ["jira-syntax"])
         #expect(DetailActions.syncAsks(of: jira, in: DesignFixtures.agents))
-        #expect(
-            RestoreConfirmation.message(Array(restores.prefix(1)), note: DetailCopy.syncAlsoResolves)
-                == "Installs the version skills.lock pins.\n\nSync also resolves skills.toml and updates skills.lock.")
+        #expect(DetailActions.syncResolved(in: DesignFixtures.agents) == ["acme/gone"])
+    }
+
+    /// The question is Sync's own, not the Security tab's "Install … from the lock?": it names the restored skills
+    /// and the packages that need sync, promises the pinned version only when the lock is not rewritten, and is
+    /// destructive when a package needs sync (its skills are not listed, so an edit inside one may be replaced).
+    @Test func theQuestionNamesWhatSyncTouches() throws {
+        // Restore only: another locked skill is not installed, skills.toml and the lock agree.
+        let api = DesignFixtures.api
+        let restore = try #require(DetailActions.syncQuestion(of: DesignFixtures.entry("sql-review", in: api), in: api))
+        #expect(restore.restores.map(\.skill) == ["sql-review", "jira-syntax"] && restore.resolved.isEmpty)
+        #expect(restore.title == "Sync the whole scope?" && restore.confirm == "Sync" && !restore.isDestructive)
+        #expect(restore.message == Self.restoreOnlyMessage)
+
+        // Re-resolve only: this skill and a row that needs sync.
+        let agents = DesignFixtures.agents
+        let resolve = try #require(DetailActions.syncQuestion(of: DesignFixtures.agentsJiraSyntax, in: agents))
+        #expect(resolve.restores.map(\.skill) == ["jira-syntax"] && resolve.resolved == ["acme/gone"])
+        #expect(resolve.title == "Sync the whole scope?" && resolve.confirm == "Sync" && resolve.isDestructive)
+        #expect(resolve.message == Self.resolveOnlyMessage)
+
+        // Both.
+        let both = try #require(
+            DetailActions.syncQuestion(of: DesignFixtures.entry("sql-review", in: Self.both), in: Self.both))
+        #expect(both.restores.map(\.skill) == ["sql-review", "jira-syntax"] && both.resolved == ["acme/commit"])
+        #expect(both.title == "Sync the whole scope?" && both.confirm == "Sync" && both.isDestructive)
+        #expect(both.message == Self.bothMessage)
+
+        // A rewritten lock is never called the pinned version, and the Security tab's words stay its own.
+        for question in [restore, resolve, both] {
+            #expect(!question.message.contains(SecurityCopy.installNote))
+            #expect(!question.title.contains("from the lock"))
+            #expect(question.message.contains("exactly what skills.lock pins") == question.resolved.isEmpty)
+        }
+        #expect(DetailCopy.syncConfirm == DetailCopy.fix(.sync))
+    }
+
+    /// `install` takes only a locked skill from the lock: a package row without a skill, a project skill and a
+    /// hand-written one are not named as restored, also when the header that offers Sync is their own.
+    @Test func onlyALockedSkillIsRestoredFromTheLock() throws {
+        let agents = DesignFixtures.agents
+        let packageOnly = try #require(
+            agents.entries.first { if case .packageOnly = $0.kind { true } else { false } })
+        let rows = [packageOnly, DesignFixtures.myNotes, DesignFixtures.deployChecklist]
+        for row in rows.map({ Self.entry($0, state: .notInstalled) }) {
+            #expect(!row.isLocked && DetailActions.resolve(row, offline: false).primary == .sync, "\(row.name)")
+            #expect(DetailActions.syncRestores(of: row, in: nil).isEmpty, "\(row.name)")
+            #expect(DetailActions.syncQuestion(of: row, in: Self.alone) != nil, "jira-syntax is restored: \(row.name)")
+            #expect(DetailActions.syncRestores(of: row, in: Self.alone).map(\.skill) == ["jira-syntax"], "\(row.name)")
+            #expect(DetailActions.syncQuestion(of: row, in: nil) == nil, "\(row.name)")
+        }
+        // A locked skill is named first, whatever `audit` and its health say.
+        let jira = DesignFixtures.agentsJiraSyntax
+        #expect(jira.isLocked && DetailActions.syncRestores(of: jira, in: nil).map(\.skill) == ["jira-syntax"])
+        let dependency = Self.entry(DesignFixtures.safeRefactor, state: .notInstalled)
+        #expect(DetailActions.syncRestores(of: dependency, in: nil).map(\.skill) == [dependency.name])
     }
 
     /// Another skill changed on disk loses its edits to Sync: the question is destructive and names it, from
     /// `status` when `audit` lists no finding for it. A hand-written skill is not restored, whatever `audit` says.
-    @Test func syncNamesTheSkillsWhoseEditsItReplaces() {
+    @Test func syncNamesTheSkillsWhoseEditsItReplaces() throws {
         let scope = Self.snapshot("status.api", audit: "audit.api", states: ["commit-message": "modified"])
         let local = DesignFixtures.entry("deploy-checklist", in: scope)
         #expect(local.health == .changedOnDisk && !local.isLocked)
         let restores = DetailActions.syncRestores(of: DesignFixtures.entry("sql-review", in: scope), in: scope)
         #expect(restores.map(\.skill) == ["sql-review", "jira-syntax", "commit-message"])
         #expect(restores.map(\.reason) == [.notInstalled, .notInstalled, .changed])
-        #expect(RestoreConfirmation.replacesFiles(restores))
+        let question = try #require(
+            DetailActions.syncQuestion(of: DesignFixtures.entry("sql-review", in: scope), in: scope))
+        #expect(question.isDestructive && question.restores == restores)
+        #expect(question.message == Self.editedMessage)
+        // The Security tab's own question, for the same skills, is as it was (`install --frozen`).
         #expect(SecurityCopy.restoreQuestion(restores) == "Reinstall 3 skills from the lock?")
         #expect(
-            RestoreConfirmation.message(restores, note: nil)
+            SecurityCopy.restoreMessage(restores)
                 == "The command-line tool restores every skill that differs from the lock, not only this one.\n"
                 + "Changed on disk: commit-message.\nNot installed: sql-review, jira-syntax.\n\n"
                 + SecurityCopy.reinstallNote)

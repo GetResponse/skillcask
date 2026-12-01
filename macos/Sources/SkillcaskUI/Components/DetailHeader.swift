@@ -23,7 +23,8 @@ public struct DetailHeader: View {
     public let allowedRange: String?
     /// The day the strip's "3 days ago" counts to; previews and tests pin it.
     public let now: Date
-    /// The row's reach (`ScopeStore.agentReach(for:)`): what Sync or Repair would fix (`DetailActions.fix(for:)`).
+    /// The row's reach (`ScopeStore.agentReach(for:)`): what Repair would fix
+    /// (`DetailActions.resolve(_:offline:agents:)`).
     public let agents: AgentReach
     /// The scope's snapshot and whether a run is in flight: they enable Sync and Repair as they do in the toolbar
     /// and the Scope menu (`DetailActions.canRun`).
@@ -234,12 +235,9 @@ public struct DetailHeader: View {
         let help: String
         /// As the toolbar's Sync and the Scope menu's Repair (`DetailActions.canRun`).
         let isEnabled: Bool
-        /// What Sync puts back from the lock, this skill first (`DetailActions.syncRestores`); empty for Repair.
-        let restores: [LockRestore]
-        /// The button asks before it starts (`DetailActions.syncAsks`): Sync would touch more than this skill.
-        let asks: Bool
-        /// What the confirmation adds when Sync also rewrites the lock.
-        let note: String?
+        /// What the button asks before it starts, when Sync would touch more than this skill
+        /// (`DetailActions.syncQuestion`); nil for a Sync that starts at once and for Repair.
+        let question: SyncQuestion?
         /// Hands the toolbar's action to `onRun`: at once, or from the confirmation's yes.
         let start: () -> Void
     }
@@ -249,21 +247,20 @@ public struct DetailHeader: View {
         guard let run = actions.primary?.run, let title = DetailCopy.fix(run) else { return nil }
         let onRun = onRun
         let resolves = ActionRunner.syncResolves(snapshot)
-        let isSync = run == .sync
         return Fix(
             title: title, help: DetailCopy.fixHelp(run, resolves: resolves) ?? title,
             isEnabled: DetailActions.canRun(run, snapshot: snapshot, isBusy: isBusy),
-            restores: isSync ? DetailActions.syncRestores(of: entry, in: snapshot) : [],
-            asks: isSync && DetailActions.syncAsks(of: entry, in: snapshot),
-            note: isSync && resolves ? DetailCopy.syncAlsoResolves : nil, start: { onRun(run) })
+            question: run == .sync ? DetailActions.syncQuestion(of: entry, in: snapshot) : nil,
+            start: { onRun(run) })
     }
 
     /// `fix` as a button, after the project skill's note: the Iris primary, like Update and Adopt. A Sync that
-    /// would touch other skills opens the Security tab's confirmation first.
+    /// would touch more than its skill asks first (`SyncConfirmation`, which also drops a question left open when
+    /// the button goes or stops asking).
     @ViewBuilder private var fixButton: some View {
         if let fix {
             Button {
-                if fix.asks {
+                if fix.question != nil {
                     syncGate.request()
                 } else {
                     fix.start()
@@ -275,9 +272,7 @@ public struct DetailHeader: View {
             .tint(Color.accent)
             .help(fix.help)
             .disabled(!fix.isEnabled)
-            .modifier(
-                RestoreConfirmation(gate: $syncGate, restores: fix.restores, note: fix.note, onConfirm: fix.start)
-            )
+            .modifier(SyncConfirmation(gate: $syncGate, question: fix.question, onConfirm: fix.start))
             .onChange(of: entry.id) { syncGate.cancel() }
         }
     }

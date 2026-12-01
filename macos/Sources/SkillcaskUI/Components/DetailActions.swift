@@ -22,7 +22,7 @@ import SkillcaskDomain
 ///    checked (`checking…`, `not checked`) offers nothing: Repair would leave it as it is.
 /// 5. Else the quiet text of the update rules.
 /// Sync and Repair act on the whole scope (`Primary.run`), as in the toolbar; Sync asks first when it would touch
-/// more than this skill (`syncRestores`, `syncAsks`).
+/// more than this skill (`syncQuestion`).
 public struct DetailActions: Hashable, Sendable {
     /// What fills the primary slot: a button, or a quiet text where the button would be.
     public enum Primary: Hashable, Sendable {
@@ -142,10 +142,11 @@ public struct DetailActions: Hashable, Sendable {
         !Set(agents.links.map(\.state)).isDisjoint(with: [.missing, .wrong, .storeLinkBroken])
     }
 
-    /// Every skill the header's Sync of `entry` puts back from skills.lock, `entry` first: `install` is
-    /// scope-wide, so it also restores every other locked skill that is changed on disk or not installed. The
-    /// others are the Security tab's (`ScopeSnapshot.lockRestores`, from `audit`), and those `status` alone names
-    /// when `audit` did not list them.
+    /// Every skill the header's Sync of `entry` puts back from skills.lock, `entry` first when it is a locked
+    /// skill: `install` is scope-wide, so it also restores every other locked skill that is changed on disk or not
+    /// installed. The others are the Security tab's (`ScopeSnapshot.lockRestores`, from `audit`), and those
+    /// `status` alone names when `audit` did not list them. A row `install` does not take from the lock (a package
+    /// row without a skill, a project or a hand-written skill) is never named, `entry` included.
     public static func syncRestores(of entry: SkillEntry, in snapshot: ScopeSnapshot?) -> [LockRestore] {
         func restore(_ row: SkillEntry) -> LockRestore? {
             if let restore = row.lockRestore {
@@ -161,19 +162,36 @@ public struct DetailActions: Hashable, Sendable {
                 return nil
             }
         }
-        let own =
-            restore(entry)
-            ?? LockRestore(skill: entry.name, reason: .notInstalled, message: LockRestore.notInstalledMessage)
-        var seen: Set<String> = [own.skill]
+        // The header offers Sync only for a skill `status` calls not installed (`resolve`), so a locked one is
+        // restored whatever its health says; any other kind is not `install`'s to take from the lock.
+        let fallback =
+            entry.isLocked
+            ? LockRestore(skill: entry.name, reason: .notInstalled, message: LockRestore.notInstalledMessage) : nil
+        let own = [restore(entry) ?? fallback].compactMap { $0 }
+        var seen = Set(own.map(\.skill))
         let others = (snapshot?.entries ?? []).compactMap(restore).filter { seen.insert($0.skill).inserted }
-        return [own] + others
+        return own + others
     }
 
-    /// Whether the header's Sync asks first (`RestoreConfirmation`): it would restore another skill, or resolve
-    /// skills.toml and rewrite skills.lock (`ActionRunner.syncResolves`). A Sync that touches this skill alone runs
-    /// at once, as the toolbar's always does.
+    /// The rows whose skills.toml entry and skills.lock disagree (`Health.needsSync`), by name in the snapshot's
+    /// order: `status` prints each as one package row without its skills (`src/commands.rs` status). `install`
+    /// resolves them and rewrites the lock before it installs, so their skills can change version, come or go.
+    /// Empty exactly when `ActionRunner.syncResolves` is false.
+    public static func syncResolved(in snapshot: ScopeSnapshot?) -> [String] {
+        (snapshot?.entries ?? []).filter { if case .needsSync = $0.health { true } else { false } }.map(\.name)
+    }
+
+    /// Whether the header's Sync asks first (`SyncConfirmation`): it would restore another skill, or resolve
+    /// skills.toml and rewrite skills.lock (`syncResolved`). A Sync that touches this skill alone runs at once, as
+    /// the toolbar's always does.
     public static func syncAsks(of entry: SkillEntry, in snapshot: ScopeSnapshot?) -> Bool {
-        syncRestores(of: entry, in: snapshot).count > 1 || ActionRunner.syncResolves(snapshot)
+        syncRestores(of: entry, in: snapshot).contains { $0.skill != entry.name } || !syncResolved(in: snapshot).isEmpty
+    }
+
+    /// What the header's Sync of `entry` asks before it starts, nil when it starts at once (`syncAsks`).
+    public static func syncQuestion(of entry: SkillEntry, in snapshot: ScopeSnapshot?) -> SyncQuestion? {
+        guard syncAsks(of: entry, in: snapshot) else { return nil }
+        return SyncQuestion(restores: syncRestores(of: entry, in: snapshot), resolved: syncResolved(in: snapshot))
     }
 
     /// Whether the button of a fixing action is enabled: the toolbar's rule for Sync (the scope has data, no run

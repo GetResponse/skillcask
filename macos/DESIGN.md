@@ -278,9 +278,16 @@ them by number; the numbers have gaps.
   there (Sync while `status` names something to sync, both only while no run is in flight in any
   scope). Repair starts at once. So does Sync when this skill is all it would touch; when it would
   also restore another locked skill that is not installed or changed on disk, or resolve
-  skills.toml and rewrite skills.lock, it first asks with the Security tab's confirmation (Q15),
-  which names every skill restored, warns when edits are replaced and says when the lock is
-  rewritten. The toolbar's Sync asks nothing, as before. The list row's hover Update… follows the
+  skills.toml and rewrite skills.lock, it first asks "Sync the whole scope?". The question is its
+  own, not the Security tab's, whose run is `install --frozen`: it names the locked skills
+  restored and the packages that need sync, and says that Sync installs exactly what skills.lock
+  pins only when the lock is not rewritten. Not named: the skills of a package that needs sync
+  (`status` prints it as one row) and dependencies that resolving adds or drops. Edits (Q15): a
+  restored skill changed on disk is named and warned about; for a package that needs sync the
+  message says only that edits inside its skills may be replaced. Sync is the destructive button
+  in both cases. A question still open when
+  the button goes (a refresh shows the skill installed) is dropped, never asked again without a
+  click. The toolbar's Sync asks nothing, as before. The list row's hover Update… follows the
   update rules alone.
 - The Add Skill sheet stays open after an add, so several skills can be added in one visit. The
   progress covers the body during the run; then the results are back with the same query, source

@@ -9,8 +9,9 @@ import Testing
 
 /// The detail's Sync and Repair as AppKit draws them, pressed in a window on screen: a click starts the run the
 /// toolbar and the Scope menu start (`ActionRunner.start`), with the same command and the same Activity record; a
-/// Sync that would touch more than its skill opens the Security tab's confirmation and runs only from its yes; a
-/// run in flight, in any scope, leaves the click without effect; a healthy skill has no such button.
+/// Sync that would touch more than its skill asks "Sync the whole scope?" and runs only from its yes, and a
+/// question left open is never asked again without a click; a run in flight, in any scope, leaves the click
+/// without effect; a healthy skill has no such button.
 @Suite(.serialized) @MainActor struct DetailFixHostTests {
     let scope = Scope.project(URL(fileURLWithPath: "/tmp/detail-fix"))
     let other = Scope.project(URL(fileURLWithPath: "/tmp/detail-fix-other"))
@@ -182,14 +183,82 @@ import Testing
 
     // MARK: - A click asks
 
-    /// The agents fixture holds a package row that is not in skills.toml, so Sync would rewrite the lock.
-    func asked() async throws -> (NSWindow, NSView, ActionRunner, FakeCLIClient) {
-        let (store, client) = await scripted(DesignFixtures.agents, selecting: "jira-syntax")
+    /// The header of `skill` in `snapshot` with its Sync pressed. The default is the agents fixture, which holds a
+    /// package row that is not in skills.toml, so Sync would rewrite the lock.
+    func asked(
+        _ snapshot: ScopeSnapshot = DesignFixtures.agents, _ skill: String = "jira-syntax"
+    ) async throws -> (NSWindow, NSView, ActionRunner, FakeCLIClient) {
+        let (store, client) = await scripted(snapshot, selecting: skill)
         let runner = ActionRunner(queue: MutationQueue())
         let (window, view) = host(store, runner)
         try Self.press("Sync", in: window, view)
         await Self.idle(window, view)
         return (window, view, runner, client)
+    }
+
+    /// The question as the window shows it, in each case: Sync's own title and button, the skills it restores and
+    /// the packages that need sync by name, and the pinned version promised only while the lock is not rewritten.
+    /// Sync is the sheet's destructive button when edits can be lost: a restored skill changed on disk, or a
+    /// package that needs sync.
+    @Test(.timeLimit(.minutes(1)), arguments: ["restore only", "edits replaced", "re-resolve only", "both"])
+    func theQuestionSaysWhatSyncTouches(_ name: String) async throws {
+        let cases = [
+            "restore only": (DesignFixtures.api, "sql-review", DetailFixTests.restoreOnlyMessage, false),
+            "edits replaced": (DetailFixTests.edited, "sql-review", DetailFixTests.editedMessage, true),
+            "re-resolve only": (DesignFixtures.agents, "jira-syntax", DetailFixTests.resolveOnlyMessage, true),
+            "both": (DetailFixTests.both, "sql-review", DetailFixTests.bothMessage, true),
+        ]
+        let (snapshot, skill, message, destructive) = try #require(cases[name])
+        let (window, _, runner, client) = try await asked(snapshot, skill)
+        defer { window.close() }
+        let confirmation = try #require(Self.confirmation(of: window), "the click opened no confirmation")
+        #expect(confirmation.texts.contains("Sync the whole scope?"), "\(confirmation.texts)")
+        #expect(confirmation.texts.contains(message), "\(confirmation.texts)")
+        #expect(Set(confirmation.buttons.map(\.title)) == ["Sync", "Cancel"])
+        let sync = try #require(confirmation.buttons.first { $0.title == "Sync" })
+        #expect(sync.hasDestructiveAction == destructive, "Sync's role in the sheet")
+        #expect(confirmation.buttons.first { $0.title == "Cancel" }?.hasDestructiveAction == false)
+        #expect(!confirmation.texts.contains { $0.contains("from the lock?") || $0.contains("Installs the version") })
+        #expect(await client.commands.filter(Self.mutations.contains).isEmpty, "nothing runs before the yes")
+        #expect(runner.activity.isEmpty && !runner.isRunning)
+    }
+
+    /// A question left open when its button goes (a refresh shows the skill installed) or stops asking (nothing
+    /// else is left to touch) is dropped: the Sync that comes back asks only after a click, and nothing ran.
+    @Test(.timeLimit(.minutes(1)), arguments: ["the button goes", "the button stops asking"])
+    func aQuestionLeftOpenIsNotAskedAgainWithoutAClick(_ name: String) async throws {
+        let between = name == "the button goes" ? DetailFixTests.installed : DetailFixTests.alone
+        let (store, client) = await scripted(DesignFixtures.agents, selecting: "jira-syntax")
+        let runner = ActionRunner(queue: MutationQueue())
+        let (window, view) = host(store, runner)
+        defer { window.close() }
+        func question() throws -> SyncQuestion? {
+            let entry = try #require(store.selectedEntry)
+            return SkillDetailView.header(for: entry, store: store, runner: runner, tab: .constant(.overview)) { _ in }
+                .fix?
+                .question
+        }
+        try Self.press("Sync", in: window, view)
+        await Self.idle(window, view)
+        #expect(Self.confirmation(of: window) != nil, "the click opened no confirmation")
+
+        store.preload(snapshot: between, selection: "jira-syntax", detail: SkillDetail(info: nil))
+        await Self.idle(window, view)
+        #expect(try question() == nil, "this refresh leaves nothing to ask")
+        #expect(window.attachedSheet == nil, "the question outlived its button")
+
+        store.preload(snapshot: DesignFixtures.agents, selection: "jira-syntax", detail: SkillDetail(info: nil))
+        await Self.idle(window, view)
+        #expect(try question() != nil, "Sync is back and would ask")
+        #expect(window.attachedSheet == nil, "the question came back without a click")
+        #expect(await client.commands.filter(Self.mutations.contains).isEmpty)
+        #expect(runner.activity.isEmpty && !runner.isRunning)
+
+        // A click still asks.
+        try Self.press("Sync", in: window, view)
+        await Self.idle(window, view)
+        #expect(Self.confirmation(of: window) != nil, "the click opened no confirmation")
+        #expect(await client.commands.filter(Self.mutations.contains).isEmpty)
     }
 
     @Test(.timeLimit(.minutes(1))) func syncAsksBeforeItTouchesMoreThanItsSkill() async throws {
@@ -199,14 +268,11 @@ import Testing
         let confirmation = try #require(Self.confirmation(of: window), "the click opened no confirmation")
         #expect(await client.commands.filter(Self.mutations.contains).isEmpty, "nothing runs before the yes")
         #expect(runner.activity.isEmpty && !runner.isRunning)
-        #expect(confirmation.texts.contains("Install jira-syntax from the lock?"))
-        #expect(
-            confirmation.texts.contains(
-                "Installs the version skills.lock pins.\n\nSync also resolves skills.toml and updates skills.lock."),
-            "\(confirmation.texts)")
-        #expect(Set(confirmation.buttons.map(\.title)) == ["Install", "Cancel"])
+        #expect(confirmation.texts.contains("Sync the whole scope?"), "\(confirmation.texts)")
+        #expect(confirmation.texts.contains(DetailFixTests.resolveOnlyMessage), "\(confirmation.texts)")
+        #expect(Set(confirmation.buttons.map(\.title)) == ["Sync", "Cancel"])
 
-        try #require(confirmation.buttons.first { $0.title == "Install" }).performClick(nil)
+        try #require(confirmation.buttons.first { $0.title == "Sync" }).performClick(nil)
         ActivityDrawerHostTests.settle(window, view)
         #expect(await Self.finished(1, runner), "the yes started no run")
         let entry = try #require(runner.activity.first)
@@ -279,19 +345,19 @@ import Testing
             return try #require(header.fix)
         }
         let alone = try await fix(DetailFixTests.alone, "jira-syntax")
-        #expect(alone.isEnabled && !alone.asks && alone.note == nil)
+        #expect(alone.isEnabled && alone.question == nil)
         #expect(alone.help == DetailCopy.fixHelp(.sync, resolves: false))
-        #expect(alone.restores.map(\.skill) == ["jira-syntax"])
 
         let resolving = try await fix(DesignFixtures.agents, "jira-syntax")
-        #expect(resolving.asks && resolving.note == DetailCopy.syncAlsoResolves)
+        #expect(resolving.question?.restores.map(\.skill) == ["jira-syntax"])
+        #expect(resolving.question?.resolved == ["acme/gone"])
         #expect(resolving.help == DetailCopy.fixHelp(.sync, resolves: true))
 
         let api = try await fix(DesignFixtures.api, "sql-review")
-        #expect(api.asks && api.restores.map(\.skill) == ["sql-review", "jira-syntax"])
+        #expect(api.question?.restores.map(\.skill) == ["sql-review", "jira-syntax"] && api.question?.resolved == [])
 
         let repair = try await fix(DesignFixtures.agents, "notes")
-        #expect(repair.title == "Repair" && !repair.asks && repair.restores.isEmpty && repair.note == nil)
+        #expect(repair.title == "Repair" && repair.question == nil)
         #expect(repair.help == DetailCopy.fixHelp(.repair, resolves: true))
     }
 }

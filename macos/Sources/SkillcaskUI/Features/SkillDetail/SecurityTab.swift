@@ -201,7 +201,6 @@ struct SecurityTab: View {
 
     // MARK: - Derived
 
-    /// The dialog's presentation, backed by the gate so a dismissal cancels.
     private var footnoteText: String? {
         switch content.footnote {
         case .scanned(let locked): checkedAt.map { SecurityCopy.scanned($0, locked: locked) }
