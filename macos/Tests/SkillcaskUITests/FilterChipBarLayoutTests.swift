@@ -6,8 +6,10 @@ import Testing
 @testable import SkillcaskUI
 
 /// The list's filter bar (S2, G21) wraps: every chip whole and inside the bar at every list column width, one
-/// line as an `HStack` draws it where all fit, and line breaks that do not depend on the counts. The real
-/// `FilterChipBar` in a borderless window that is never shown; `StableFlowLayout` records what it placed.
+/// line as an `HStack` draws it where all fit, and line breaks that do not depend on the counts. Where the chips
+/// go is `StableFlowLayout.frames` over the chips' measured sizes; the real `FilterChipBar` must then be exactly
+/// as large as those frames, and the layout's own placement is read back from boxes in a borderless window that
+/// is never shown.
 @Suite(.serialized) @MainActor struct FilterChipBarLayoutTests {
     // MARK: - Line breaks
 
@@ -65,22 +67,70 @@ import Testing
     }
 
     /// A template lends its width to the subview before it, the widest of several; one with no subview before
-    /// it takes no place and breaks no line.
+    /// it takes no place and breaks no line. Read from where the layout placed the two drawn boxes.
     @Test(.timeLimit(.minutes(1)), arguments: [(CGFloat(116), 1), (115.5, 2)])
     func templatesOnlyLendTheirWidth(width: CGFloat, lines: Int) throws {
-        func box(_ width: CGFloat) -> some View { Color.red.frame(width: width, height: 22) }
-        let placement = try Self.place(width: width) {
+        let frames = try Self.placed(width: width, count: 2) { placed in
             StableFlowLayout(spacing: 6) {
-                box(500).flowBreakTemplate()
-                box(40)
-                box(80).flowBreakTemplate()
-                box(60).flowBreakTemplate()
-                box(30)
+                Self.box(500).flowBreakTemplate()
+                Self.box(40).placed(0, in: placed)
+                Self.box(80).flowBreakTemplate()
+                Self.box(60).flowBreakTemplate()
+                Self.box(30).placed(1, in: placed)
             }
         }
-        #expect(placement.frames.map(\.size) == [CGSize(width: 40, height: 22), CGSize(width: 30, height: 22)])
-        #expect(placement.frames[0].origin == .zero)
-        #expect(placement.frames[1].origin == (lines == 1 ? CGPoint(x: 46, y: 0) : CGPoint(x: 0, y: 28)))
+        #expect(frames.map(\.size) == [CGSize(width: 40, height: 22), CGSize(width: 30, height: 22)])
+        #expect(frames[0].origin == .zero)
+        #expect(frames[1].origin == (lines == 1 ? CGPoint(x: 46, y: 0) : CGPoint(x: 0, y: 28)))
+    }
+
+    /// A subview wider than the bar is offered the bar's width: a one-line title truncates on a line of its own
+    /// instead of running past the edge, and the next subview still starts a line below it.
+    @Test(.timeLimit(.minutes(1))) func aSubviewWiderThanTheBarTruncatesInsideIt() throws {
+        let title = String(repeating: "Needs attention ", count: 8)
+        let own: CGFloat = NSHostingView(rootView: Text(title).lineLimit(1)).fittingSize.width
+        #expect(own > 120)
+        let frames = try Self.placed(width: 120, count: 2) { placed in
+            StableFlowLayout(spacing: 6) {
+                Text(title).lineLimit(1).placed(0, in: placed)
+                Self.box(30).placed(1, in: placed)
+            }
+        }
+        #expect(frames[0].minX == 0)
+        #expect(frames[0].width <= 120)
+        #expect(frames[0].width > 60)
+        #expect(frames[1].origin == CGPoint(x: 0, y: frames[0].height + 6))
+    }
+
+    /// A subview that fits draws at its own measured size, not squeezed nor stretched to the bar, and the lines
+    /// start at the bar's origin wherever the bar sits (here inside padding).
+    @Test(.timeLimit(.minutes(1))) func subviewsThatFitDrawAtTheirOwnSizeFromTheBarsOrigin() throws {
+        let chip = FilterChip("Updates", count: 3, countSeverity: .update, isActive: false) {}
+        let chipSize: CGSize = Self.measure([chip])[0]
+        let inset = EdgeInsets(top: 7, leading: 11, bottom: 5, trailing: 13)
+        let frames = try Self.placed(width: 144, count: 2) { placed in
+            StableFlowLayout(spacing: 6) {
+                chip.placed(0, in: placed)
+                // As wide as it is offered: its ideal 40 pt only when offered no more.
+                Color.red.frame(minWidth: 10, idealWidth: 40, maxWidth: .infinity).frame(height: 22)
+                    .placed(1, in: placed)
+            }
+            .padding(inset)
+        }
+        #expect(frames[0] == CGRect(origin: CGPoint(x: 11, y: 7), size: chipSize))
+        let secondX: CGFloat = chipSize.width + 6 + 11
+        let fitsAfter: Bool = chipSize.width + 6 + 40 <= 120
+        let second = fitsAfter ? CGPoint(x: secondX, y: 7) : CGPoint(x: 11, y: 7 + chipSize.height + 6)
+        #expect(frames[1] == CGRect(origin: second, size: CGSize(width: 40, height: 22)))
+    }
+
+    /// Placing offers a subview its own size's width, so a subview that fits draws exactly as measured.
+    @Test func aSubviewThatFitsIsOfferedItsOwnWidth() {
+        let bounds = CGRect(x: 10, y: 0, width: 120, height: 50)
+        let fits = StableFlowLayout.proposal(CGSize(width: 80.5, height: 22), in: bounds)
+        #expect(fits == ProposedViewSize(width: 80.5, height: nil))
+        let tooWide = StableFlowLayout.proposal(CGSize(width: 400, height: 22), in: bounds)
+        #expect(tooWide == ProposedViewSize(width: 120, height: nil))
     }
 
     // MARK: - The bar
@@ -93,9 +143,9 @@ import Testing
 
     /// Every chip is inside the bar at its own untruncated size, in reading order, with no two overlapping.
     @Test(.timeLimit(.minutes(1)), arguments: [minimumWidth, idealWidth, 400, 640])
-    func everyChipIsWholeAndInsideTheBar(width: CGFloat) throws {
-        let placement = try Self.place(counts: Self.counts, width: width)
-        #expect(placement.size.width == width)
+    func everyChipIsWholeAndInsideTheBar(width: CGFloat) {
+        let placement = Self.place(counts: Self.counts, width: width)
+        #expect(Self.barSize(counts: Self.counts, width: width) == placement.size)
         #expect(placement.frames.count == Filter.allCases.count)
         for (filter, frame) in zip(Filter.allCases, placement.frames) {
             #expect(Self.isWhole(frame.size, Self.chip(filter, counts: Self.counts)), "\(filter) is \(frame.size)")
@@ -112,16 +162,18 @@ import Testing
 
     /// The fifth chip, never in view before, and how many lines the column's two named widths take.
     @Test(.timeLimit(.minutes(1)), arguments: [(minimumWidth, 3), (idealWidth, 2), (640, 1)])
-    func theBarTakesAsManyLinesAsTheWidthNeeds(width: CGFloat, lines: Int) throws {
-        let placement = try Self.place(counts: Self.counts, width: width)
+    func theBarTakesAsManyLinesAsTheWidthNeeds(width: CGFloat, lines: Int) {
+        let placement = Self.place(counts: Self.counts, width: width)
         #expect(Set(placement.frames.map(\.minY)).count == lines)
-        #expect(placement.size.height == CGFloat(lines) * Size.chip + CGFloat(lines - 1) * Spacing.inline)
+        let height: CGFloat = CGFloat(lines) * Size.chip + CGFloat(lines - 1) * Spacing.inline
+        #expect(placement.size.height == height)
+        #expect(Self.barSize(counts: Self.counts, width: width) == CGSize(width: width, height: height))
     }
 
     /// Where all five fit, the bar is the one line an `HStack` with `Spacing.inline` draws: each chip `Spacing.inline`
     /// after the one before, the same width in all, the same 22 pt height.
     @Test(.timeLimit(.minutes(1))) func aWideBarIsTheOneLineAnHStackDraws() throws {
-        let placement = try Self.place(counts: Self.counts, width: 640)
+        let placement = Self.place(counts: Self.counts, width: 640)
         let stack = NSHostingView(
             rootView: HStack(spacing: Spacing.inline) {
                 ForEach(Filter.allCases, id: \.self) { Self.chip($0, counts: Self.counts) }
@@ -136,22 +188,41 @@ import Testing
         let packed = try #require(placement.frames.last).maxX
         #expect(packed.rounded(.up) == stack.width)
         #expect(placement.size == CGSize(width: 640, height: stack.height))
+        #expect(Self.barSize(counts: Self.counts, width: 640) == placement.size)
         #expect(stack.height == Size.chip)
     }
 
-    /// A count appearing, changing, reaching two digits or going away (offline drops Updates') moves no chip to
-    /// another line and leaves the bar's height alone, at every width from the minimum to one line.
-    @Test(.timeLimit(.minutes(1))) func countsNeverMoveAChipToAnotherLine() throws {
+    /// No count up to 99 draws a badge wider than the 88 a chip reserves: its digits are tabular (G21).
+    @Test(.timeLimit(.minutes(1))) func noTwoDigitCountIsWiderThanTheReservedOne() {
+        let counts: [Int] = Array(1...99)
+        let badges: [CGSize] = Self.measure(counts.map { CountBadge($0, severity: .error, variant: .small) })
+        let reserved: CGSize =
+            Self.measure([CountBadge(FilterChipBar.reservedCount, severity: .error, variant: .small)])[0]
+        for (count, badge) in zip(counts, badges) {
+            #expect(badge.width <= reserved.width, "\(count) is \(badge.width) pt, 88 is \(reserved.width) pt")
+            #expect(badge.height == reserved.height)
+        }
+        let twoDigits: Set<CGFloat> = Set(badges[9...].map(\.width))
+        #expect(twoDigits == [reserved.width])
+    }
+
+    /// The bar's lines follow the width only: with no count, any count up to 99, or none offline, the real bar is
+    /// as large as the reserved badges make it, at the named widths and on both sides of the one-line break.
+    @Test(.timeLimit(.minutes(1))) func countsNeverMoveAChipToAnotherLine() {
         let countSets: [[Filter: Int]] = [
             [:], [.needsAttention: 0, .updates: 0], [.needsAttention: 8], [.updates: 3], Self.counts,
             [.needsAttention: 40, .updates: 17], [.needsAttention: 88, .updates: 88],
         ]
-        for width in stride(from: Self.minimumWidth, through: 520, by: 4) {
-            let rows = try countSets.map { try Self.place(counts: $0, width: width) }
-            let lines = rows.map { $0.frames.map(\.minY) }
-            #expect(Set(lines).count == 1, "lines differ with the counts at \(width) pt: \(lines)")
-            #expect(rows.allSatisfy { $0.size == rows[0].size })
+        let oneLine: CGFloat = Self.oneLineWidth()
+        let widths: [CGFloat] = [Self.minimumWidth, Self.idealWidth, oneLine - 0.5, oneLine, 640]
+        for width in widths {
+            let expected: CGSize = Self.place(counts: [.needsAttention: 88, .updates: 88], width: width).size
+            for counts in countSets {
+                #expect(Self.barSize(counts: counts, width: width) == expected, "\(counts) at \(width) pt")
+            }
         }
+        #expect(Self.barSize(counts: [:], width: oneLine).height == Size.chip)
+        #expect(Self.barSize(counts: [:], width: oneLine - 0.5).height > Size.chip)
     }
 
     @Test func onlyTheChipsThatCountReserveABadge() {
@@ -211,17 +282,87 @@ import Testing
 
     // MARK: - Helpers
 
-    /// What `StableFlowLayout` placed for the bar at `width`.
-    static func place(counts: [Filter: Int], width: CGFloat) throws -> StableFlowLayout.Placement {
-        try place(width: width) { FilterChipBar(counts: counts, selection: .constant(.all)) }
+    /// The bar's size and its chips' frames in it.
+    struct Placement {
+        let size: CGSize
+        let frames: [CGRect]
     }
 
-    /// What `StableFlowLayout` placed for `content` at `width`. Nothing suspends between the layout and the read.
-    static func place(width: CGFloat, @ViewBuilder content: () -> some View) throws -> StableFlowLayout.Placement {
-        _ = NSApplication.shared
-        StableFlowLayout.lastPlacement = nil
+    /// Where the bar's chips go at `width`, and the bar's size: `StableFlowLayout.frames` over each chip's
+    /// measured size, a counting chip's line break as wide as its 88 sizer when that is wider.
+    static func place(counts: [Filter: Int], width: CGFloat) -> Placement {
+        let frames = StableFlowLayout.frames(
+            sizes: chipSizes(counts: counts), breakWidths: breakWidths(counts: counts), available: width,
+            spacing: Spacing.inline)
+        let height: CGFloat = frames.map(\.maxY).max() ?? 0
+        return Placement(size: CGSize(width: width, height: height), frames: frames)
+    }
+
+    static func chipSizes(counts: [Filter: Int]) -> [CGSize] {
+        measure(Filter.allCases.map { chip($0, counts: counts) })
+    }
+
+    static func breakWidths(counts: [Filter: Int]) -> [CGFloat] {
+        let chips: [CGSize] = chipSizes(counts: counts)
+        let sizers: [CGSize] = measure(
+            Filter.allCases.map { FilterChipSizer(title: FilterCopy.title($0), count: FilterChipBar.reservedCount) })
+        var widths: [CGFloat] = []
+        for (index, filter) in Filter.allCases.enumerated() {
+            let own: CGFloat = chips[index].width
+            widths.append(FilterChipBar.reservesCount(filter) ? max(own, sizers[index].width) : own)
+        }
+        return widths
+    }
+
+    /// The narrowest width that holds every chip on one line with its reserved badge.
+    static func oneLineWidth() -> CGFloat {
+        StableFlowLayout.packedWidth(widths: breakWidths(counts: [:]), spacing: Spacing.inline)
+    }
+
+    /// The size the real bar takes when offered `width`.
+    static func barSize(counts: [Filter: Int], width: CGFloat) -> CGSize {
+        measure(
+            [FilterChipBar(counts: counts, selection: .constant(.all))],
+            proposal: ProposedViewSize(width: width, height: nil))[0]
+    }
+
+    /// The sizes `views` answer `proposal` with, unrounded, as a `Layout` asks its subviews.
+    static func measure<V: View>(_ views: [V], proposal: ProposedViewSize = .unspecified) -> [CGSize] {
+        let sink = Sink()
         let host = NSHostingView(
-            rootView: content()
+            rootView: Measure(proposal: proposal, sink: sink) {
+                ForEach(views.indices, id: \.self) { views[$0] }
+            })
+        _ = host.fittingSize
+        return sink.sizes
+    }
+
+    /// Records its subviews' answers to one proposal.
+    private struct Measure: Layout {
+        let proposal: ProposedViewSize
+        let sink: Sink
+
+        func sizeThatFits(proposal _: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            sink.sizes = subviews.map { $0.sizeThatFits(proposal) }
+            return .zero
+        }
+
+        func placeSubviews(in _: CGRect, proposal _: ProposedViewSize, subviews _: Subviews, cache: inout ()) {}
+    }
+
+    /// What `Measure` and `placed(_:in:)` record. Written by a layout pass or a geometry change and read by the
+    /// test that hosts them, all on the main thread.
+    final class Sink: @unchecked Sendable {
+        var sizes: [CGSize] = []
+        var frames: [Int: CGRect] = [:]
+    }
+
+    /// Where `content`'s subviews marked `placed(_:in:)` were drawn at `width`, in the bar's coordinates.
+    static func placed(width: CGFloat, count: Int, @ViewBuilder content: (Sink) -> some View) throws -> [CGRect] {
+        _ = NSApplication.shared
+        let sink = Sink()
+        let host = NSHostingView(
+            rootView: content(sink)
                 .frame(width: width)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading))
         host.frame = NSRect(x: 0, y: 0, width: 700, height: 200)
@@ -230,10 +371,11 @@ import Testing
         // Closed here, released by ARC: AppKit's release on close would free it a second time.
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        window.layoutIfNeeded()
-        host.layoutSubtreeIfNeeded()
-        return try #require(StableFlowLayout.lastPlacement)
+        ActivityDrawerHostTests.settle(window, host)
+        return try (0..<count).map { try #require(sink.frames[$0]) }
     }
+
+    static func box(_ width: CGFloat) -> some View { Color.red.frame(width: width, height: 22) }
 
     /// A filter's chip as the bar draws it, with its count's badge.
     static func chip(_ filter: Filter, counts: [Filter: Int]) -> FilterChip {
@@ -248,5 +390,16 @@ import Testing
     static func isWhole(_ placed: CGSize, _ chip: FilterChip) -> Bool {
         let own = NSHostingView(rootView: chip).fittingSize
         return placed.height == own.height && placed.width.rounded(.up) == own.width
+    }
+}
+
+extension View {
+    /// Records where this view was drawn, in its window, as subview `index` of `FilterChipBarLayoutTests.placed`.
+    fileprivate func placed(_ index: Int, in sink: FilterChipBarLayoutTests.Sink) -> some View {
+        onGeometryChange(for: CGRect.self) {
+            $0.frame(in: .global)
+        } action: {
+            sink.frames[index] = $0
+        }
     }
 }

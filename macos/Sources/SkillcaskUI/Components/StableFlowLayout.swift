@@ -8,7 +8,9 @@ import SwiftUI
 /// leading edge with `spacing` between subviews and between lines, exactly as an `HStack` places one line.
 ///
 /// It claims the whole proposed width: reporting the packed width would get it re-proposed narrower than the
-/// breaks were computed for, and it would wrap again.
+/// breaks were computed for, and it would wrap again. A subview is offered its own width, or the bar's when it is
+/// wider: a title too long for any line truncates on a line of its own when it is limited to one line; a
+/// multi-line subview given a narrower width would wrap taller than it was measured.
 struct StableFlowLayout: Layout {
     let spacing: CGFloat
 
@@ -74,23 +76,25 @@ struct StableFlowLayout: Layout {
             sizes: items.map(\.size), breakWidths: items.map(\.breakWidth), available: bounds.width, spacing: spacing)
         for (item, frame) in zip(items, frames) {
             let origin = CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY)
-            subviews[item.index].place(at: origin, proposal: .unspecified)
+            subviews[item.index].place(at: origin, proposal: Self.proposal(item.size, in: bounds))
             // A template is hidden by its owner; it sits under the subview it measures for.
             for template in item.templates {
-                subviews[template].place(at: origin, proposal: .unspecified)
+                subviews[template.index].place(at: origin, proposal: Self.proposal(template.size, in: bounds))
             }
         }
-        #if DEBUG
-            Self.lastPlacement = Placement(size: bounds.size, frames: frames)
-        #endif
     }
 
-    /// A drawn subview: its index, its own size, and the width its line break counts.
+    /// What a subview is offered when placed: its own width, no more than the bounds'.
+    static func proposal(_ size: CGSize, in bounds: CGRect) -> ProposedViewSize {
+        ProposedViewSize(width: min(size.width, bounds.width), height: nil)
+    }
+
+    /// A drawn subview: its index, its own size, the width its line break counts, and its templates with theirs.
     private struct Item {
         let index: Int
         let size: CGSize
         var breakWidth: CGFloat
-        var templates: [Int] = []
+        var templates: [(index: Int, size: CGSize)] = []
     }
 
     /// The drawn subviews in order, each with the widest of the templates that follow it. A template with no
@@ -102,25 +106,13 @@ struct StableFlowLayout: Layout {
             if subview[BreakTemplate.self] {
                 guard let last = items.indices.last else { continue }
                 items[last].breakWidth = max(items[last].breakWidth, size.width)
-                items[last].templates.append(index)
+                items[last].templates.append((index, size))
             } else {
                 items.append(Item(index: index, size: size, breakWidth: size.width))
             }
         }
         return items
     }
-
-    #if DEBUG
-        /// What the last `placeSubviews` of any `StableFlowLayout` did: the bounds' size and the drawn subviews'
-        /// frames in them (templates left out). Debug builds only, for `FilterChipBarLayoutTests`; a reader must
-        /// not suspend between the layout and the read, or another layout's placement may be what it finds.
-        struct Placement: Equatable {
-            let size: CGSize
-            let frames: [CGRect]
-        }
-
-        nonisolated(unsafe) static var lastPlacement: Placement?
-    #endif
 }
 
 extension View {

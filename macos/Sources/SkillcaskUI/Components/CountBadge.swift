@@ -23,6 +23,16 @@ public struct CountBadge: View {
 
         /// The board's `min-width` equals its `height` for both sizes.
         public var minWidth: CGFloat { height }
+
+        /// The caption at Semibold; the chip count's digits are tabular, so every two-digit count is exactly as
+        /// wide as the 88 `FilterChipBar` reserves (G21). The regular badge keeps the proportional digits: nothing
+        /// lays out around its width, and tabular ones would widen a "1" in the sidebar and the toolbar.
+        public var font: Font {
+            switch self {
+            case .regular: Font.Token.captionSemibold
+            case .small: Font.Token.captionSemibold.monospacedDigit()
+            }
+        }
     }
 
     public let count: Int
@@ -60,7 +70,7 @@ public struct CountBadge: View {
     public var body: some View {
         if let text = Self.text(count) {
             Text(text)
-                .font(Font.Token.captionSemibold)
+                .font(variant.font)
                 .foregroundStyle(Self.textColor(severity))
                 .lineLimit(1)
                 .padding(.horizontal, Spacing.xs)

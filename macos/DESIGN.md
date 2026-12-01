@@ -219,10 +219,10 @@ Code comments cite these by number.
   Every chip stays whole and in view at every column width: one line where all fit with their
   reserved badges (drawn as before), two at the 360 pt ideal, three at the 300 pt minimum
   (`StableFlowLayout`). A line break counts each chip that can carry a count (Needs attention,
-  Updates) as if it showed a two-digit badge, so the bar's height follows the column's width only:
-  the list does not move when a count appears, changes or goes away offline, short of a
-  three-digit count. Add Skill's source bar still scrolls sideways: its row spans the sheet, 900 pt
-  or more.
+  Updates) as if it showed a two-digit badge; chip counts use tabular digits, so every two-digit
+  count is exactly that wide. The bar's height follows the column's width only: the list does not
+  move when a count appears, changes or goes away offline, short of a three-digit count. Add
+  Skill's source bar still scrolls sideways: its row spans the sheet, 900 pt or more.
 
 ## Open questions
 
