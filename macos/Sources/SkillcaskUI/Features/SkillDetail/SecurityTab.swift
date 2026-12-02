@@ -148,7 +148,7 @@ struct SecurityTab: View {
     }
 
     /// The restore button under the `modified` group, the edit warning when files are replaced, and the
-    /// confirmation naming every skill the scope-wide `install --frozen` restores.
+    /// confirmation naming every skill the scope-wide `install --frozen` restores (`RestoreConfirmation`).
     private func restoreActions(_ restore: LockRestore) -> some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
             Button(SecurityCopy.restoreButton(restore.reason)) { reinstallGate.request() }
@@ -159,20 +159,7 @@ struct SecurityTab: View {
             }
         }
         .padding(.top, Spacing.xs)
-        .confirmationDialog(
-            SecurityCopy.restoreQuestion(content.restores), isPresented: reinstallPresented, titleVisibility: .visible
-        ) {
-            Button(
-                SecurityCopy.restoreConfirm(content.restores), role: content.restoreReplacesFiles ? .destructive : nil
-            ) {
-                if reinstallGate.confirm() {
-                    onReinstall()
-                }
-            }
-            Button(SecurityCopy.cancel, role: .cancel) { reinstallGate.cancel() }
-        } message: {
-            Text(SecurityCopy.restoreMessage(content.restores))
-        }
+        .modifier(RestoreConfirmation(gate: $reinstallGate, restores: content.restores, onConfirm: onReinstall))
     }
 
     /// The reach card: heading, the quiet "not a judgement", then one `ChipGroup` per list with items.
@@ -213,13 +200,6 @@ struct SecurityTab: View {
     }
 
     // MARK: - Derived
-
-    /// The dialog's presentation, backed by the gate so a dismissal cancels.
-    private var reinstallPresented: Binding<Bool> {
-        Binding(
-            get: { reinstallGate.isAsking },
-            set: { if !$0 { reinstallGate.cancel() } })
-    }
 
     private var footnoteText: String? {
         switch content.footnote {

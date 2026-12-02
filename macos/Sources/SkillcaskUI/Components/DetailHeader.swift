@@ -23,16 +23,30 @@ public struct DetailHeader: View {
     public let allowedRange: String?
     /// The day the strip's "3 days ago" counts to; previews and tests pin it.
     public let now: Date
+    /// The row's reach (`ScopeStore.agentReach(for:)`): what Repair would fix
+    /// (`DetailActions.resolve(_:offline:agents:)`).
+    public let agents: AgentReach
+    /// The scope's snapshot and whether a run is in flight: they enable Sync and Repair as they do in the toolbar
+    /// and the Scope menu (`DetailActions.canRun`).
+    public let snapshot: ScopeSnapshot?
+    public let isBusy: Bool
     public let onUpdate: () -> Void
     public let onAdopt: () -> Void
     public let onRemove: () -> Void
     public let onReviewChanges: () -> Void
+    /// Starts Sync or Repair for the whole scope: the caller hands the action to `ActionRunner.start`.
+    public let onRun: (ActionRunner.Action) -> Void
+
+    /// The confirmation in front of a Sync that would touch other skills.
+    @State private var syncGate = SecurityContent.ReinstallGate()
 
     public init(
         entry: SkillEntry, isOffline: Bool = false, selectedTab: Binding<DetailTab>, requiredBy: [String]? = nil,
-        allowedRange: String? = nil, now: Date = .now, onUpdate: @escaping () -> Void = {},
+        allowedRange: String? = nil, now: Date = .now, agents: AgentReach = .none, snapshot: ScopeSnapshot? = nil,
+        isBusy: Bool = false, onUpdate: @escaping () -> Void = {},
         onAdopt: @escaping () -> Void = {},
-        onRemove: @escaping () -> Void = {}, onReviewChanges: @escaping () -> Void = {}
+        onRemove: @escaping () -> Void = {}, onReviewChanges: @escaping () -> Void = {},
+        onRun: @escaping (ActionRunner.Action) -> Void = { _ in }
     ) {
         self.entry = entry
         self.isOffline = isOffline
@@ -40,10 +54,14 @@ public struct DetailHeader: View {
         self.requiredBy = requiredBy
         self.allowedRange = allowedRange
         self.now = now
+        self.agents = agents
+        self.snapshot = snapshot
+        self.isBusy = isBusy
         self.onUpdate = onUpdate
         self.onAdopt = onAdopt
         self.onRemove = onRemove
         self.onReviewChanges = onReviewChanges
+        self.onRun = onRun
     }
 
     public var body: some View {
@@ -88,7 +106,7 @@ public struct DetailHeader: View {
     // MARK: - Derived
 
     private var actions: DetailActions {
-        DetailActions.resolve(entry, offline: isOffline)
+        DetailActions.resolve(entry, offline: isOffline, agents: agents)
     }
 
     /// The health the state line states: `HealthMapping.stateHealth` (state and update; findings only when one
@@ -210,6 +228,8 @@ public struct DetailHeader: View {
                 Button(DetailCopy.adopt, action: onAdopt)
                     .buttonStyle(.borderedProminent)
                     .tint(Color.accent)
+            case .sync, .repair:
+                EmptyView()
             case .upToDate:
                 quiet(DetailCopy.upToDate)
             case .updatesUnknown:
@@ -220,6 +240,7 @@ public struct DetailHeader: View {
             if actions.showsEditNote {
                 quiet(DetailCopy.editInRepository)
             }
+            fixButton
             if actions.showsRemove {
                 Button(action: onRemove) {
                     Text(DetailCopy.remove).foregroundStyle(Color.controlErrorText)
@@ -234,6 +255,55 @@ public struct DetailHeader: View {
         Text(text)
             .font(Font.Token.callout)
             .foregroundStyle(Color.textSecondary)
+    }
+
+    /// Sync or Repair as the header draws it: the primary of a skill with something to fix.
+    struct Fix {
+        let title: String
+        /// Says that the run acts on the whole scope, then what it does.
+        let help: String
+        /// As the toolbar's Sync and the Scope menu's Repair (`DetailActions.canRun`).
+        let isEnabled: Bool
+        /// What the button asks before it starts, when Sync would touch more than this skill
+        /// (`DetailActions.syncQuestion`); nil for a Sync that starts at once and for Repair.
+        let question: SyncQuestion?
+        /// Hands the toolbar's action to `onRun`: at once, or from the confirmation's yes.
+        let start: () -> Void
+    }
+
+    /// The fixing button, nil when the primary is none (`DetailActions.resolve`).
+    var fix: Fix? {
+        guard let run = actions.primary?.run, let title = DetailCopy.fix(run) else { return nil }
+        let onRun = onRun
+        let resolves = ActionRunner.syncResolves(snapshot)
+        return Fix(
+            title: title, help: DetailCopy.fixHelp(run, resolves: resolves) ?? title,
+            isEnabled: DetailActions.canRun(run, snapshot: snapshot, isBusy: isBusy),
+            question: run == .sync ? DetailActions.syncQuestion(of: entry, in: snapshot) : nil,
+            start: { onRun(run) })
+    }
+
+    /// `fix` as a button, after the project skill's note: the Iris primary, like Update and Adopt. A Sync that
+    /// would touch more than its skill asks first (`SyncConfirmation`, which also drops a question left open when
+    /// the button goes or stops asking).
+    @ViewBuilder private var fixButton: some View {
+        if let fix {
+            Button {
+                if fix.question != nil {
+                    syncGate.request()
+                } else {
+                    fix.start()
+                }
+            } label: {
+                Text(fix.title).fontWeight(.semibold)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Color.accent)
+            .help(fix.help)
+            .disabled(!fix.isEnabled)
+            .modifier(SyncConfirmation(gate: $syncGate, question: fix.question, onConfirm: fix.start))
+            .onChange(of: entry.id) { syncGate.cancel() }
+        }
     }
 
     private func updateStrip(to target: String) -> some View {

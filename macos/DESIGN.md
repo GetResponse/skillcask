@@ -17,7 +17,7 @@ change fails until both are updated.
 |---|---|
 | S1 | Scope Overview: health strip and cards (Health, Updates, Security, Sources, Policy, Agents) |
 | S2 | Skills list: rows with status dot, filter chips, search, sort; empty, no matches, refreshing (not a live refresh: quiet, no fade, no Checking line), offline |
-| S3 | Skill detail: header with state and actions, tabs; project, dependency, not managed, abandoned |
+| S3 | Skill detail: header with state and actions (Sync when not installed, Repair for a broken link), tabs; project, dependency, not managed, abandoned |
 | S4 | Contents tab: SKILL.md front matter as a table and the body as read-only Markdown |
 | S5 | Security tab: audit findings grouped by rule, reach as chip groups, changed-on-disk actions |
 | S6 | Versions tab: installed, within range, latest, cooldown, tag moved |
@@ -308,6 +308,31 @@ them by number; the numbers have gaps.
   of a banner or message strip is selectable, so it can be copied; its buttons and links are not.
 - Activity (⌥⌘L) is a drawer in the list column with one row per run this session: title, command,
   exit word, duration and the full transcript. It opens by itself only from a failure's Details.
+- The skill detail's primary action is what fixes the skill (no board draws it); the first of
+  these that applies. A not managed skill: Adopt…. A skill whose `status` state is `not installed`:
+  Sync, also when an update waits or the app is offline. A newer version inside the range: Update
+  to X… or Review changes…, as the Main board draws pdf, whose Claude Code link is wrong. A skill
+  with a `link missing`, `link wrong` or `store link broken` line under "Available to": Repair,
+  where "Up to date", "Updates unknown" or nothing stood, whatever its state line says (a skill
+  changed on disk with a wrong link gets Repair). Else the quiet text. `blocked`, `store blocked`,
+  `checking…` and `not checked` offer no Repair, which would leave them as they are; "Needs sync"
+  and "Changed on disk" offer no Sync here: the toolbar's Sync and the Security tab's Reinstall
+  from lock are theirs. Sync and Repair start the toolbar's and the Scope menu's run for the whole
+  scope, which their help says: the same command, progress, toast and Activity row, enabled as
+  there (Sync while `status` names something to sync, both only while no run is in flight in any
+  scope). Repair starts at once. So does Sync when this skill is all it would touch; when it would
+  also restore another locked skill that is not installed or changed on disk, or resolve
+  skills.toml and rewrite skills.lock, it first asks "Sync the whole scope?". The question is its
+  own, not the Security tab's, whose run is `install --frozen`: it names the locked skills
+  restored and the packages that need sync, and says that Sync installs exactly what skills.lock
+  pins only when the lock is not rewritten. Not named: the skills of a package that needs sync
+  (`status` prints it as one row) and dependencies that resolving adds or drops. Edits (Q15): a
+  restored skill changed on disk is named and warned about; for a package that needs sync the
+  message says only that edits inside its skills may be replaced. Sync is the destructive button
+  in both cases. A question still open when
+  the button goes (a refresh shows the skill installed) is dropped, never asked again without a
+  click. The toolbar's Sync asks nothing, as before. The list row's hover Update… follows the
+  update rules alone.
 - The Add Skill sheet stays open after an add, so several skills can be added in one visit. The
   progress covers the body during the run; then the results are back with the same query, source
   filter and scroll position, the selection and the keyboard on the added row (the field keeps the

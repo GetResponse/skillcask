@@ -10,6 +10,19 @@ import SkillcaskDomain
 /// Safety rule (Versions-States "Tag moved"): when the version in range comes from a tag that now points at other
 /// content (`Update.note`, Q3), Update is never the default: the slot is a plain "Review changes…" and the blue
 /// strip is hidden, since the Versions tab explains the move. Update stays reachable from the Review sheet.
+///
+/// What fixes the skill takes the slot (DESIGN.md, Interaction; no board draws it). The first that applies:
+/// 1. A not managed skill offers Adopt…: skillcask installed and linked nothing of it.
+/// 2. A skill `status` calls not installed offers Sync.
+/// 3. A newer version inside the range offers Update to X… or Review changes…, as the Main board draws pdf, whose
+///    Claude Code link is wrong: the update rules above.
+/// 4. A link Repair fixes (`agents`: missing, wrong, or a project skill's broken store link) offers Repair where
+///    "Up to date", "Updates unknown" or nothing stood, whatever the state line says (a skill changed on disk
+///    with a wrong link gets Repair). A link only the user can free (`blocked`, `store blocked`) or one not
+///    checked (`checking…`, `not checked`) offers nothing: Repair would leave it as it is.
+/// 5. Else the quiet text of the update rules.
+/// Sync and Repair act on the whole scope (`Primary.run`), as in the toolbar; Sync asks first when it would touch
+/// more than this skill (`syncQuestion`).
 public struct DetailActions: Hashable, Sendable {
     /// What fills the primary slot: a button, or a quiet text where the button would be.
     public enum Primary: Hashable, Sendable {
@@ -17,8 +30,22 @@ public struct DetailActions: Hashable, Sendable {
         /// A plain bordered "Review changes…": an update whose tag moved (never a default Update button).
         case reviewChanges
         case adopt
+        /// Sync, for a skill that is not installed: the toolbar's run, for the whole scope.
+        case sync
+        /// Repair, for a skill with a missing or wrong link: the Scope menu's run, for the whole scope.
+        case repair
         case upToDate
         case updatesUnknown
+
+        /// The run of the whole scope a fixing action starts, the one the toolbar and the Scope menu start; nil
+        /// for every other slot.
+        public var run: ActionRunner.Action? {
+            switch self {
+            case .sync: .sync
+            case .repair: .repair
+            case .update, .reviewChanges, .adopt, .upToDate, .updatesUnknown: nil
+            }
+        }
     }
 
     public let primary: Primary?
@@ -46,23 +73,25 @@ public struct DetailActions: Hashable, Sendable {
     }
 
     /// The controls of `entry`; `offline` hides what needs `outdated`.
-    public static func resolve(_ entry: SkillEntry, offline: Bool) -> DetailActions {
+    ///
+    /// - Parameter agents: The row's reach (`ScopeStore.agentReach(for:)`), which names the links to repair; left
+    ///   out, no Repair is offered.
+    public static func resolve(_ entry: SkillEntry, offline: Bool, agents: AgentReach = .none) -> DetailActions {
         let target = offline ? nil : updateTarget(of: entry)
         let primary: Primary?
         switch entry.kind {
-        case .project, .handWritten:
-            primary = nil
         case .notManaged:
             primary = .adopt
-        case .package, .dependency, .packageOnly:
-            if target != nil, isTagMoved(entry) {
-                primary = .reviewChanges
-            } else if let target {
-                primary = .update(to: target)
-            } else if offline || entry.update == nil {
-                primary = .updatesUnknown
+        case .project, .handWritten, .package, .dependency, .packageOnly:
+            let slot = updateSlot(of: entry, offline: offline)
+            if entry.state == .notInstalled {
+                primary = .sync
+            } else if case .update? = slot {
+                primary = slot
+            } else if case .reviewChanges? = slot {
+                primary = slot
             } else {
-                primary = .upToDate
+                primary = repairs(agents) ? .repair : slot
             }
         }
         let showsRemove: Bool
@@ -83,6 +112,93 @@ public struct DetailActions: Hashable, Sendable {
         return DetailActions(
             primary: primary, showsEditNote: entry.isProjectSkill, showsRemove: showsRemove,
             showsStrip: target != nil && !isTagMoved(entry), showsSourcePill: showsSourcePill, showsPath: showsPath)
+    }
+
+    /// The update rules alone, as if nothing were there to fix: what the list row's hover Update… follows. Nil for
+    /// a project or local skill, which has no versions.
+    public static func updateSlot(of entry: SkillEntry, offline: Bool) -> Primary? {
+        let target = offline ? nil : updateTarget(of: entry)
+        switch entry.kind {
+        case .project, .handWritten:
+            return nil
+        case .notManaged:
+            return .adopt
+        case .package, .dependency, .packageOnly:
+            if target != nil, isTagMoved(entry) {
+                return .reviewChanges
+            } else if let target {
+                return .update(to: target)
+            } else if offline || entry.update == nil {
+                return .updatesUnknown
+            } else {
+                return .upToDate
+            }
+        }
+    }
+
+    /// Whether "Available to" names a link `doctor --fix` puts right: missing, wrong, or a project skill's broken
+    /// store link.
+    public static func repairs(_ agents: AgentReach) -> Bool {
+        !Set(agents.links.map(\.state)).isDisjoint(with: [.missing, .wrong, .storeLinkBroken])
+    }
+
+    /// Every skill the header's Sync of `entry` puts back from skills.lock, `entry` first when it is a locked
+    /// skill: `install` is scope-wide, so it also restores every other locked skill that is changed on disk or not
+    /// installed. The others are the Security tab's (`ScopeSnapshot.lockRestores`, from `audit`), and those
+    /// `status` alone names when `audit` did not list them. A row `install` does not take from the lock (a package
+    /// row without a skill, a project or a hand-written skill) is never named, `entry` included.
+    public static func syncRestores(of entry: SkillEntry, in snapshot: ScopeSnapshot?) -> [LockRestore] {
+        func restore(_ row: SkillEntry) -> LockRestore? {
+            if let restore = row.lockRestore {
+                return restore
+            }
+            guard row.isLocked else { return nil }
+            switch row.health {
+            case .notInstalled:
+                return LockRestore(skill: row.name, reason: .notInstalled, message: LockRestore.notInstalledMessage)
+            case .changedOnDisk:
+                return LockRestore(skill: row.name, reason: .changed, message: "")
+            default:
+                return nil
+            }
+        }
+        // The header offers Sync only for a skill `status` calls not installed (`resolve`), so a locked one is
+        // restored whatever its health says; any other kind is not `install`'s to take from the lock.
+        let fallback =
+            entry.isLocked
+            ? LockRestore(skill: entry.name, reason: .notInstalled, message: LockRestore.notInstalledMessage) : nil
+        let own = [restore(entry) ?? fallback].compactMap { $0 }
+        var seen = Set(own.map(\.skill))
+        let others = (snapshot?.entries ?? []).compactMap(restore).filter { seen.insert($0.skill).inserted }
+        return own + others
+    }
+
+    /// The rows whose skills.toml entry and skills.lock disagree (`Health.needsSync`), by name in the snapshot's
+    /// order: `status` prints each as one package row without its skills (`src/commands.rs` status). `install`
+    /// resolves them and rewrites the lock before it installs, so their skills can change version, come or go.
+    /// Empty exactly when `ActionRunner.syncResolves` is false.
+    public static func syncResolved(in snapshot: ScopeSnapshot?) -> [String] {
+        (snapshot?.entries ?? []).filter { if case .needsSync = $0.health { true } else { false } }.map(\.name)
+    }
+
+    /// Whether the header's Sync asks first (`SyncConfirmation`): it would restore another skill, or resolve
+    /// skills.toml and rewrite skills.lock (`syncResolved`). A Sync that touches this skill alone runs at once, as
+    /// the toolbar's always does.
+    public static func syncAsks(of entry: SkillEntry, in snapshot: ScopeSnapshot?) -> Bool {
+        syncRestores(of: entry, in: snapshot).contains { $0.skill != entry.name } || !syncResolved(in: snapshot).isEmpty
+    }
+
+    /// What the header's Sync of `entry` asks before it starts, nil when it starts at once (`syncAsks`).
+    public static func syncQuestion(of entry: SkillEntry, in snapshot: ScopeSnapshot?) -> SyncQuestion? {
+        guard syncAsks(of: entry, in: snapshot) else { return nil }
+        return SyncQuestion(restores: syncRestores(of: entry, in: snapshot), resolved: syncResolved(in: snapshot))
+    }
+
+    /// Whether the button of a fixing action is enabled: the toolbar's rule for Sync (the scope has data, no run
+    /// is in flight, and `status` names something to sync) and the Scope menu's for Repair (the first two).
+    public static func canRun(_ action: ActionRunner.Action, snapshot: ScopeSnapshot?, isBusy: Bool) -> Bool {
+        guard ToolbarRules.isLoaded(snapshot), !isBusy else { return false }
+        return action == .sync ? ToolbarRules.canSync(snapshot) : true
     }
 
     /// The row's update comes from a moved tag (`tag v4.1.0 moved from … to …`).

@@ -17,6 +17,18 @@ extension PreviewRegistry {
         Entry(id: "P2-6", state: "update", size: CGSize(width: 600, height: 260)) {
             AnyView(DetailHeaderSample(entry: DesignFixtures.pdf))
         },
+        // The fixing primary (no board): Sync for a skill that is not installed, Repair after the note of a
+        // project skill whose store link is broken, and Sync disabled while another run is in flight.
+        Entry(id: "P2-6", state: "sync", size: CGSize(width: 600, height: 200)) {
+            AnyView(DetailHeaderSample(entry: DesignFixtures.agentsJiraSyntax, snapshot: DesignFixtures.agents))
+        },
+        Entry(id: "P2-6", state: "repair", size: CGSize(width: 600, height: 200)) {
+            AnyView(DetailHeaderSample(entry: DesignFixtures.agentsNotes, snapshot: DesignFixtures.agents))
+        },
+        Entry(id: "P2-6", state: "syncBusy", size: CGSize(width: 600, height: 200)) {
+            AnyView(
+                DetailHeaderSample(entry: DesignFixtures.agentsJiraSyntax, snapshot: DesignFixtures.agents, busy: true))
+        },
         Entry(id: "P2-6", state: "project", size: CGSize(width: 600, height: 200)) {
             AnyView(DetailHeaderSample(entry: DesignFixtures.myNotes))
         },
@@ -68,11 +80,18 @@ private struct DetailHeaderSample: View {
     let entry: SkillEntry
     var offline = false
     var requiredBy: [String]? = nil
+    /// The scope the entry is read in, for the states with something to fix; nil draws the header without a reach.
+    var snapshot: ScopeSnapshot? = nil
+    var busy = false
     @State private var tab = DetailTab.overview
 
     var body: some View {
-        DetailHeader(entry: entry, isOffline: offline, selectedTab: $tab, requiredBy: requiredBy)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .background(Color.surfaceWindow)
+        DetailHeader(
+            entry: entry, isOffline: offline, selectedTab: $tab, requiredBy: requiredBy,
+            agents: snapshot.map { DesignFixtures.agentReach(of: entry, in: $0, scope: Boot.apiScope) } ?? .none,
+            snapshot: snapshot, isBusy: busy
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Color.surfaceWindow)
     }
 }

@@ -64,7 +64,7 @@ private struct SecuritySample: View {
         VStack(spacing: 0) {
             DetailHeader(
                 entry: entry, isOffline: false, selectedTab: $tab,
-                requiredBy: DesignFixtures.api.requirerSkills(of: entry))
+                requiredBy: DesignFixtures.api.requirerSkills(of: entry), snapshot: DesignFixtures.api)
             SecurityTab(content: SecurityContent(entry: entry), checkedAt: DesignFixtures.api.checkedAt)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

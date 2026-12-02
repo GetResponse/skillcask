@@ -1,4 +1,5 @@
 import Foundation
+import SkillcaskDomain
 
 /// The words of the skill detail header (Main and Detail-States boards): tab titles, the action buttons, the
 /// quiet texts that stand in for a button, and the update strip. Views never spell these themselves.
@@ -36,6 +37,75 @@ public enum DetailCopy {
 
     /// The primary button of a not managed skill.
     public static let adopt = "Adopt…"
+
+    /// The primary button of a skill that is not installed (`Sync`) or has a link to repair (`Repair`): the
+    /// toolbar's and the Scope menu's words, since it starts their run for the whole scope. Nil for any other run.
+    public static func fix(_ action: ActionRunner.Action) -> String? {
+        switch action {
+        case .sync: ShellCopy.sync
+        case .repair: ShellCopy.repair
+        case .check, .setUp, .restoreFromLock: nil
+        }
+    }
+
+    /// That button's help: it acts on the whole scope, then what the run does. `resolves` is
+    /// `ActionRunner.syncResolves`, as for the toolbar's Sync. Invented.
+    public static func fixHelp(_ action: ActionRunner.Action, resolves: Bool) -> String? {
+        switch action {
+        case .sync where resolves:
+            "Sync the whole scope, not only this skill: resolve skills.toml, update skills.lock and install"
+        case .sync: "Sync the whole scope, not only this skill: install exactly what skills.lock pins"
+        case .repair: "Repair the whole scope, not only this skill: fix links, the git index and .gitignore"
+        case .check, .setUp, .restoreFromLock: nil
+        }
+    }
+
+    // MARK: - Sync confirmation
+
+    /// The title of the question the header's Sync asks when it would touch more than its skill. Not the Security
+    /// tab's "Install … from the lock?": that one runs `install --frozen`, this one plain `install`. Invented.
+    public static let syncQuestion = "Sync the whole scope?"
+
+    /// Its first sentence while skills.toml and skills.lock agree. Invented, after `ShellCopy.syncHelp`.
+    public static let syncInstallsLock =
+        "Sync installs exactly what skills.lock pins, in the whole scope, not only this skill."
+
+    /// Its first sentences when a row needs sync: plain `install` resolves skills.toml and rewrites the lock before
+    /// it installs, so nothing is promised about the version now pinned. `status` prints such a package as one row
+    /// without its skills, so an edited skill of it cannot be named: the last sentence warns of it instead.
+    /// Invented, after `ShellCopy.resolveHelp`.
+    public static let syncResolvesFirst =
+        "Sync resolves skills.toml and updates skills.lock, then installs, in the whole scope, not only this skill. "
+        + "A package that needs sync can add, remove or change the version of its skills. Edits inside those skills "
+        + "may be replaced and are not kept."
+
+    /// Its warning when a skill changed on disk is restored. Invented, after `SecurityCopy.reinstallNote` (Q15).
+    public static let syncReplacesNote =
+        "Sync replaces the edited files with the locked version. Your changes are not kept; copy them first if you "
+        + "need them."
+
+    /// The question's message: what Sync does, then the names `status` gives by what happens to them (`resolved`:
+    /// the packages that need sync; `restores`: the locked skills put back), then the warning when a named skill's
+    /// edits are lost. Not a full list: a dependency that resolving adds or drops is not named. Invented.
+    public static func syncMessage(restores: [LockRestore], resolved: [String]) -> String {
+        let changed = restores.filter { $0.reason == .changed }.map(\.skill)
+        let missing = restores.filter { $0.reason == .notInstalled }.map(\.skill)
+        var names = [resolved.isEmpty ? syncInstallsLock : syncResolvesFirst]
+        if !resolved.isEmpty {
+            names.append("Needs sync: \(resolved.joined(separator: ", ")).")
+        }
+        if !changed.isEmpty {
+            names.append("Changed on disk: \(changed.joined(separator: ", ")).")
+        }
+        if !missing.isEmpty {
+            names.append("Not installed: \(missing.joined(separator: ", ")).")
+        }
+        let parts = [names.joined(separator: "\n")] + (changed.isEmpty ? [] : [syncReplacesNote])
+        return parts.joined(separator: "\n\n")
+    }
+
+    /// The question's confirming button: the header button's own word.
+    public static let syncConfirm = ShellCopy.sync
 
     /// The text in the button's place when the lock is current.
     public static let upToDate = "Up to date"
