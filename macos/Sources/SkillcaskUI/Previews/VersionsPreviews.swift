@@ -9,7 +9,9 @@ extension PreviewRegistry {
     /// with "All known versions" open over the package's fixture `info`), and that list while `info <package>`
     /// runs (`loading`: spinner and Cancel) or after it failed (`failure`: the error strip and Retry). Composed from `DetailHeader` and
     /// `VersionsTab` over fixture data, as `SkillDetailView` composes them, so no store task runs the network
-    /// `info` during the render; the allowed range comes from the package fixtures' `why` lines.
+    /// `info` during the render; the allowed range comes from the package fixtures' `why` lines. `narrow` (pdf) and
+    /// `narrowCooldown` are the column at `Size.detailMinWidth`, its width in a window of the minimum size: the
+    /// card's detail and trailing cells go under the version there (`VersionRows`).
     static let versions: [Entry] = [
         entry("cooldown") {
             VersionsSample(entry: DesignFixtures.jiraCommunication, info: DesignFixtures.jiraPackageInfo)
@@ -44,10 +46,20 @@ extension PreviewRegistry {
                 entry: DesignFixtures.jiraCommunication, info: DesignFixtures.jiraPackageInfo, expanded: true,
                 loadError: .failed(code: .network, message: "packagist.org did not answer.", hint: nil, stderr: ""))
         },
+        entry("narrow", width: Size.detailMinWidth) {
+            VersionsSample(entry: DesignFixtures.pdf, info: DesignFixtures.pdfInfo, loaded: true)
+        },
+        entry("narrowCooldown", width: Size.detailMinWidth) {
+            VersionsSample(
+                entry: DesignFixtures.jiraCommunication, info: DesignFixtures.jiraPackageInfo, loaded: true,
+                expanded: true)
+        },
     ]
 
-    private static func entry(_ state: String, _ make: @escaping @MainActor @Sendable () -> VersionsSample) -> Entry {
-        Entry(id: "P3-7", state: state, size: CGSize(width: 720, height: 900)) { AnyView(make()) }
+    private static func entry(
+        _ state: String, width: CGFloat = 720, _ make: @escaping @MainActor @Sendable () -> VersionsSample
+    ) -> Entry {
+        Entry(id: "P3-7", state: state, size: CGSize(width: width, height: 900)) { AnyView(make()) }
     }
 }
 

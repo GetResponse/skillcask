@@ -5,9 +5,12 @@ import SwiftUI
 /// 6 pt dot (amber when a line in it is flagged), its path inside the skill in mono and `+14 −3` or the word for a
 /// file without counts. Update All groups the files in one collapsible section per package (ReviewUpdate-States)
 /// with the package's versions and `4 files · +31 −9 · 2 flagged lines`, and notes the skills left out by the
-/// minimum release age. The selection is the system list selection; the legend closes the column.
+/// minimum release age. The selection is the system list selection; the legend closes the column. While the list
+/// has the keyboard the selected row lies on the accent, and its path and counts are white there (`FileRow`).
 struct ReviewFileList: View {
     @Bindable var review: ReviewStore
+    /// The list has the keyboard: its selection is then drawn on the accent.
+    @FocusState private var hasKeyboard: Bool
 
     /// The column's `padding: 8px`, around the legend.
     static let legendPadding = Spacing.s
@@ -41,6 +44,7 @@ struct ReviewFileList: View {
             }
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
+            .focused($hasKeyboard)
             VStack(alignment: .leading, spacing: Spacing.s) {
                 if review.isAll {
                     ForEach(Array(review.waiting.enumerated()), id: \.offset) { _, group in
@@ -59,8 +63,12 @@ struct ReviewFileList: View {
 
     private func rows(of package: UnifiedDiff.Package) -> some View {
         ForEach(package.files) { file in
-            FileRow(file: file, flagged: !review.flags(for: file, in: package.name).isEmpty)
-                .tag(ReviewStore.FileID(package: package.name, path: file.path))
+            let id = ReviewStore.FileID(package: package.name, path: file.path)
+            FileRow(
+                file: file, flagged: !review.flags(for: file, in: package.name).isEmpty,
+                isEmphasized: hasKeyboard && review.selection == id
+            )
+            .tag(id)
         }
     }
 
@@ -79,15 +87,30 @@ struct ReviewFileList: View {
 }
 
 /// One file: dot, path, counts or word.
-private struct FileRow: View {
+struct FileRow: View {
     let file: UnifiedDiff.File
     let flagged: Bool
+    /// The row is the selection of a list that has the keyboard.
+    let isEmphasized: Bool
 
-    /// `.increased` on the selected row (system accent fill): the colours give way to the selection's text colour.
+    /// The selected row on the system accent fill: the status colours give way to white (`macos/DESIGN.md` G20),
+    /// since green and red on the accent measured under 3:1. `backgroundProminence` alone does not say so: it was
+    /// observed to stay `.standard` on a focused list's selected row (macOS 27), so the list passes `isEmphasized`.
     @Environment(\.backgroundProminence) private var prominence
+    @Environment(\.controlActiveState) private var controlActiveState
 
     private var isSelected: Bool {
-        prominence == .increased
+        Self.isOnAccent(isEmphasized: isEmphasized, prominence: prominence, controlActiveState: controlActiveState)
+    }
+
+    /// The row lies on the accent fill: told so by its list or by a raised `backgroundProminence`, and either only
+    /// in the key window, as the sidebar's row (`ScopeRow.isOnAccent`). The selected row of a window that is not key
+    /// lies on grey and keeps its colours.
+    nonisolated static func isOnAccent(
+        isEmphasized: Bool, prominence: BackgroundProminence, controlActiveState: ControlActiveState
+    ) -> Bool {
+        ScopeRow.isOnAccent(
+            isEmphasized: isEmphasized || prominence == .increased, isKey: controlActiveState == .key)
     }
 
     var body: some View {
@@ -95,9 +118,19 @@ private struct FileRow: View {
             Circle()
                 .fill(Color.statusDot(DiffFileHeader.severity(of: file.change, flagged: flagged)))
                 .frame(width: DiffFileHeader.dotSize, height: DiffFileHeader.dotSize)
+                // On the accent the dot keeps its colour inside a white ring, as the skill row's does.
+                .background {
+                    if isSelected {
+                        Circle()
+                            .strokeBorder(SkillRow.selectedDotRing, lineWidth: SkillRow.selectedDotRingWidth)
+                            .frame(
+                                width: DiffFileHeader.dotSize + 2 * SkillRow.selectedDotRingWidth,
+                                height: DiffFileHeader.dotSize + 2 * SkillRow.selectedDotRingWidth)
+                    }
+                }
             Text(file.pathInSkill)
                 .font(Font.Token.monoSmall)
-                .foregroundStyle(isSelected ? AnyShapeStyle(.primary) : AnyShapeStyle(pathColor))
+                .foregroundStyle(isSelected ? SkillRow.selectedPrimary : pathColor)
                 .strikethrough(file.change == .removed)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -115,9 +148,9 @@ private struct FileRow: View {
         }
     }
 
-    /// A count's colour: the status text colour, or the selection's text colour on the selected row.
-    private func style(_ color: Color) -> AnyShapeStyle {
-        isSelected ? AnyShapeStyle(.primary) : AnyShapeStyle(color)
+    /// A count's colour: the status text colour, or white on the selected row's accent.
+    private func style(_ color: Color) -> Color {
+        isSelected ? SkillRow.selectedPrimary : color
     }
 
     @ViewBuilder private var trailing: some View {

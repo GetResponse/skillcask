@@ -49,11 +49,22 @@ public struct DetailHeader: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: Spacing.m) {
-                HStack(alignment: .top, spacing: Spacing.l) {
-                    identity
-                    Spacer(minLength: 0)
-                    actionRow
-                        .padding(.top, Spacing.xxl)
+                VStack(alignment: .leading, spacing: Spacing.inline) {
+                    // The actions beside the name while both fit, under it in a narrow column, where the name
+                    // was cut to a few characters or a button's title was (`DetailHeaderRow`). VoiceOver keeps
+                    // the order the header had: the name, the package and description, then the actions.
+                    DetailHeaderRow(spacing: Spacing.l, actionsTop: Spacing.xxl, stackGap: Spacing.s) {
+                        name
+                            .accessibilitySortPriority(Self.namePriority)
+                        actionRow
+                            .accessibilitySortPriority(Self.actionsPriority)
+                    }
+                    // Under the name and the actions, at the column's width: beside the actions a narrow column
+                    // left the package a few characters per line.
+                    Group {
+                        about
+                    }
+                    .accessibilitySortPriority(Self.aboutPriority)
                 }
                 DetailTabs(selection: $selectedTab, tabs: DetailTabs.tabs(for: entry))
             }
@@ -69,6 +80,8 @@ public struct DetailHeader: View {
                     .padding(.top, Spacing.l)
             }
         }
+        // One accessibility container: the sort priorities order the header's own elements, not its neighbours'.
+        .accessibilityElement(children: .contain)
         .background(Color.surfaceWindow)
     }
 
@@ -84,13 +97,19 @@ public struct DetailHeader: View {
         HealthMapping.stateHealth(state: entry.state, update: entry.update, findings: entry.findings)
     }
 
+    /// VoiceOver's order within the header: higher reads first; the tabs and the strip keep the default, 0.
+    static let namePriority: Double = 3
+    static let aboutPriority: Double = 2
+    static let actionsPriority: Double = 1
+
     private var stateFont: Font {
         Font.Token.calloutSemibold
     }
 
     // MARK: - Subviews
 
-    private var identity: some View {
+    /// The state line over the name and its version.
+    private var name: some View {
         VStack(alignment: .leading, spacing: Spacing.inline) {
             stateLine
             HStack(alignment: .firstTextBaseline, spacing: Spacing.cardGap) {
@@ -98,20 +117,30 @@ public struct DetailHeader: View {
                     .font(Font.Token.title)
                     .tracking(Font.Token.titleTracking)
                     .foregroundStyle(Color.textPrimary)
+                    // One line, as the name in the list row: a long name is cut at its end, never broken inside
+                    // a word; the tooltip says it in full.
+                    .lineLimit(1)
+                    .help(entry.name)
                 if let version = entry.version {
                     // Board: 14 px mono; `Font.Token.mono` (12 pt) is the nearest token.
                     Text(version)
                         .font(Font.Token.mono)
                         .foregroundStyle(Color.textSecondary)
+                        .lineLimit(1)
+                        .layoutPriority(1)
                 }
             }
-            packageLine
-            if let description = entry.description {
-                Text(description)
-                    .font(Font.Token.body)
-                    .foregroundStyle(Color.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+        }
+    }
+
+    /// The package line and the description.
+    @ViewBuilder private var about: some View {
+        packageLine
+        if let description = entry.description {
+            Text(description)
+                .font(Font.Token.body)
+                .foregroundStyle(Color.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -193,7 +222,7 @@ public struct DetailHeader: View {
             }
             if actions.showsRemove {
                 Button(action: onRemove) {
-                    Text(DetailCopy.remove).foregroundStyle(Color.statusErrorText)
+                    Text(DetailCopy.remove).foregroundStyle(Color.controlErrorText)
                 }
                 .buttonStyle(.bordered)
             }

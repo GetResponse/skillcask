@@ -50,6 +50,7 @@ import Testing
         .diffRisk: ("#FFF0C2", "#3A2F10"),
         .diffInvisible: ("#F3E8FF", "#2E2444"),
         .badgeWarningText: ("#3B2600", "#3B2600"),
+        .controlErrorText: ("#C42B22", "#FFBDB8"),
     ]
 
     /// The CSS custom property every board used for each token.
@@ -66,6 +67,7 @@ import Testing
         .statusNeutralTint: "--neu-tint", .pillFill: "--pill", .pillText: "--pill-t", .skeleton: "--skel",
         .selectionSoft: "--sel-soft", .diffAdded: "--diff-add", .diffRemoved: "--diff-del",
         .diffRisk: "--diff-risk", .diffInvisible: "--diff-inv", .badgeWarningText: "--badge-warn-t",
+        .controlErrorText: "--ctrl-err-t",
     ]
 
     /// Resolves `color` as AppKit would draw it under the named appearance, as `#RRGGBB` in 8-bit sRGB.
@@ -93,10 +95,10 @@ import Testing
     }
 
     @Test func catalogCoversEveryTokenOnce() {
-        #expect(Color.Token.allCases.count == 39)
+        #expect(Color.Token.allCases.count == 40)
         #expect(Set(Self.expectedHex.keys) == Set(Color.Token.allCases))
         #expect(Set(Self.expectedCSS.keys) == Set(Color.Token.allCases))
-        #expect(Set(Color.Token.allCases.map(\.cssVariable)).count == 39)
+        #expect(Set(Color.Token.allCases.map(\.cssVariable)).count == 40)
     }
 
     @Test @MainActor func staticColoursAreTheCatalogColours() throws {
@@ -115,7 +117,7 @@ import Testing
             (.statusNeutralTint, .statusNeutralTint), (.pillFill, .pillFill), (.pillText, .pillText),
             (.skeleton, .skeleton), (.selectionSoft, .selectionSoft), (.diffAdded, .diffAdded),
             (.diffRemoved, .diffRemoved), (.diffRisk, .diffRisk), (.diffInvisible, .diffInvisible),
-            (.badgeWarningText, .badgeWarningText),
+            (.badgeWarningText, .badgeWarningText), (.controlErrorText, .controlErrorText),
         ]
         #expect(statics.count == Color.Token.allCases.count)
         for (color, token) in statics {

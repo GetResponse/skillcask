@@ -140,31 +140,39 @@ struct VersionsTab: View {
 
     private var rowsCard: some View {
         card {
-            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Spacing.m, verticalSpacing: 0) {
+            // Not a `Grid`: its four columns are wider than the detail column at the window's minimum width, where
+            // the detail cell got no width at all and the card ran past both edges. `VersionRows` keeps the
+            // board's columns while they fit and puts the detail and the trailing cell under the version otherwise.
+            VersionRows(
+                labelWidth: Self.labelWidth, versionWidth: Self.versionWidth, spacing: Spacing.m,
+                rowPadding: OverviewTab.rowPadding
+            ) {
                 ForEach(Array(content.rows.enumerated()), id: \.element.id) { index, row in
                     if index > 0 {
-                        hairline
+                        Rectangle()
+                            .fill(Color.separator)
+                            .frame(height: Size.hairline)
+                            .versionCell(.separator)
                     }
-                    GridRow {
-                        Text(row.label)
-                            .font(Font.Token.callout)
-                            .foregroundStyle(Color.textSecondary)
-                            .frame(width: Self.labelWidth, alignment: .leading)
-                        Text(row.version)
-                            .font(Font.Token.mono)
-                            .foregroundStyle(color(row.tone))
-                            .textSelection(.enabled)
-                            .frame(width: Self.versionWidth, alignment: .leading)
-                        Self.styled(row.detail, monos: row.monos)
-                            .foregroundStyle(Color.textPrimary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        // The trailing column keeps its one line; the detail column wraps instead.
-                        trailing(row.trailing)
-                            .fixedSize()
-                            .layoutPriority(1)
-                    }
-                    .padding(.vertical, OverviewTab.rowPadding)
+                    Text(row.label)
+                        .font(Font.Token.callout)
+                        .foregroundStyle(Color.textSecondary)
+                        .frame(width: Self.labelWidth, alignment: .leading)
+                        .versionCell(.label)
+                    Text(row.version)
+                        .font(Font.Token.mono)
+                        .foregroundStyle(color(row.tone))
+                        .textSelection(.enabled)
+                        .frame(width: Self.versionWidth, alignment: .leading)
+                        .versionCell(.version)
+                    Self.styled(row.detail, monos: row.monos)
+                        .foregroundStyle(Color.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .versionCell(.detail)
+                    // Beside the detail the trailing cell keeps its one line and the detail wraps instead.
+                    trailing(row.trailing)
+                        .versionCell(.trailing)
                 }
             }
         }
