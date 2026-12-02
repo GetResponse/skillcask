@@ -3,8 +3,9 @@ import SwiftUI
 
 /// The unified toolbar (Main board, designer's note): Add Skill… primary, Update All with its count badge, Sync,
 /// Check, and the ⋯ menu with Show Activity, Reveal skills.toml and Open in Terminal. Enablement is
-/// `ToolbarRules`; every action also lives in the menu bar (`SkillcaskCommands`), which carries the
-/// shortcuts. Add Skill… and Update All set `AppStore.sheet`, which `MainWindow` presents through `SheetHost`.
+/// `ToolbarRules`, and for the last two `AppStore.hasFolder`; every action also lives in the menu bar
+/// (`SkillcaskCommands`), which carries the shortcuts. Add Skill… and Update All set `AppStore.sheet`, which
+/// `MainWindow` presents through `SheetHost`.
 struct ScopeToolbar: ToolbarContent {
     let app: AppStore
     let runner: ActionRunner
@@ -16,6 +17,12 @@ struct ScopeToolbar: ToolbarContent {
     /// project), so every action but the ⋯ menu waits for Set Up.
     private var isSetUp: Bool {
         store.map { app.isSetUp($0.scope) } ?? false
+    }
+
+    /// The scope's folder is on disk (`AppStore.hasFolder`): Reveal skills.toml and Open in Terminal have nowhere
+    /// to go for a project that reads "Folder not found".
+    private var hasFolder: Bool {
+        store.map { app.hasFolder($0.scope) } ?? false
     }
 
     /// Add Skill…: `ToolbarRules.canAddSkill`, the rule ⌘N and the empty list share.
@@ -80,11 +87,13 @@ struct ScopeToolbar: ToolbarContent {
                         Workspace.revealManifest(app.manifest(of: store.scope), root: store.scope.root)
                     }
                 }
+                .disabled(!hasFolder)
                 Button(ShellCopy.openInTerminal) {
                     if let store {
                         Workspace.openInTerminal(store.scope)
                     }
                 }
+                .disabled(!hasFolder)
             } label: {
                 Label(ShellCopy.moreActions, systemImage: "ellipsis.circle").labelStyle(.iconOnly)
             }

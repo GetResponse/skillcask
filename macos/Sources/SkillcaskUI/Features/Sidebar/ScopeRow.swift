@@ -51,7 +51,7 @@ struct ScopeRow: View {
         }
         .frame(height: item.subtitle == nil ? Size.sidebarRow : Size.sidebarRowSubtitle)
         .accessibilityElement(children: .combine)
-        .accessibilityValue(item.isSetUp ? "" : ShellCopy.notSetUp)
+        .accessibilityValue(ShellCopy.rowState(isSetUp: item.isSetUp, isMissing: item.isMissing) ?? "")
     }
 
     // MARK: - Derived
@@ -95,7 +95,7 @@ struct ScopeRow: View {
     /// The path, or "Not set up" in its place for a folder without skills.toml.
     private var subtitle: String? {
         guard item.subtitle != nil else { return nil }
-        return item.isSetUp ? item.subtitle : ShellCopy.notSetUp
+        return ShellCopy.rowState(isSetUp: item.isSetUp, isMissing: item.isMissing) ?? item.subtitle
     }
 
     // MARK: - Subviews

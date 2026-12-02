@@ -131,13 +131,14 @@ public struct MainWindow: View {
 
     // MARK: - Columns
 
-    /// The skills list, or the empty column, with the Activity drawer (S15) at its bottom when shown.
+    /// The skills list, or the empty column (which still shows a failed run's banner), with
+    /// the Activity drawer (S15) at its bottom when shown.
     private var content: some View {
         ActivityPane {
             if let store = app.selectedStore, isSetUp {
                 SkillListView(store: store)
             } else {
-                Color.surfaceWindow
+                NotSetUpColumn()
             }
         }
     }
@@ -159,10 +160,10 @@ public struct MainWindow: View {
         app.selectedScope.flatMap { app.item(for: $0)?.isSetUp } ?? true
     }
 
-    /// Overview-States "Folder without skills.toml": the Scope Overview's Set Up block under the scope's header.
-    /// The agents Set Up would link are not known before `init` runs, so the body names none.
+    /// Overview-States "Folder without skills.toml": the Scope Overview's Set Up block under the scope's header,
+    /// or its "Folder not found" block when the folder itself is gone.
     private func notSetUp(_ store: ScopeStore) -> some View {
-        ScopeOverviewView(store: store, isSetUp: false)
+        ScopeOverviewView(store: store, isSetUp: false, isMissing: app.item(for: store.scope)?.isMissing ?? false)
     }
 
     /// The detail before the CLI is ready: empty, while the first detection runs (Flow-F1 step 0 "Window opens,
@@ -246,9 +247,9 @@ private struct AppUpdateHost: ViewModifier {
 }
 
 /// Live refresh's part of the window: the stream follows the selected scope (`LiveRefresh.follow`, again whenever
-/// the selection, the CLI, the environment or a snapshot changes), stops with the last window (each window attaches
-/// and detaches; a tab's window shares the one `LiveRefresh`). `LiveRefresh` observes the app's activation itself,
-/// once for all windows.
+/// the selection, the CLI, the environment, a snapshot or the scope's set-up state changes), stops with the last
+/// window (each window attaches and detaches; a tab's window shares the one `LiveRefresh`). `LiveRefresh` observes
+/// the app's activation itself, once for all windows.
 private struct LiveRefreshHost: ViewModifier {
     let app: AppStore
 
@@ -261,13 +262,18 @@ private struct LiveRefreshHost: ViewModifier {
         let environment: EnvironmentPolicy
         let checkedAt: Date?
         let targets: StatusDocument.Targets?
+        /// A folder that is back, or just set up, has paths to watch that the last plan did not.
+        let isSetUp: Bool
+        let isMissing: Bool
     }
 
     private var followed: Followed {
         let store = app.selectedStore
+        let item = app.selectedScope.flatMap { app.item(for: $0) }
         return Followed(
             scope: app.selectedScope, store: store.map(ObjectIdentifier.init), isReady: app.isReady,
-            environment: app.environment, checkedAt: store?.checkedAt, targets: store?.snapshot?.targets)
+            environment: app.environment, checkedAt: store?.checkedAt, targets: store?.snapshot?.targets,
+            isSetUp: item?.isSetUp ?? true, isMissing: item?.isMissing ?? false)
     }
 
     func body(content: Content) -> some View {

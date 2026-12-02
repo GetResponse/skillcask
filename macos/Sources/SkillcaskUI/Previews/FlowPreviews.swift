@@ -10,7 +10,9 @@ extension PreviewRegistry {
     /// skills.toml, the Set Up block), `setUpAfter` (the same folder once Set Up ran: the row drops "Not set up",
     /// the list shows "No skills yet · Add Skill…"), `launching` (Flow-F1 step 0: the CLI not located yet, My
     /// Skills dimmed, the columns empty) and `reviewNotManaged` (first launch after the banner's Review: the Not
-    /// managed chip and its first row selected).
+    /// managed chip and its first row selected). Invented, at the same size: `folderMissing` (infra-playbooks with
+    /// its folder gone: the row and the detail say "Folder not found", no Set Up) and `firstRun` (an empty home:
+    /// My Skills before its first Set Up, no controls over the empty list column).
     static let flow: [Entry] = [
         sheet("findLoading") { FindProjectsSample(phase: .loading) },
         sheet("findFound") { FindProjectsSample(phase: .found(FindProjectsSample.found)) },
@@ -26,6 +28,8 @@ extension PreviewRegistry {
         window("setUpAfter") { WindowSample(.setUpAfter) },
         window("launching") { WindowSample(.launching) },
         window("reviewNotManaged") { WindowSample(.reviewNotManaged) },
+        window("folderMissing") { WindowSample(.folderMissing) },
+        window("firstRun") { WindowSample(.firstRun) },
     ]
 
     private static func sheet(
@@ -68,6 +72,8 @@ private struct WindowSample: View {
         case setUpAfter
         case launching
         case reviewNotManaged
+        case folderMissing
+        case firstRun
     }
 
     @State private var stores: Boot.Stores
@@ -100,6 +106,15 @@ private struct WindowSample: View {
                 makeClient: { _ in SilentCLIClient() })
             return Boot.Stores(
                 app: app, runner: ActionRunner(queue: queue), settings: settings, client: SilentCLIClient())
+        case .folderMissing:
+            let infra = Boot.infraScope.root
+            let stores = Boot.fixtures(selecting: Boot.infraScope, selection: nil, folderExists: { $0 != infra })
+            stores.app.preloadSetUp()
+            return stores
+        case .firstRun:
+            let stores = Boot.fixtures(selecting: .personal, selection: nil, personalSetUp: false)
+            stores.settings.recentProjects = []
+            return stores
         case .reviewNotManaged:
             let stores = Boot.fixtures(selecting: .personal, selection: nil)
             stores.settings.recentProjects = []

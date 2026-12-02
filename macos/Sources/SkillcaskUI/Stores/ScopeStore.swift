@@ -464,6 +464,12 @@ import SkillcaskDomain
         self.isRefreshing = isRefreshing
     }
 
+    /// Previews and tests: a scope whose first `status` found no skills.toml (My Skills before its first Set Up).
+    func preloadNoManifest() {
+        snapshot = nil
+        presentation = .noManifest
+    }
+
     /// Previews: the warning of a refresh that read `status` but not `audit` or `doctor`.
     func preload(partialFailure: PartialFailure) {
         self.partialFailure = partialFailure

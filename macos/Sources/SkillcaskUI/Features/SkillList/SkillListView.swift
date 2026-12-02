@@ -12,6 +12,8 @@ import SwiftUI
 /// `RunProgress.blockThreshold` grows its header progress into the block with elapsed time, Cancel and output.
 /// Offline hides what only `outdated` knows. The success toast of a run rides at the bottom of the column for its
 /// 4 s; its "Show details" and the banner's Details ask the Activity drawer for the run (`showDetails(of:)`).
+/// Over a scope never set up (My Skills before its first Set Up) the search field, sort menu and chips are left
+/// out (`ListState.showsControls`): the column is empty but for a run's progress and banner.
 struct SkillListView: View {
     let store: ScopeStore
     /// Previews only: the row drawn hovered (a render has no pointer).
@@ -26,11 +28,15 @@ struct SkillListView: View {
         @Bindable var runner = runner
         // Filter, sort and counts over every entry: resolved once per body pass and handed down, never per row.
         let state = state
+        let showsControls = ListState.showsControls(snapshot: store.snapshot, presentation: store.presentation)
         VStack(spacing: 0) {
-            header(state)
-            Rectangle()
-                .fill(Color.separator)
-                .frame(height: Size.hairline)
+            // A scope never set up has no controls; its header is there only for the progress of its Set Up.
+            if showsControls || state.progressTitle != nil {
+                header(state, showsControls: showsControls)
+                Rectangle()
+                    .fill(Color.separator)
+                    .frame(height: Size.hairline)
+            }
             if let message = runner.banner {
                 banner(message)
             }
@@ -39,7 +45,8 @@ struct SkillListView: View {
         }
         .background(Color.surfaceWindow)
         .toast($runner.toast) { runner.showDetails(of: $0.id) }
-        .focusedSceneValue(\.focusSearch, FocusSearchAction { isSearchFocused = true })
+        // Without the field there is nothing to focus: Edit › Find is then disabled.
+        .focusedSceneValue(\.focusSearch, showsControls ? FocusSearchAction { isSearchFocused = true } : nil)
         .task(id: store.scope) { await store.refreshIfStale() }
     }
 
@@ -68,14 +75,16 @@ struct SkillListView: View {
     // MARK: - Header
 
     /// `padding: 12px 12px 8px; gap: 8px`: search and sort, the chips, then the progress or offline line.
-    private func header(_ state: ListState) -> some View {
+    private func header(_ state: ListState, showsControls: Bool) -> some View {
         @Bindable var store = store
         return VStack(alignment: .leading, spacing: Spacing.s) {
-            HStack(spacing: Spacing.s) {
-                searchField
-                sortMenu
+            if showsControls {
+                HStack(spacing: Spacing.s) {
+                    searchField
+                    sortMenu
+                }
+                FilterChipBar(counts: state.chipCounts, dimmed: state.dimmedFilters, selection: $store.filter)
             }
-            FilterChipBar(counts: state.chipCounts, dimmed: state.dimmedFilters, selection: $store.filter)
             if let skills = AdoptPlan.headerBatch(
                 filter: store.filter, entries: store.snapshot?.entries ?? [], scope: store.scope)
             {

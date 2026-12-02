@@ -48,6 +48,29 @@ public enum EmptyCopy {
             + names + "." + nothing
     }
 
+    // MARK: - My Skills before its first Set Up (invented: no board draws it)
+
+    public static let personalNotSetUpTitle = "My Skills isn’t set up yet"
+
+    /// `Set Up creates ~/.config/skillcask/skills.toml for your personal skills. Nothing is downloaded.`; `manifest`
+    /// is the file as the CLI will write it, with the home directory as `~`.
+    public static func personalNotSetUpBody(manifest: String) -> String {
+        "Set Up creates \(mono(manifest)) for your personal skills. Nothing is downloaded."
+    }
+
+    // MARK: - Project folder not found (invented: no board draws it)
+
+    /// Also the sidebar row's subtitle and the Overview strip's one segment.
+    public static let folderMissingTitle = "Folder not found"
+
+    /// `~/work/api can’t be found or opened: it may have been moved, renamed or deleted, or its disk is not
+    /// connected. Put it back, or open the folder from where it is now.` "Or opened": a folder inside one the user
+    /// may not read looks the same to the check.
+    public static func folderMissingBody(path: String) -> String {
+        "\(mono(path)) can’t be found or opened: it may have been moved, renamed or deleted, or its disk is not "
+            + "connected. Put it back, or open the folder from where it is now."
+    }
+
     // MARK: - Empty after Set Up (List-States, Components)
 
     public static let noSkillsTitle = "No skills yet"
@@ -119,6 +142,11 @@ public enum EmptyCopy {
     public static let check = "Check"
 
     // MARK: - Marks
+
+    /// `text` marked as mono; as it is when it holds a backtick itself, which would end the run early.
+    static func mono(_ text: String) -> String {
+        text.contains("`") ? text : "`\(text)`"
+    }
 
     /// The sentence without its backtick marks, as a reader hears it.
     public static func plain(_ text: String) -> String {

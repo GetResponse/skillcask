@@ -123,6 +123,18 @@ public enum ErrorCopy {
     public static let invalidInvocationTitle = "Skillcask couldn’t build this command."
     public static let launchFailedTitle = "The command-line tool couldn’t be started."
     public static let launchFailedAction = "Check its path in Settings."
+    /// Invented (no board shows it): the scope's folder went away before the command started
+    /// (`CLIError.folderMissing`).
+    public static let folderMissingTitle = "This project’s folder can’t be found or opened."
+    /// Invented, with `folderMissingTitle`: `Put it back at ~/work/api, or remove the project from the sidebar.`
+    public static func folderMissingAction(path: String) -> String {
+        "Put it back at \(path), or remove the project from the sidebar."
+    }
+    /// Invented: the same failure for My Skills, whose commands run in the home folder. No project and no sidebar
+    /// row to remove there.
+    public static let homeMissingTitle = "Your home folder can’t be found or opened."
+    /// Invented, with `homeMissingTitle`.
+    public static let homeMissingAction = "Check that it is available, then try again."
     public static let killedTitle = "The command-line tool stopped unexpectedly."
     public static let noDocumentTitle = "The command-line tool answered with nothing."
     public static let noDocumentAction = "Try again."
@@ -232,6 +244,16 @@ public enum ErrorCopy {
             return UserMessage(title: invalidInvocationTitle, details: details(text))
         case .launchFailed(let text):
             return UserMessage(title: launchFailedTitle, action: launchFailedAction, details: details(text))
+        case .folderMissing(let path, let reason):
+            // No remedy: the banner offers no Retry, which would run in the same missing folder. The system's
+            // words go to Details, where "no such file" and "not permitted" can be told apart.
+            guard !isHome(path) else {
+                return UserMessage(title: homeMissingTitle, action: homeMissingAction, details: details(reason))
+            }
+            let shown = (path as NSString).abbreviatingWithTildeInPath
+            return UserMessage(
+                title: folderMissingTitle, action: folderMissingAction(path: shown), details: details(reason),
+                monoFragment: shown)
         case .killed(let signal):
             return UserMessage(title: killedTitle, details: "Signal \(signal)")
         case .noDocument:
@@ -281,6 +303,11 @@ public enum ErrorCopy {
     private static func isPolicyRefusal(_ message: String) -> Bool {
         let lower = message.lowercased()
         return lower.contains("allowed source") || lower.contains("policy.") || lower.contains("allow-sources")
+    }
+
+    /// `path` is the folder the personal scope's commands run in (`Scope.personal.root`).
+    private static func isHome(_ path: String) -> Bool {
+        URL(fileURLWithPath: path).standardizedFileURL.path == Scope.personal.root.standardizedFileURL.path
     }
 
     private static func details(_ text: String) -> String? {

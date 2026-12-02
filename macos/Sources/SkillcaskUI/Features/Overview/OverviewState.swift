@@ -8,6 +8,8 @@ enum OverviewState: Hashable {
     case loading
     /// Overview-States "Folder without skills.toml": the Set Up block.
     case notSetUp
+    /// The project's folder is not on disk: nothing to set up, so no Set Up block (no board draws it).
+    case folderMissing
     /// The first load failed and there is nothing to show.
     case failed(CLIError)
     /// Overview-States "No projects yet": My Skills is selected and the sidebar lists no project.
@@ -17,11 +19,17 @@ enum OverviewState: Hashable {
 
     /// - Parameters:
     ///   - isSetUp: The sidebar's manifest check (`AppStore.ScopeItem.isSetUp`).
+    ///   - isMissing: The same check found no folder (`AppStore.ScopeItem.isMissing`); it wins over everything, a
+    ///     snapshot from before the folder went away included.
     ///   - isPersonal: The scope is My Skills.
     ///   - hasProjects: The sidebar lists at least one project.
     static func resolve(
-        snapshot: ScopeSnapshot?, presentation: Presentation, isSetUp: Bool, isPersonal: Bool, hasProjects: Bool
+        snapshot: ScopeSnapshot?, presentation: Presentation, isSetUp: Bool, isMissing: Bool = false,
+        isPersonal: Bool, hasProjects: Bool
     ) -> OverviewState {
+        if isMissing {
+            return .folderMissing
+        }
         if !isSetUp || (snapshot == nil && presentation == .noManifest) {
             return .notSetUp
         }
@@ -40,6 +48,7 @@ enum OverviewState: Hashable {
         case .loading: .loading
         case .failed: .failed
         case .notSetUp: .notSetUp
+        case .folderMissing: .folderMissing
         case .noProjects(let snapshot): .ready(snapshot, now: now, showsCheckNow: false)
         case .ready(let snapshot): .ready(snapshot, now: now)
         }

@@ -6,8 +6,9 @@ extension PreviewRegistry {
     /// The Scope Overview in the detail column (720 × 1300: tall enough for the Agents card under the Health
     /// card's 8 problems) over the fixture boot, one state per Overview and
     /// Overview-States panel: `attention` (api, the Overview board), `healthy` (website), `loading` (api before
-    /// its first status), `noProjects` (My Skills with an empty sidebar), `notSetUp` (infra-playbooks) and
-    /// `repaired` (api after Repair, Health-States "After Repair" as a card). `cli` comes first: `attention` over
+    /// its first status), `noProjects` (My Skills with an empty sidebar), `notSetUp` (infra-playbooks),
+    /// `folderMissing` (infra-playbooks with its folder gone), `personalNotSetUp` (My Skills before its first Set
+    /// Up) and `repaired` (api after Repair, Health-States "After Repair" as a card). `cli` comes first: `attention` over
     /// api exactly as the 0.9.4 CLI prints it (`DesignFixtures.apiCLI`); `attention`, `loading` and `repaired`
     /// draw api's planned shape (`source`/`description` keys, caveman not managed in a project scope).
     static let overview: [Entry] = [
@@ -17,6 +18,9 @@ extension PreviewRegistry {
         entry("loading") { OverviewSample(.loading) },
         entry("noProjects") { OverviewSample(.noProjects) },
         entry("notSetUp") { OverviewSample(.notSetUp) },
+        // Invented (no board draws them).
+        entry("folderMissing") { OverviewSample(.folderMissing) },
+        entry("personalNotSetUp") { OverviewSample(.personalNotSetUp) },
         entry("repaired") { OverviewSample(.repaired) },
         // A refresh that read `status` but not `audit` and `doctor`: the header's warning strip, closed and with its
         // Details open. Invented (no board draws it).
@@ -38,6 +42,8 @@ private struct OverviewSample: View {
         case loading
         case noProjects
         case notSetUp
+        case folderMissing
+        case personalNotSetUp
         case repaired
         case partialRefresh
         case partialRefreshDetails
@@ -46,11 +52,13 @@ private struct OverviewSample: View {
     @State private var stores: Boot.Stores
     @State private var store: ScopeStore?
     private let isSetUp: Bool
+    private let isMissing: Bool
     private let showsPartialDetails: Bool
 
     @MainActor init(_ kind: Kind) {
         let stores = Boot.fixtures(
-            selecting: Boot.apiScope, selection: nil, api: kind == .cli ? DesignFixtures.apiCLI : DesignFixtures.api)
+            selecting: Boot.apiScope, selection: nil, personalSetUp: kind != .personalNotSetUp,
+            api: kind == .cli ? DesignFixtures.apiCLI : DesignFixtures.api)
         let app = stores.app
         let capabilities = Capabilities(version: Capabilities.minimum)
         var store: ScopeStore?
@@ -64,8 +72,11 @@ private struct OverviewSample: View {
         case .noProjects:
             stores.settings.recentProjects = []
             store = app.store(for: .personal)
-        case .notSetUp:
+        case .notSetUp, .folderMissing:
             store = app.store(for: Boot.infraScope)
+        case .personalNotSetUp:
+            stores.settings.recentProjects = []
+            store = app.store(for: .personal)
         case .repaired:
             let repaired = ScopeStore(scope: Boot.apiScope, client: stores.client, capabilities: capabilities)
             repaired.preload(snapshot: DesignFixtures.apiRepaired)
@@ -78,14 +89,17 @@ private struct OverviewSample: View {
         showsPartialDetails = kind == .partialRefreshDetails
         _stores = State(initialValue: stores)
         _store = State(initialValue: store)
-        isSetUp = kind != .notSetUp
+        isSetUp = kind != .notSetUp && kind != .folderMissing
+        isMissing = kind == .folderMissing
     }
 
     var body: some View {
         if let store {
-            ScopeOverviewView(store: store, isSetUp: isSetUp, showsPartialDetails: showsPartialDetails)
-                .skillcaskEnvironment(
-                    app: stores.app, runner: stores.runner, settings: stores.settings, client: stores.client)
+            ScopeOverviewView(
+                store: store, isSetUp: isSetUp, isMissing: isMissing, showsPartialDetails: showsPartialDetails
+            )
+            .skillcaskEnvironment(
+                app: stores.app, runner: stores.runner, settings: stores.settings, client: stores.client)
         }
     }
 }

@@ -57,6 +57,14 @@ public struct GuardedClient: CLIClient {
         return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && !isDirectory.boolValue
     }
 
+    /// `root` is a folder (or a link to one): false for a project that was deleted or moved, whose volume is not
+    /// mounted, or that lies inside a folder the user may not search (the `stat` fails the same way). One `stat`;
+    /// nothing in the folder is read.
+    public static let folderOnDisk: @Sendable (URL) -> Bool = { root in
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: root.path, isDirectory: &isDirectory) && isDirectory.boolValue
+    }
+
     /// What the guard answers for a project folder without skills.toml: the CLI's own words.
     public static let notSetUp = CLIError.failed(
         code: .problem, message: "skills.toml not found", hint: "run skillcask init", stderr: "")

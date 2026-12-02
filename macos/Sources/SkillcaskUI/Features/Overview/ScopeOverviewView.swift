@@ -6,11 +6,15 @@ import SwiftUI
 /// and the health strip; then, on the grouped surface, whatever `OverviewState` says: the six cards in a
 /// rows of two (two columns that become one when the column is narrower than `twoColumnMinWidth`), their quiet
 /// one-line forms in a healthy project, the skeleton while loading, the Set Up block for a folder without
-/// skills.toml, or the not-managed banner and the add-a-project hint when the sidebar has no project.
+/// skills.toml (My Skills before its first Set Up has its own words), the "Folder not found" block for a project
+/// whose folder is not on disk, or the not-managed banner and the add-a-project hint when the sidebar has no
+/// project.
 struct ScopeOverviewView: View {
     let store: ScopeStore
     /// The sidebar's manifest check; false shows the Set Up block.
     var isSetUp = true
+    /// The same check found no folder; true shows the "Folder not found" block.
+    var isMissing = false
     /// Previews: the partial-refresh strip starts with its Details open.
     var showsPartialDetails = false
 
@@ -56,7 +60,7 @@ struct ScopeOverviewView: View {
 
     private var state: OverviewState {
         OverviewState.resolve(
-            snapshot: store.snapshot, presentation: store.presentation, isSetUp: isSetUp,
+            snapshot: store.snapshot, presentation: store.presentation, isSetUp: isSetUp, isMissing: isMissing,
             isPersonal: store.scope.isPersonal, hasProjects: !app.projects.isEmpty)
     }
 
@@ -76,10 +80,13 @@ struct ScopeOverviewView: View {
             count: Self.columnCount(for: width))
     }
 
-    /// Reveal in Finder: not while loading and not for My Skills (Overview-States draws neither).
+    /// Reveal in Finder: not while loading and not for My Skills (Overview-States draws neither), and not for a
+    /// folder that is not there to reveal.
     private func showsReveal(_ state: OverviewState) -> Bool {
-        if case .loading = state { return false }
-        return !store.scope.isPersonal
+        switch state {
+        case .loading, .folderMissing: false
+        default: !store.scope.isPersonal
+        }
     }
 
     // MARK: - Header
@@ -210,18 +217,35 @@ struct ScopeOverviewView: View {
         case .failed(let error):
             FailureBanner(ErrorCopy.message(for: error), onRetry: { Task { await store.refresh() } })
         case .notSetUp:
-            EmptyState(
-                icon: "folder.badge.questionmark", title: EmptyCopy.notSetUpTitle,
-                body: EmptyCopy.notSetUpBody(agents: []),
-                actions: [
-                    .primary(EmptyCopy.setUp) { Task { await app.setUp(store, runner: runner) } },
-                    .secondary(EmptyCopy.removeFromSidebar) { app.removeFromSidebar(store.scope) },
-                ],
-                style: .dashed, textWidth: EmptyState.notSetUpTextWidth)
+            block(.notSetUp(store.scope, manifest: AppStore.subtitle(of: app.manifest(of: store.scope))))
+        case .folderMissing:
+            block(.folderMissing(path: AppStore.subtitle(of: store.scope.root)))
         case .noProjects(let snapshot):
             noProjects(snapshot)
         case .ready(let snapshot):
             cardRows(snapshot, columns: columns.count)
+        }
+    }
+
+    /// The dashed block of a scope with nothing to show yet; its first action is the primary one.
+    private func block(_ block: SetUpBlock) -> some View {
+        EmptyState(
+            icon: block.icon, title: block.title, body: block.body,
+            actions: block.actions.enumerated()
+                .map { index, action in
+                    let (title, hint, perform) = button(for: action)
+                    return index == 0
+                        ? .primary(title, shortcutHint: hint, perform: perform)
+                        : .secondary(title, shortcutHint: hint, perform: perform)
+                },
+            style: .dashed, textWidth: EmptyState.notSetUpTextWidth)
+    }
+
+    private func button(for action: SetUpBlock.Action) -> (title: String, hint: String?, perform: () -> Void) {
+        switch action {
+        case .setUp: (EmptyCopy.setUp, nil, { Task { await app.setUp(store, runner: runner) } })
+        case .openFolder: (EmptyCopy.openFolder, EmptyCopy.openFolderShortcut, openFolder)
+        case .removeFromSidebar: (EmptyCopy.removeFromSidebar, nil, { app.removeFromSidebar(store.scope) })
         }
     }
 

@@ -85,12 +85,15 @@ public enum Boot {
     /// infra-playbooks and My Skills in the sidebar with their badges, every document from `DesignFixtures`
     /// through a `FixtureCLIClient`; `sheet` opens over it. Settings
     /// live in their own defaults suite, reset on every boot, so demo runs never touch the user's settings.
-    /// `manifestExists` replaces the board's check (every folder but infra-playbooks has a skills.toml). `api` is
+    /// `manifestExists` replaces the board's check (every folder but infra-playbooks has a skills.toml), and
+    /// `folderExists` the one that every folder is on disk; `personalSetUp: false` is My Skills before its first
+    /// Set Up. `api` is
     /// the api scope's snapshot: the boards' `DesignFixtures.api` (planned `status` keys), or `.apiCLI` for the
     /// scope exactly as the 0.9.4 CLI prints it.
     @MainActor public static func fixtures(
         selecting scope: Scope? = apiScope, selection: SkillEntry.ID? = "pdf", sheet: AppStore.Sheet? = nil,
-        manifestExists: (@Sendable (URL) -> Bool)? = nil, api: ScopeSnapshot = DesignFixtures.api
+        manifestExists: (@Sendable (URL) -> Bool)? = nil, folderExists: (@Sendable (URL) -> Bool)? = nil,
+        personalSetUp: Bool = true, api: ScopeSnapshot = DesignFixtures.api
     ) -> Stores {
         let suite = "skillcask.ui.fixtures"
         let defaults = UserDefaults(suiteName: suite) ?? .standard
@@ -98,11 +101,12 @@ public enum Boot {
         let settings = SettingsStore(defaults: defaults)
         settings.recentProjects = [apiScope.root, websiteScope.root, infraScope.root]
         let queue = MutationQueue()
-        let client = FixtureCLIClient()
+        let client = FixtureCLIClient(personalSetUp: personalSetUp)
         let infra = infraScope.root
         let app = AppStore(
             settings: settings, queue: queue, client: client, capabilities: Capabilities(version: Capabilities.minimum),
-            textReader: fixtureText, manifestExists: manifestExists ?? { $0 != infra })
+            textReader: fixtureText, manifestExists: manifestExists ?? { $0 != infra },
+            folderExists: folderExists ?? { _ in true })
         let runner = ActionRunner(queue: queue)
         app.recordActivity = { [weak runner] in runner?.record($0) }
         app.store(for: apiScope)?
@@ -110,7 +114,11 @@ public enum Boot {
                 snapshot: api, selection: selection,
                 detail: selection.map { SkillDetail(info: fixtureInfo(for: $0), text: fixtureText(for: $0)) })
         app.store(for: websiteScope)?.preload(snapshot: DesignFixtures.website)
-        app.store(for: .personal)?.preload(snapshot: DesignFixtures.personal)
+        if personalSetUp {
+            app.store(for: .personal)?.preload(snapshot: DesignFixtures.personal)
+        } else {
+            app.store(for: .personal)?.preloadNoManifest()
+        }
         app.selectedScope = scope
         if let sheet {
             app.request(sheet)

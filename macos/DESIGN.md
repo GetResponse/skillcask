@@ -280,6 +280,22 @@ them by number; the numbers have gaps.
 
 - One main window: a sidebar of scopes (My Skills under Personal, then Projects), the skills list
   and the detail. The window title is the scope's name and path.
+- A scope with nothing to list has no list controls (Edit › Find is disabled), and its detail is
+  one dashed block (no board draws the last two). A project folder without skills.toml: "Not set
+  up" under its name, Set Up and Remove from Sidebar. A project whose folder cannot be found or
+  opened (deleted, moved, its disk not connected, or inside a folder the user may not open):
+  "Folder not found" in the row, the strip and the block, which names the path and offers Open
+  Folder… and Remove from Sidebar, never Set Up; the app cannot move a project. My Skills before
+  its first Set Up: "My Skills isn’t set up yet", the path of the skills.toml Set Up writes, and
+  Set Up alone. A run that fails in such a scope shows its banner in the empty list column; one
+  whose folder went away since the check says so, not "Check its path in Settings", with no Retry;
+  Details opens its Activity row, whose transcript is the system's own error (as for any run that
+  could not start). The toolbar's Reveal skills.toml and Open in Terminal are disabled while the
+  folder is missing.
+- A missing folder is looked for with the manifests (launch, Open Folder…, Find Projects, ⌘R) and,
+  while any listed folder is missing, each time the app becomes active and when such a project is
+  selected (D53): nothing watches a folder that is not there. Once it is back, the row offers Set
+  Up or shows the project, and live refresh watches it again.
 - Sheets and the Remove alert are pinned to the scope they were opened for: switching the sidebar
   does not move them, and they close if that scope goes away.
 - One mutation at a time in the whole app: `ActionRunner.run` refuses a second run while one is in
@@ -344,6 +360,8 @@ them by number; the numbers have gaps.
   on the command line, in a run record or in the Activity transcript.
 - A project folder without skills.toml runs nothing but `init`, `projects`, `auth` and `--version`;
   the CLI would otherwise act on the nearest parent project.
+- Whether a project's folder is on disk is one `stat` of its path, next to the one that looks for
+  its skills.toml; nothing in the folder is read.
 - Reads have time limits (2 min on disk, 15 min for the ones that talk to registries); mutations
   have none and are cancelled by the user.
 - Environment (`EnvironmentPolicy`): no colour, no agent mode, `CI` removed, the usual install

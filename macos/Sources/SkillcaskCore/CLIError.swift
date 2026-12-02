@@ -15,8 +15,12 @@ public enum CLIError: Error, Hashable, Sendable {
     case unsupported(feature: String)
     /// The command could not be built: an empty package list, a search to remember without a choice, …
     case invalidInvocation(String)
-    /// `Process.run()` threw: the file is not executable, the working directory is gone, …
+    /// `Process.run()` threw for another reason than a missing working directory: the file is not executable, …
     case launchFailed(String)
+    /// `Process.run()` threw and the scope's folder, the child's working directory, cannot be found (deleted,
+    /// moved, its volume not mounted, or not reachable for this user). `reason` is what the system said, which
+    /// tells a folder that is not there from one this user may not open.
+    case folderMissing(path: String, reason: String)
     /// The CLI exited non-zero without printing a document; `message` and `hint` come from stderr.
     case failed(code: ExitCode, message: String, hint: String?, stderr: String)
     /// The task was cancelled and the child terminated on our request.

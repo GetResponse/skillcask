@@ -134,8 +134,15 @@ import SkillcaskCore
 
     /// The selected scope refreshes if stale, silently (`ScopeStore.refreshOnActivate`, which also skips while a
     /// refresh of the scope is in flight).
+    /// While a listed project's folder is missing, the folders are looked for again first
+    /// (`AppStore.refreshSetUp`): nothing watches a folder that is not there, and the user most likely went to
+    /// Finder to put it back. With none missing, activation asks the disk nothing.
     func activated() async {
-        guard let app, let scope = app.selectedScope, app.isSetUp(scope), let store = app.selectedStore else { return }
+        guard let app else { return }
+        if !app.missingFolders.isEmpty {
+            await app.refreshSetUp()
+        }
+        guard let scope = app.selectedScope, app.isSetUp(scope), let store = app.selectedStore else { return }
         await store.refreshOnActivate()
     }
 
