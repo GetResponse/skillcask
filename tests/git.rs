@@ -187,6 +187,24 @@ fn credentials_come_from_auth_json() {
 }
 
 #[test]
+fn a_gitlab_token_goes_to_git_as_http_basic() {
+    // GitLab answers 401 to the PRIVATE-TOKEN header on info/refs and git-upload-pack (D74).
+    let s = Server::start();
+    let r = repo();
+    commit(r.path(), &[("SKILL.md", &skill_md("tool"))], 300, Some("v1.0.0"));
+    let url = served(&s, r.path());
+    s.require_auth(Some("Basic b2F1dGgyOnQwa2Vu"));
+    let p = Project::new(&s);
+    manifest(&p, "", "");
+    let host = s.base.trim_start_matches("https://").to_string();
+    p.write("auth.json", &json!({ "gitlab-token": { host: "t0ken" } }).to_string());
+    p.ok(&["add", &format!("git:{url}")]);
+    let reqs = s.requests();
+    assert!(reqs.iter().any(|r| r.path.ends_with("/git-upload-pack")));
+    assert!(reqs.iter().all(|r| !r.headers.contains_key("private-token")));
+}
+
+#[test]
 fn github_token_goes_to_a_git_host_only_when_the_user_names_it() {
     let s = Server::start();
     let r = repo();

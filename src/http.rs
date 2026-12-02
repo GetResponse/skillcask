@@ -295,6 +295,12 @@ impl Http {
             let _ = cur.set_username("");
             let _ = cur.set_password(None);
             let cred = if self.anonymous { None } else { self.auth.lookup(&cur) };
+            // D74: git's smart HTTP takes no GitLab API header; the token goes as HTTP Basic.
+            let git = cur.path().ends_with("/git-upload-pack") || cur.query() == Some("service=git-upload-pack");
+            let cred = cred.map(|c| match c {
+                Cred::PrivateToken(t) if git => Cred::Basic(crate::credential::OAUTH2.into(), t),
+                c => c,
+            });
             let mut retry = 0;
             let mut resp = loop {
                 if self.verbose {
@@ -362,7 +368,11 @@ impl Http {
                     } else {
                         ""
                     };
-                    bail!(AUTH, "{shown}: HTTP {status}; check auth.json / COMPOSER_AUTH for {}{github}", cur.host_str().unwrap_or(""))
+                    let host = cur.host_str().unwrap_or("");
+                    bail!(
+                        AUTH,
+                        "{shown}: HTTP {status}; check auth.json / COMPOSER_AUTH for {host} or run `skillcask auth set {host}`{github}"
+                    )
                 }
                 _ => bail!(NETWORK, "{shown}: HTTP {status}"),
             }
