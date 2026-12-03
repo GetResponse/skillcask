@@ -70,7 +70,11 @@ whose setup docs name `~/.ssh`. `deny-patterns-exempt` lists `https://` URL pref
 against the package's repository as for `repository-min-release-age`, whose packages warn but
 install; invisible characters are still refused. Only `config.toml` takes it, set with
 `skillcask config edit`. While the machine-wide file enforces `deny-patterns`, each prefix of the
-user's file must lie under one of its prefixes.
+user's file must lie under one of its prefixes. For a GitHub or git package refused for risky
+lines, the refusal's hint gives the entry. A Composer package's repository is its registry, so the
+hint names the registry instead: an entry for it exempts every package there. A GitHub package's
+repository is `https://api.github.com/repos/<owner>/<name>`, not
+`github:<owner>/<name>` or its `github.com` page, which exempt nothing.
 
 The key needs skillcask 0.15.0 or later: an older one fails every command with `unknown key
 policy.deny-patterns-exempt`. Under device management, deploy the new binary to every machine

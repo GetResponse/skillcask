@@ -767,13 +767,36 @@ fn scan_new(f: &Fetched, p: &Package, policy: Option<&crate::manifest::Policy>) 
             MANIFEST,
             format!("{} {}: risky patterns or invisible characters found, refused by policy.deny-patterns", p.name, p.version),
         )
-        .hint(if enforced {
-            "review the lines above; if the source is reviewed, whoever manages config.toml can list it in policy.deny-patterns-exempt"
+        .hint(if !enforced {
+            "review the lines above; if they are fine, lift deny-patterns for this run with SKILLCASK_DENY_PATTERNS=false".into()
+        } else if invisible > 0 {
+            let also = if policy.refuses_patterns(&p.repository) && risky > 0 {
+                format!("; removing them is not enough either, as the risky lines are refused too: {}", exempt_hint(p))
+            } else {
+                String::new()
+            };
+            format!("policy.deny-patterns-exempt does not lift invisible characters: fix the files at the source, or publish the package from a fixed copy{also}")
         } else {
-            "review the lines above; if they are fine, lift deny-patterns for this run with SKILLCASK_DENY_PATTERNS=false"
+            format!("review the lines above; {}", exempt_hint(p))
         }));
     }
     Ok(())
+}
+
+/// How to exempt `p`'s risky lines. A Composer package's repository is its registry, and an entry
+/// for that would exempt every package the registry serves, so none is printed for one.
+fn exempt_hint(p: &Package) -> String {
+    if p.git_ref.is_none() {
+        return format!(
+            "{} comes from the registry {}, and deny-patterns-exempt matches registries, not packages: an entry for it exempts every package there",
+            p.name,
+            crate::http::shown_url(&p.repository)
+        );
+    }
+    format!(
+        "if the source is reviewed, whoever manages the config.toml that enforces deny-patterns can add deny-patterns-exempt = [\"{}\"] under [policy]",
+        p.repository
+    )
 }
 
 /// A skill's files by NFC path: exec bit and content.
