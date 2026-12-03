@@ -52,7 +52,8 @@ universal() {
 
 # 0. Preconditions, before any build: Xcode's toolchain (SwiftUI's macro plugins, `@State`, `@Entry`,
 # `#Preview`, ship only with Xcode, not with the Command Line Tools), then the prebuilt CLI is usable, or both
-# Rust targets are installed.
+# Rust targets are installed for the `rustc` cargo will run. Asking rustup instead misses a Homebrew
+# `rust` earlier in PATH, which ships only the host target.
 case "$(xcrun --find swift 2>/dev/null)" in
 */Xcode*.app/Contents/Developer/*) ;;
 *) fail "Skillcask for Mac needs Xcode: the @Entry and #Preview macro plugins ship only with Xcode; sudo xcode-select -s /Applications/Xcode.app" ;;
@@ -65,11 +66,12 @@ if [ -n "${SKILLCASK_CLI:-}" ]; then
         echo "bundle.sh: warning: $cli is not universal ($(lipo -archs "$cli")); the app will not find a" \
             "usable CLI on the other architecture" >&2
     fi
-elif command -v rustup >/dev/null 2>&1; then
-    installed=$(rustup target list --installed)
+else
+    rustc=$(command -v rustc) || fail "no rustc in PATH: install Rust with rustup (or set SKILLCASK_CLI)"
     for target in aarch64-apple-darwin x86_64-apple-darwin; do
-        printf '%s\n' "$installed" | grep -qx "$target" ||
-            fail "Rust target $target is not installed: rustup target add $target (or set SKILLCASK_CLI)"
+        [ -d "$("$rustc" --print target-libdir --target "$target")" ] ||
+            fail "Rust target $target is not installed for $rustc: rustup target add $target," \
+                "or put ~/.cargo/bin before a Homebrew rust in PATH (or set SKILLCASK_CLI)"
     done
 fi
 
