@@ -228,7 +228,7 @@ struct SkillListView: View {
             message,
             onDetails: { if let id = runner.bannerID { runner.showDetails(of: id) } },
             onDismiss: { runner.dismissBanner() },
-            onRetry: { runner.retry() },
+            onRetry: { app.retry(runner: runner) },
             onSignIn: { openSettings() }
         )
         .padding(.horizontal, Spacing.s)

@@ -42,10 +42,11 @@ import SkillcaskDomain
     }
 
     /// What the toolbar, menus, rows and detail ask the window to present over the selected scope, through
-    /// `request(_:)`. `MainWindow` shows every case but `.remove` as a sheet through `SheetHost` (`presentedSheet`);
-    /// `.remove` is the system alert of S10 (`removal`). Each case carries what its destination needs to open:
-    /// Review Update (S7), Add Skill (S8), Adopt and Remove (S9, S10), Find Projects (Flow-F1
-    /// step 4).
+    /// `request(_:)`. `MainWindow` shows every case but `.remove` and `.sync` as a sheet through `SheetHost`
+    /// (`presentedSheet`); `.remove` is the system alert of S10 (`removal`), `.sync` the confirmation in front of a
+    /// Sync that replaces edited files (`syncRequest`, asked through `sync(_:runner:)`). Each case carries what its
+    /// destination needs to open: Review Update (S7), Add Skill (S8), Adopt and Remove (S9, S10), Find Projects
+    /// (Flow-F1 step 4).
     public enum Sheet: Identifiable, Hashable, Sendable {
         /// Review one package's update. `target` is the version the row or strip offered; nil lets `diff` choose
         /// the newest inside the range. `reviewOnly` is set when the tag moved (Q3): the sheet then never makes
@@ -59,6 +60,9 @@ import SkillcaskDomain
         case adopt(skills: [String])
         /// Remove skills: a system alert, not a sheet.
         case remove(skills: [String])
+        /// Sync of the whole scope when it would replace a skill changed on disk: a confirmation, not a sheet,
+        /// with the question as it stood when Sync was asked for.
+        case sync(SyncQuestion)
         /// Find Projects in Folder…: `projects` under `root`, then the checklist of the folders it found. App-level:
         /// the scope it is pinned to is only where the window was.
         case findProjects(root: URL)
@@ -70,13 +74,17 @@ import SkillcaskDomain
             case .addSkill(let query): "add-\(query ?? "")"
             case .adopt(let skills): "adopt-\(skills.joined(separator: ","))"
             case .remove(let skills): "remove-\(skills.joined(separator: ","))"
+            case .sync: "sync"
             case .findProjects(let root): "find-projects-\(root.path)"
             }
         }
 
-        /// Presented as an alert rather than a sheet.
+        /// Presented as an alert or a confirmation rather than a sheet.
         public var isAlert: Bool {
-            if case .remove = self { true } else { false }
+            switch self {
+            case .remove, .sync: true
+            case .update, .updateAll, .addSkill, .adopt, .findProjects: false
+            }
         }
 
         /// Update… for `entry`: its package (the skill id for a package-less row), the version it offers, and
@@ -175,8 +183,8 @@ import SkillcaskDomain
     /// presenter of its own, so this keeps a scope sheet from stacking on it.
     public var isAppUpdatePresenting = false
 
-    /// A sheet, the Remove alert, the onboarding sheet or the app-update sheet is up: every other request is
-    /// refused and the commands that make one are disabled.
+    /// A sheet, the Remove alert, Sync's confirmation, the onboarding sheet or the app-update sheet is up: every
+    /// other request is refused and the commands that make one are disabled.
     public var isPresenting: Bool {
         presentation != nil || isOnboarding || isAppUpdatePresenting
     }
@@ -188,7 +196,20 @@ import SkillcaskDomain
 
     /// The presentation when it is the Remove alert.
     public var removal: Presentation? {
-        presentation.flatMap { $0.sheet.isAlert ? $0 : nil }
+        guard let presentation, case .remove = presentation.sheet else { return nil }
+        return presentation
+    }
+
+    /// The presentation when it is the confirmation in front of Sync.
+    public var syncRequest: Presentation? {
+        guard let presentation, case .sync = presentation.sheet else { return nil }
+        return presentation
+    }
+
+    /// The question `syncRequest` asks; nil while none is up.
+    public var syncQuestion: SyncQuestion? {
+        guard case .sync(let question)? = presentation?.sheet else { return nil }
+        return question
     }
 
     /// The one entry point for a sheet or the alert, over the selected scope. Refused (false) while another is up,
@@ -198,6 +219,51 @@ import SkillcaskDomain
         guard !isPresenting, let scope = selectedScope, store(for: scope) != nil else { return false }
         presentation = Presentation(id: UUID(), sheet: sheet, scope: scope)
         return true
+    }
+
+    /// Sync of `store`'s scope, as the toolbar, the Scope menu and the Overview's Health card start it. A scope
+    /// with a locked skill changed on disk is asked about first (`SyncQuestion.scopeSync`, Q15: `install` keeps no
+    /// copy of the edits): the confirmation is pinned to that scope, and `confirmSync(runner:)` starts the run. Any
+    /// other scope syncs at once. Returns the run's task; nil when it asked instead, or could not ask because a
+    /// sheet or an alert is up.
+    @discardableResult public func sync(_ store: ScopeStore, runner: ActionRunner) -> Task<Void, Never>? {
+        guard let question = SyncQuestion.scopeSync(in: store.snapshot) else {
+            return runner.start(.sync, in: store)
+        }
+        ask(question, in: store.scope)
+        return nil
+    }
+
+    /// The banner's Retry: a failed Sync is asked about as a new one is, since a skill may have been edited since
+    /// it was started; every other failed run is re-run as it was (`ActionRunner.retry()`).
+    @discardableResult public func retry(runner: ActionRunner) -> Task<Void, Never>? {
+        guard let store = runner.failedSync, let question = SyncQuestion.scopeSync(in: store.snapshot) else {
+            return runner.retry()
+        }
+        ask(question, in: store.scope)
+        return nil
+    }
+
+    /// Puts Sync's confirmation up over `scope`, unless a sheet or an alert is up.
+    private func ask(_ question: SyncQuestion, in scope: Scope) {
+        guard !isPresenting else { return }
+        presentation = Presentation(id: UUID(), sheet: .sync(question), scope: scope)
+    }
+
+    /// The yes of Sync's confirmation: closes it and starts Sync in the scope it was asked for. Nil, and nothing
+    /// runs, when no such confirmation is up or its scope has no store any more.
+    @discardableResult public func confirmSync(runner: ActionRunner) -> Task<Void, Never>? {
+        guard let request = syncRequest else { return nil }
+        dismiss(request)
+        guard hasStore(for: request.scope), let store = store(for: request.scope) else { return nil }
+        return runner.start(.sync, in: store)
+    }
+
+    /// Cancel or dismissal of Sync's confirmation: nothing runs.
+    public func cancelSync() {
+        if let request = syncRequest {
+            dismiss(request)
+        }
     }
 
     /// Closes the sheet or alert whose pinned scope has no store any more (the CLI went away, or the scope left

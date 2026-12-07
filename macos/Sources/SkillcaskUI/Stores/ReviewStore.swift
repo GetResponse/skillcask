@@ -106,6 +106,8 @@ import SkillcaskDomain
     public var collapsed: Set<String> = []
     /// Bumped by Retry; the sheet's `.task(id:)` loads again.
     public private(set) var attempt = 0
+    /// The question Update asked and waits on (`requestUpdate`); nil while none is open.
+    public private(set) var overwriteQuestion: SyncQuestion?
 
     @ObservationIgnored private var serial = 0
     @ObservationIgnored private var generation = 0
@@ -710,7 +712,38 @@ import SkillcaskDomain
         return ReviewUpdateCopy.updatedAll(packages.map { name(of: $0.name) })
     }
 
+    /// The Update button, and the Retry of a failed update: `update` ends by re-placing every locked skill of the
+    /// scope whose folder differs from skills.lock, also in packages it does not update (`src/commands.rs`
+    /// `materialize`), and keeps no copy (Q15). So when `store`'s snapshot, as it is now, names a skill changed on
+    /// disk, this asks first (`overwriteQuestion`, `SyncQuestion.update`) and returns nil; `confirmUpdate` starts
+    /// the run. With nothing changed on disk it starts at once, as `update(with:in:runner:onSuccess:)`.
+    @discardableResult public func requestUpdate(
+        with run: SheetRun, in store: ScopeStore, runner: ActionRunner, onSuccess: @escaping @MainActor () -> Void
+    ) -> Task<Void, Never>? {
+        guard phase == .loaded, !packages.isEmpty, !run.isRunning else { return nil }
+        if let question = SyncQuestion.update(in: store.snapshot) {
+            overwriteQuestion = question
+            return nil
+        }
+        return update(with: run, in: store, runner: runner, onSuccess: onSuccess)
+    }
+
+    /// The yes of the question: closes it and starts Update. Nil, and nothing runs, when no question was asked.
+    @discardableResult public func confirmUpdate(
+        with run: SheetRun, in store: ScopeStore, runner: ActionRunner, onSuccess: @escaping @MainActor () -> Void
+    ) -> Task<Void, Never>? {
+        guard overwriteQuestion != nil else { return nil }
+        overwriteQuestion = nil
+        return update(with: run, in: store, runner: runner, onSuccess: onSuccess)
+    }
+
+    /// Cancel or dismissal of the question: nothing runs.
+    public func cancelUpdate() {
+        overwriteQuestion = nil
+    }
+
     /// Starts Update in `run`: nothing when there is nothing to update. On exit 0 `onSuccess` closes the sheet.
+    /// The sheet starts it through `requestUpdate`, which asks first when edited files would be replaced.
     @discardableResult public func update(
         with run: SheetRun, in store: ScopeStore, runner: ActionRunner, onSuccess: @escaping @MainActor () -> Void
     ) -> Task<Void, Never>? {

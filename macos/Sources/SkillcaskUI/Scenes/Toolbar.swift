@@ -5,7 +5,8 @@ import SwiftUI
 /// Check, and the ⋯ menu with Show Activity, Reveal skills.toml and Open in Terminal. Enablement is
 /// `ToolbarRules`, and for the last two `AppStore.hasFolder`; every action also lives in the menu bar
 /// (`SkillcaskCommands`), which carries the shortcuts. Add Skill… and Update All set `AppStore.sheet`, which
-/// `MainWindow` presents through `SheetHost`.
+/// `MainWindow` presents through `SheetHost`. Sync goes through `AppStore.sync(_:runner:)`, which asks first when
+/// it would replace a skill changed on disk.
 struct ScopeToolbar: ToolbarContent {
     let app: AppStore
     let runner: ActionRunner
@@ -59,7 +60,7 @@ struct ScopeToolbar: ToolbarContent {
             .disabled(!isIdle || !ToolbarRules.canUpdateAll(snapshot) || app.isPresenting)
             Button {
                 if let store {
-                    runner.start(.sync, in: store)
+                    app.sync(store, runner: runner)
                 }
             } label: {
                 Label(ShellCopy.sync, systemImage: "arrow.triangle.2.circlepath").labelStyle(.titleOnly)

@@ -144,32 +144,19 @@ public struct DetailActions: Hashable, Sendable {
 
     /// Every skill the header's Sync of `entry` puts back from skills.lock, `entry` first when it is a locked
     /// skill: `install` is scope-wide, so it also restores every other locked skill that is changed on disk or not
-    /// installed. The others are the Security tab's (`ScopeSnapshot.lockRestores`, from `audit`), and those
-    /// `status` alone names when `audit` did not list them. A row `install` does not take from the lock (a package
-    /// row without a skill, a project or a hand-written skill) is never named, `entry` included.
+    /// installed (`ScopeSnapshot.syncRestores`). The others are the Security tab's (`ScopeSnapshot.lockRestores`,
+    /// from `audit`), and those `status` alone names when `audit` did not list them. A row `install` does not take
+    /// from the lock (a package row without a skill, a project or a hand-written skill) is never named, `entry`
+    /// included.
     public static func syncRestores(of entry: SkillEntry, in snapshot: ScopeSnapshot?) -> [LockRestore] {
-        func restore(_ row: SkillEntry) -> LockRestore? {
-            if let restore = row.lockRestore {
-                return restore
-            }
-            guard row.isLocked else { return nil }
-            switch row.health {
-            case .notInstalled:
-                return LockRestore(skill: row.name, reason: .notInstalled, message: LockRestore.notInstalledMessage)
-            case .changedOnDisk:
-                return LockRestore(skill: row.name, reason: .changed, message: "")
-            default:
-                return nil
-            }
-        }
         // The header offers Sync only for a skill `status` calls not installed (`resolve`), so a locked one is
         // restored whatever its health says; any other kind is not `install`'s to take from the lock.
         let fallback =
             entry.isLocked
             ? LockRestore(skill: entry.name, reason: .notInstalled, message: LockRestore.notInstalledMessage) : nil
-        let own = [restore(entry) ?? fallback].compactMap { $0 }
+        let own = [entry.syncRestore ?? fallback].compactMap { $0 }
         var seen = Set(own.map(\.skill))
-        let others = (snapshot?.entries ?? []).compactMap(restore).filter { seen.insert($0.skill).inserted }
+        let others = (snapshot?.syncRestores ?? []).filter { seen.insert($0.skill).inserted }
         return own + others
     }
 
@@ -182,8 +169,8 @@ public struct DetailActions: Hashable, Sendable {
     }
 
     /// Whether the header's Sync asks first (`SyncConfirmation`): it would restore another skill, or resolve
-    /// skills.toml and rewrite skills.lock (`syncResolved`). A Sync that touches this skill alone runs at once, as
-    /// the toolbar's always does.
+    /// skills.toml and rewrite skills.lock (`syncResolved`). A Sync that touches this skill alone runs at once. The
+    /// toolbar's Sync has a rule of its own (`SyncQuestion.scopeSync`).
     public static func syncAsks(of entry: SkillEntry, in snapshot: ScopeSnapshot?) -> Bool {
         syncRestores(of: entry, in: snapshot).contains { $0.skill != entry.name } || !syncResolved(in: snapshot).isEmpty
     }

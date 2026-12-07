@@ -74,6 +74,7 @@ public struct MainWindow: View {
         .onChange(of: app.scopes) { app.dropOrphanedPresentation() }
         .background { onboarding }
         .background(WindowObserver(onWindow: { [hostWindow] in hostWindow.window = $0 }))
+        .modifier(SyncQuestionHost(app: app, runner: runner))
         .modifier(AppUpdateHost(app: app, updates: updates))
         .modifier(LiveRefreshHost(app: app))
         .task { await app.boot() }
@@ -187,6 +188,26 @@ public struct MainWindow: View {
         .skillcaskEnvironment(app: stores.app, runner: stores.runner, settings: stores.settings, client: stores.client)
         .frame(width: 1280, height: 800)
         .preferredColorScheme(.dark)
+}
+
+/// The confirmation in front of a Sync of the whole scope that would replace a skill changed on disk
+/// (`AppStore.sync(_:runner:)`, Q15), on a presenter of its own so it never shares one with the scope sheets or the
+/// Remove alert. Pinned to the scope Sync was asked for, like them: the yes starts the run there
+/// (`AppStore.confirmSync(runner:)`), Cancel or a dismissal runs nothing.
+private struct SyncQuestionHost: ViewModifier {
+    let app: AppStore
+    let runner: ActionRunner
+
+    func body(content: Content) -> some View {
+        content.background {
+            Color.clear
+                .modifier(
+                    SyncQuestionDialog(
+                        question: app.syncQuestion,
+                        isPresented: Binding(get: { app.syncQuestion != nil }, set: { if !$0 { app.cancelSync() } }),
+                        onConfirm: { app.confirmSync(runner: runner) }, onCancel: { app.cancelSync() }))
+        }
+    }
 }
 
 /// The app-update check's part of the window (D51): the CLI's readiness and the app's activation feed the store,

@@ -1,4 +1,5 @@
 import Foundation
+import SkillcaskDomain
 
 /// The words of the Review Update sheet (S7: ReviewUpdate and ReviewUpdate-States boards).
 ///
@@ -33,6 +34,8 @@ import Foundation
 /// - `findPrevious`, `findNext`, `matches(_:of:)` "2 of 5", `noMatches` "No matches"
 /// - `wrapHelp`
 /// - `couldNotUpdate(_:)` "Couldn’t update pdf." / "Couldn’t update the packages."
+/// - `overwriteQuestion` "Update and replace edited files?", `overwriteLead`, `overwriteNote`: the question Update
+///   asks when a skill changed on disk would be put back (no board draws it)
 public enum ReviewUpdateCopy {
     // MARK: - Header
 
@@ -277,6 +280,33 @@ public enum ReviewUpdateCopy {
     public static func updatingAll(_ count: Int) -> String {
         count == 1 ? "Updating 1 package…" : "Updating \(count) packages…"
     }
+
+    // MARK: - Overwrite confirmation
+
+    /// The title of the question Update and Update All ask when the run would put back a skill changed on disk.
+    /// Invented, after `DetailCopy.scopeSyncQuestion`.
+    public static let overwriteQuestion = "Update and replace edited files?"
+
+    /// Its first sentence: `update` ends as `install` does, re-placing every locked skill whose folder differs from
+    /// skills.lock (`src/commands.rs` `materialize`), also in packages it does not update. Invented.
+    public static let overwriteLead =
+        "Update also restores every skill in the scope that differs from skills.lock, not only what it updates."
+
+    /// Its warning. Invented, after `DetailCopy.syncReplacesNote` (Q15); "the version skills.lock pins" is the new
+    /// one for a skill of an updated package.
+    public static let overwriteNote =
+        "Update replaces the edited files with the version skills.lock pins. Your changes are not kept; copy them "
+        + "first if you need them."
+
+    /// The question's message: what Update also does, the restored skills by what happens to them
+    /// (`DetailCopy.restoreLines`), then the warning. Invented.
+    public static func overwriteMessage(_ restores: [LockRestore]) -> String {
+        let names = [overwriteLead] + DetailCopy.restoreLines(restores)
+        return [names.joined(separator: "\n"), overwriteNote].joined(separator: "\n\n")
+    }
+
+    /// The question's confirming button: the sheet button's own word.
+    public static let overwriteConfirm = ReviewUpdateCopy.update
 
     /// The title of a failed or refused update in the sheet's banner: `Couldn’t update pdf.`, `Couldn’t update the
     /// packages.` Invented, in the voice of the Running board's `Couldn’t sync sql-review.`

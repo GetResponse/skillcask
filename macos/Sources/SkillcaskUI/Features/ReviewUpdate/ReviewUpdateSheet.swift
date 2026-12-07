@@ -12,7 +12,9 @@ import SwiftUI
 /// <the reviewed packages>` through `SheetRun`: its progress replaces the body in place, Cancel stops it until
 /// the CLI reports done, exit 0 closes the sheet with the runner's toast, a failure stays here with the CLI's
 /// message and hint. Update is the default button except when review-only (the tag moved): then Return does
-/// nothing and Update is a plain button.
+/// nothing and Update is a plain button. When the scope holds a skill changed on disk, which `update` would put
+/// back from the lock, Update first asks "Update and replace edited files?" (`ReviewStore.requestUpdate`,
+/// `SyncQuestionDialog`) and runs only from its yes.
 ///
 /// A failed update's banner offers Details, which discloses the run's transcript in the sheet
 /// (`ReviewRunDetails`; Activity cannot open over the sheet), and Retry only where `FailureBanner` allows it
@@ -102,6 +104,12 @@ struct ReviewUpdateSheet: View {
         .background(Color.surfaceWindow)
         .interactiveDismissDisabled(!run.canClose)
         .task(id: review.attempt) { await review.load() }
+        .modifier(
+            SyncQuestionDialog(
+                question: review.overwriteQuestion,
+                isPresented: Binding(
+                    get: { review.overwriteQuestion != nil }, set: { if !$0 { review.cancelUpdate() } }),
+                onConfirm: { confirmUpdate() }, onCancel: { review.cancelUpdate() }))
     }
 
     // MARK: - Header
@@ -322,9 +330,15 @@ struct ReviewUpdateSheet: View {
 
     // MARK: - Actions
 
+    /// Update and the failure banner's Retry: starts the run, or asks first when it would replace edited files.
     private func startUpdate() {
         showsRunDetails = false
-        review.update(with: run, in: store, runner: runner, onSuccess: { onClose() })
+        review.requestUpdate(with: run, in: store, runner: runner, onSuccess: { onClose() })
+    }
+
+    /// The yes of "Update and replace edited files?".
+    private func confirmUpdate() {
+        review.confirmUpdate(with: run, in: store, runner: runner, onSuccess: { onClose() })
     }
 
     /// Stops the run while one is in flight, else closes the sheet (a running `diff` is cancelled with it).

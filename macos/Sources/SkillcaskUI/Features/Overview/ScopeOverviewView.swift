@@ -287,7 +287,7 @@ struct ScopeOverviewView: View {
     private func health(_ snapshot: ScopeSnapshot) -> some View {
         HealthCard(
             snapshot: snapshot, isBusy: runner.isRunning, onRepair: { runner.start(.repair, in: store) },
-            onSync: { runner.start(.sync, in: store) }, onCheckAgain: { runner.start(.check, in: store) },
+            onSync: { app.sync(store, runner: runner) }, onCheckAgain: { runner.start(.check, in: store) },
             onTitleTap: { show(Self.filter(for: .health)) })
     }
 
