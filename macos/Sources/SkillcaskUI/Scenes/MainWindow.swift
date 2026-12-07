@@ -193,7 +193,8 @@ public struct MainWindow: View {
 /// The confirmation in front of a Sync of the whole scope that would replace a skill changed on disk
 /// (`AppStore.sync(_:runner:)`, Q15), on a presenter of its own so it never shares one with the scope sheets or the
 /// Remove alert. Pinned to the scope Sync was asked for, like them: the yes starts the run there
-/// (`AppStore.confirmSync(runner:)`), Cancel or a dismissal runs nothing.
+/// (`AppStore.confirmSync(_:runner:)`, with the question the dialog showed, so it does not matter whether SwiftUI
+/// sets the binding back before or after the button's action), Cancel or a dismissal runs nothing.
 private struct SyncQuestionHost: ViewModifier {
     let app: AppStore
     let runner: ActionRunner
@@ -204,8 +205,9 @@ private struct SyncQuestionHost: ViewModifier {
                 .modifier(
                     SyncQuestionDialog(
                         question: app.syncQuestion,
-                        isPresented: Binding(get: { app.syncQuestion != nil }, set: { if !$0 { app.cancelSync() } }),
-                        onConfirm: { app.confirmSync(runner: runner) }, onCancel: { app.cancelSync() }))
+                        isPresented: Binding(
+                            get: { app.syncQuestion != nil }, set: { if !$0 { app.closeSyncQuestion() } }),
+                        onConfirm: { app.confirmSync($0, runner: runner) }, onCancel: { app.cancelSync() }))
         }
     }
 }

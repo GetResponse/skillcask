@@ -106,8 +106,12 @@ import SkillcaskDomain
     public var collapsed: Set<String> = []
     /// Bumped by Retry; the sheet's `.task(id:)` loads again.
     public private(set) var attempt = 0
-    /// The question Update asked and waits on (`requestUpdate`); nil while none is open.
+    /// The question Update asked and shows (`requestUpdate`); nil while none is open.
     public private(set) var overwriteQuestion: SyncQuestion?
+    /// The question last asked and not answered yet. Kept apart from `overwriteQuestion`, which SwiftUI may clear
+    /// (`closeOverwriteQuestion()`) before the yes arrives: the yes is checked against this, so it runs whichever
+    /// comes first, and once.
+    @ObservationIgnored private var askedOverwrite: SyncQuestion?
 
     @ObservationIgnored private var serial = 0
     @ObservationIgnored private var generation = 0
@@ -723,22 +727,33 @@ import SkillcaskDomain
         guard phase == .loaded, !packages.isEmpty, !run.isRunning else { return nil }
         if let question = SyncQuestion.update(in: store.snapshot) {
             overwriteQuestion = question
+            askedOverwrite = question
             return nil
         }
         return update(with: run, in: store, runner: runner, onSuccess: onSuccess)
     }
 
-    /// The yes of the question: closes it and starts Update. Nil, and nothing runs, when no question was asked.
+    /// The yes to `question`: closes it and starts Update. Nil, and nothing runs, when `question` is not the one
+    /// last asked or was answered already.
     @discardableResult public func confirmUpdate(
-        with run: SheetRun, in store: ScopeStore, runner: ActionRunner, onSuccess: @escaping @MainActor () -> Void
+        _ question: SyncQuestion, with run: SheetRun, in store: ScopeStore, runner: ActionRunner,
+        onSuccess: @escaping @MainActor () -> Void
     ) -> Task<Void, Never>? {
-        guard overwriteQuestion != nil else { return nil }
+        guard let asked = askedOverwrite, asked == question else { return nil }
+        askedOverwrite = nil
         overwriteQuestion = nil
         return update(with: run, in: store, runner: runner, onSuccess: onSuccess)
     }
 
-    /// Cancel or dismissal of the question: nothing runs.
+    /// The question's Cancel: nothing runs, and a yes that comes after it runs nothing either.
     public func cancelUpdate() {
+        askedOverwrite = nil
+        overwriteQuestion = nil
+    }
+
+    /// The question left the screen (SwiftUI set its binding back, for a button or Esc). It stays the one last
+    /// asked, so the button's own action still finds it.
+    public func closeOverwriteQuestion() {
         overwriteQuestion = nil
     }
 

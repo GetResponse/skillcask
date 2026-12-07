@@ -120,6 +120,13 @@ public enum SecurityCopy {
         return parts.joined(separator: "\n\n")
     }
 
+    /// The message of the same question when the Retry of a failed "Reinstall from lock" asks it from the failure
+    /// banner, where no skill is "this one": the restored skills by what happens to them
+    /// (`DetailCopy.restoreLines`), then the warning. Invented.
+    public static func retryRestoreMessage(_ restores: [LockRestore]) -> String {
+        [DetailCopy.restoreLines(restores).joined(separator: "\n"), reinstallNote].joined(separator: "\n\n")
+    }
+
     /// The confirmation's destructive button: "Install" when every restored skill is only missing.
     public static func restoreConfirm(_ restores: [LockRestore]) -> String {
         restores.allSatisfy { $0.reason == .notInstalled } ? "Install" : "Reinstall"

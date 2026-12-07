@@ -211,7 +211,16 @@ import SkillcaskDomain
     /// failed run and when `retry()` would refuse. `AppStore.retry(runner:)` asks before such a Retry replaces a
     /// skill changed on disk, as it does before a new Sync.
     public var failedSync: ScopeStore? {
-        guard let failedRun, !failedRun.isIntegrity, failedRun.command == .install(frozen: false), current == nil
+        failedInstall(frozen: false)
+    }
+
+    /// The same for a failed "Reinstall from lock" (`install --frozen`).
+    public var failedRestore: ScopeStore? {
+        failedInstall(frozen: true)
+    }
+
+    private func failedInstall(frozen: Bool) -> ScopeStore? {
+        guard let failedRun, !failedRun.isIntegrity, failedRun.command == .install(frozen: frozen), current == nil
         else { return nil }
         return failedRun.store
     }

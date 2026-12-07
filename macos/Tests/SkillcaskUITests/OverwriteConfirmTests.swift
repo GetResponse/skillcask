@@ -10,7 +10,9 @@ import Testing
 /// (`AppStore.sync`, which the toolbar, the Scope menu and the Overview call) and the Review Update sheet's Update
 /// (`ReviewStore.requestUpdate`, one package or Update All) ask first while a locked skill is changed on disk, name
 /// the skills restored, run nothing on Cancel and run once on the yes; a scope without local changes is not asked.
-/// Everything here is state: no window, no waiting.
+/// The yes carries the question it answers, so it runs whether SwiftUI sets the dialog's binding back before or
+/// after the button's action. Everything here is state: no window, no waiting (`OverwriteConfirmHostTests` presses
+/// the Review Update sheet's button).
 @Suite @MainActor struct OverwriteConfirmTests {
     let client = FakeCLIClient()
     let scope = Scope.project(URL(fileURLWithPath: "/tmp/overwrite-confirm-tests"))
@@ -202,36 +204,60 @@ import Testing
 
         app.cancelSync()
         #expect(app.presentation == nil && app.syncQuestion == nil)
-        let stray: Task<Void, Never>? = app.confirmSync(runner: runner)
-        #expect(stray == nil, "a yes without a question ran")
+        let stray: Task<Void, Never>? = app.confirmSync(question, runner: runner)
+        #expect(stray == nil, "a yes after Cancel ran")
         #expect(await client.commands.isEmpty)
         #expect(runner.activity.isEmpty && !runner.isRunning && runner.toast == nil && runner.banner == nil)
         #expect(store.snapshot == Self.edited)
     }
 
-    /// The yes closes the question and runs `install` once, in the scope it was asked for.
-    @Test(.timeLimit(.minutes(1))) func theYesRunsSyncOnce() async throws {
+    /// The yes closes the question and runs `install` once, in the scope it was asked for: whether the dialog's
+    /// binding was set back before the button's action (`bindingFirst`) or after it, and never for another question.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func theYesRunsSyncOnce(bindingFirst: Bool) async throws {
         await client.lines(Self.sync, in: scope, ["installed commit-message (acme/commit 3.0.2)"])
         await scriptRefresh()
         let app = app()
         let store = try store(of: app, Self.edited)
         let runner = ActionRunner(queue: app.queue)
         let asked: Task<Void, Never>? = app.sync(store, runner: runner)
-        #expect(asked == nil && app.syncQuestion != nil)
+        #expect(asked == nil)
+        let question = try #require(app.syncQuestion)
         #expect(await client.commands.isEmpty, "nothing runs before the yes")
         // The sidebar moved on meanwhile: the run stays with the scope that was asked about.
         app.selectedScope = .personal
-        let yes: Task<Void, Never>? = app.confirmSync(runner: runner)
+        let other = SyncQuestion(run: .scopeSync, restores: [], resolved: [])
+        let wrong: Task<Void, Never>? = app.confirmSync(other, runner: runner)
+        #expect(wrong == nil && app.syncQuestion == question, "a yes to another question ran")
+        if bindingFirst {
+            app.closeSyncQuestion()
+            #expect(app.presentation == nil)
+        }
+        let yes: Task<Void, Never>? = app.confirmSync(question, runner: runner)
         let task = try #require(yes, "the yes started no run")
         #expect(app.presentation == nil)
-        let twice: Task<Void, Never>? = app.confirmSync(runner: runner)
+        let twice: Task<Void, Never>? = app.confirmSync(question, runner: runner)
         #expect(twice == nil, "a second yes ran again")
+        app.closeSyncQuestion()
         await task.value
         #expect(await count(of: Self.sync) == 1)
         #expect(runner.activity.count == 1 && runner.activity.first?.scope == scope)
     }
 
-    /// The banner's Retry of a failed Sync is a Sync: it asks when a skill was edited since, and otherwise runs.
+    /// The toolbar's Sync button is `AppStore.sync`: on a scope with an edited skill it raises the question and runs
+    /// nothing.
+    @Test(.timeLimit(.minutes(1))) func theToolbarsSyncAsks() async throws {
+        let app = app()
+        let store = try store(of: app, Self.edited)
+        let runner = ActionRunner(queue: app.queue)
+        ScopeToolbar(app: app, runner: runner, store: store).sync()
+        #expect(app.syncQuestion == SyncQuestion.scopeSync(in: Self.edited))
+        #expect(await client.commands.isEmpty)
+        #expect(runner.activity.isEmpty && !runner.isRunning)
+    }
+
+    /// The banner's Retry of a failed Sync is a Sync: with nothing changed on disk it runs as before; when a skill
+    /// was edited since, it asks, Cancel runs nothing, and the yes is that Retry (the old banner goes at once).
     @Test(.timeLimit(.minutes(1))) func theRetryOfAFailedSyncAsksToo() async throws {
         await client.script(
             Self.sync, in: scope, .error(.failed(code: .network, message: "no route to host", hint: nil, stderr: "")))
@@ -240,25 +266,78 @@ import Testing
         let store = try store(of: app, DesignFixtures.api)
         let runner = ActionRunner(queue: app.queue)
         await app.sync(store, runner: runner)?.value
-        #expect(runner.banner != nil && runner.failedSync === store)
+        #expect(runner.banner != nil && runner.failedSync === store && runner.failedRestore == nil)
         #expect(await count(of: Self.sync) == 1)
+
+        // Nothing changed on disk: Retry runs as before (and fails again here).
+        store.preload(snapshot: DesignFixtures.api)
+        await client.script(
+            Self.sync, in: scope, .error(.failed(code: .network, message: "no route to host", hint: nil, stderr: "")))
+        await scriptRefresh()
+        let plain: Task<Void, Never>? = app.retry(runner: runner)
+        let retried = try #require(plain, "Retry of a clean scope did not run")
+        await retried.value
+        #expect(app.presentation == nil && runner.banner != nil)
+        #expect(await count(of: Self.sync) == 2)
 
         store.preload(snapshot: Self.edited)
         let asked: Task<Void, Never>? = app.retry(runner: runner)
         #expect(asked == nil, "Retry replaced edited files without asking")
-        #expect(app.syncQuestion == SyncQuestion.scopeSync(in: Self.edited))
-        #expect(await count(of: Self.sync) == 1)
+        let question = try #require(app.syncQuestion)
+        #expect(question == SyncQuestion.scopeSync(in: Self.edited))
         app.cancelSync()
+        let stray: Task<Void, Never>? = app.confirmSync(question, runner: runner)
+        #expect(stray == nil && runner.banner != nil)
+        #expect(await count(of: Self.sync) == 2)
 
-        // Nothing changed on disk: Retry runs as before.
-        store.preload(snapshot: DesignFixtures.api)
         await client.lines(Self.sync, in: scope, [])
         await scriptRefresh()
         let again: Task<Void, Never>? = app.retry(runner: runner)
-        let retried = try #require(again, "Retry of a clean scope did not run")
-        await retried.value
-        #expect(app.presentation == nil)
-        #expect(await count(of: Self.sync) == 2)
+        #expect(again == nil && app.syncQuestion == question)
+        let yes: Task<Void, Never>? = app.confirmSync(question, runner: runner)
+        let task = try #require(yes, "the yes started no run")
+        #expect(runner.banner == nil, "the failed run's banner stayed up over its Retry")
+        await task.value
+        #expect(await count(of: Self.sync) == 3)
+        #expect(runner.banner == nil && runner.failedSync == nil)
+    }
+
+    /// The banner's Retry of a failed "Reinstall from lock" asks the Security tab's question again when a skill it
+    /// puts back is changed on disk, and its yes runs `install --frozen`, never a plain Sync.
+    @Test(.timeLimit(.minutes(1))) func theRetryOfAFailedReinstallAsksToo() async throws {
+        let restore = Invocation.Command.install(frozen: true)
+        await client.script(
+            restore, in: scope, .error(.failed(code: .network, message: "no route to host", hint: nil, stderr: "")))
+        await scriptRefresh()
+        let app = app()
+        let store = try store(of: app, Self.edited)
+        let runner = ActionRunner(queue: app.queue)
+        await runner.restoreFromLock(in: store)
+        #expect(runner.banner != nil && runner.failedRestore === store && runner.failedSync == nil)
+
+        store.preload(snapshot: Self.edited)
+        let asked: Task<Void, Never>? = app.retry(runner: runner)
+        #expect(asked == nil, "Retry replaced edited files without asking")
+        let question = try #require(app.syncQuestion)
+        #expect(question == SyncQuestion.restore(in: Self.edited) && question.run == .restore)
+        #expect(question.title == "Reinstall 3 skills from the lock?" && question.confirm == "Reinstall")
+        #expect(
+            question.message
+                == "Changed on disk: commit-message.\nNot installed: jira-syntax, sql-review.\n\n"
+                + SecurityCopy.reinstallNote)
+        #expect(question.isDestructive)
+        #expect(await count(of: restore) == 1)
+
+        await client.lines(restore, in: scope, [])
+        await scriptRefresh()
+        let yes: Task<Void, Never>? = app.confirmSync(question, runner: runner)
+        let task = try #require(yes, "the yes started no run")
+        await task.value
+        #expect(await count(of: restore) == 2)
+        #expect(await count(of: Self.sync) == 0, "the yes ran a plain Sync")
+
+        // Nothing changed on disk: no question.
+        #expect(SyncQuestion.restore(in: DesignFixtures.api) == nil)
     }
 
     // MARK: - Update and Update All
@@ -283,7 +362,8 @@ import Testing
     }
 
     /// With a skill changed on disk, Update (one package or Update All) asks first and names the skills restored.
-    /// Cancel runs nothing and leaves the sheet as it was; the yes runs `update` once, for the reviewed packages.
+    /// Cancel runs nothing and leaves the sheet as it was; the yes runs `update` once, for the reviewed packages,
+    /// also when the dialog's binding was set back before the button's action (tried for Update All).
     @Test(.timeLimit(.minutes(1)), arguments: [false, true])
     func updateAsksBeforeItReplacesEditedFiles(all: Bool) async throws {
         let store = scopeStore(Self.edited)
@@ -306,8 +386,10 @@ import Testing
 
         review.cancelUpdate()
         #expect(review.overwriteQuestion == nil)
-        let stray: Task<Void, Never>? = review.confirmUpdate(with: run, in: store, runner: runner) { closed = true }
-        #expect(stray == nil, "a yes without a question ran")
+        let stray: Task<Void, Never>? = review.confirmUpdate(question, with: run, in: store, runner: runner) {
+            closed = true
+        }
+        #expect(stray == nil, "a yes after Cancel ran")
         #expect(await client.commands.isEmpty)
         #expect(!closed && !run.isRunning && run.failure == nil && runner.activity.isEmpty)
         #expect(review.phase == .loaded && store.snapshot == Self.edited)
@@ -315,9 +397,17 @@ import Testing
         // Asked again, then the yes.
         let second: Task<Void, Never>? = review.requestUpdate(with: run, in: store, runner: runner) { closed = true }
         #expect(second == nil && review.overwriteQuestion != nil)
-        let yes: Task<Void, Never>? = review.confirmUpdate(with: run, in: store, runner: runner) { closed = true }
+        if all {
+            review.closeOverwriteQuestion()
+            #expect(review.overwriteQuestion == nil)
+        }
+        let yes: Task<Void, Never>? = review.confirmUpdate(question, with: run, in: store, runner: runner) {
+            closed = true
+        }
         let task = try #require(yes, "the yes started no run")
         #expect(review.overwriteQuestion == nil)
+        let twice: Task<Void, Never>? = review.confirmUpdate(question, with: run, in: store, runner: runner) {}
+        #expect(twice == nil, "a second yes ran again")
         await task.value
         #expect(closed && run.phase == .succeeded)
         #expect(await count(of: command) == 1)

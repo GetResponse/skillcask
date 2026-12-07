@@ -343,7 +343,11 @@ them by number; the numbers have gaps.
   the destructive button, and Cancel changes nothing. A scope with nothing changed on disk is
   never asked: Sync and Update start as before. Sync's question is pinned to its scope like a
   sheet and counts as one (no other sheet or alert opens over it); Update's is read from the
-  scope as it is when Update is pressed, not as it was when the sheet opened. Not covered: the
+  scope as it is when Update is pressed, not as it was when the sheet opened. Both list the
+  skills as they were when the question was asked: an edit made while it is open is not added to
+  it. The Retry of a failed Sync that was asked about runs as any Retry does (the banner goes
+  when it starts). The Retry of a failed "Reinstall from lock" asks the Security tab's "Reinstall
+  … from the lock?" again when a skill it puts back is changed on disk. Not covered: the
   skills of a package that needs sync, which `status` prints as one row, so the app cannot know
   whether one was edited (such a package alone asks nothing in the toolbar; the detail header's
   Sync asks for it); and Add, Remove and Adopt, whose commands restore the same skills.

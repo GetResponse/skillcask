@@ -2,11 +2,11 @@ import SkillcaskDomain
 import SwiftUI
 
 /// What a run that puts skills back from skills.lock asks before it starts: the detail header's Sync when it would
-/// touch more than its own skill, and the Sync of the whole scope and Review Update's Update when they would
-/// replace a skill changed on disk. Plain `install` and `update` both end by re-placing every locked skill whose
+/// touch more than its own skill, and the Sync of the whole scope, Review Update's Update and the Retry of a failed
+/// "Reinstall from lock" when they would replace a skill changed on disk. Plain `install` and `update` both end by re-placing every locked skill whose
 /// folder differs from the lock (`src/commands.rs` `materialize`) and keep no copy (Q15).
-/// `DetailActions.syncQuestion`, `scopeSync(in:)` and `update(in:)` build it; the words are `DetailCopy`'s and
-/// `ReviewUpdateCopy`'s.
+/// `DetailActions.syncQuestion`, `scopeSync(in:)`, `update(in:)` and `restore(in:)` build it; the words are
+/// `DetailCopy`'s, `ReviewUpdateCopy`'s and `SecurityCopy`'s.
 public struct SyncQuestion: Hashable, Sendable {
     /// The run that asks, which decides the words.
     public enum Run: Hashable, Sendable {
@@ -17,6 +17,9 @@ public struct SyncQuestion: Hashable, Sendable {
         case scopeSync
         /// Review Update's Update, for one package or Update All: asked when it replaces a skill changed on disk.
         case update
+        /// The Retry of a failed "Reinstall from lock" (`install --frozen`), whose first click the Security tab
+        /// asked about (`RestoreConfirmation`): asked again when it replaces a skill changed on disk.
+        case restore
     }
 
     public let run: Run
@@ -51,11 +54,21 @@ public struct SyncQuestion: Hashable, Sendable {
         return SyncQuestion(run: .update, restores: restores, resolved: [])
     }
 
+    /// What the Retry of a failed "Reinstall from lock" asks, nil when it runs at once: `install --frozen` re-places
+    /// the same skills as plain `install` (`ScopeSnapshot.syncRestores`: what `audit` names and what `status` alone
+    /// does), and it asks only when one of them is changed on disk.
+    public static func restore(in snapshot: ScopeSnapshot?) -> SyncQuestion? {
+        let restores = snapshot?.syncRestores ?? []
+        guard RestoreConfirmation.replacesFiles(restores) else { return nil }
+        return SyncQuestion(run: .restore, restores: restores, resolved: [])
+    }
+
     public var title: String {
         switch run {
         case .skillSync: DetailCopy.syncQuestion
         case .scopeSync: DetailCopy.scopeSyncQuestion
         case .update: ReviewUpdateCopy.overwriteQuestion
+        case .restore: SecurityCopy.restoreQuestion(restores)
         }
     }
 
@@ -64,6 +77,7 @@ public struct SyncQuestion: Hashable, Sendable {
         case .skillSync: DetailCopy.syncMessage(restores: restores, resolved: resolved)
         case .scopeSync: DetailCopy.syncMessage(restores: restores, resolved: resolved, wholeScope: true)
         case .update: ReviewUpdateCopy.overwriteMessage(restores)
+        case .restore: SecurityCopy.retryRestoreMessage(restores)
         }
     }
 
@@ -71,6 +85,7 @@ public struct SyncQuestion: Hashable, Sendable {
         switch run {
         case .skillSync, .scopeSync: DetailCopy.syncConfirm
         case .update: ReviewUpdateCopy.overwriteConfirm
+        case .restore: SecurityCopy.restoreConfirm(restores)
         }
     }
 
@@ -82,24 +97,25 @@ public struct SyncQuestion: Hashable, Sendable {
 /// The dialog of a `SyncQuestion`, wherever it is asked: its title, its message, its confirming button
 /// (destructive when edits are replaced) and Cancel. Each place that asks owns what "asked" means and hands it in
 /// as `isPresented`: the header's gate (`SyncConfirmation`), the window's presentation (`MainWindow`), the Review
-/// Update sheet's store.
+/// Update sheet's store. The dialog keeps the question it opened with and hands it to `onConfirm`, so the yes
+/// names what was asked even when `isPresented` was set back, and `question` cleared, before the button's action
+/// ran.
 struct SyncQuestionDialog: ViewModifier {
     /// Nil while nothing is asked.
     let question: SyncQuestion?
     let isPresented: Binding<Bool>
-    let onConfirm: () -> Void
+    /// The yes, with the question the dialog showed.
+    let onConfirm: (SyncQuestion) -> Void
     let onCancel: () -> Void
 
     func body(content: Content) -> some View {
-        content.confirmationDialog(question?.title ?? "", isPresented: isPresented, titleVisibility: .visible) {
-            Button(
-                question?.confirm ?? DetailCopy.syncConfirm, role: question?.isDestructive == true ? .destructive : nil
-            ) {
-                onConfirm()
-            }
+        content.confirmationDialog(
+            question?.title ?? "", isPresented: isPresented, titleVisibility: .visible, presenting: question
+        ) { asked in
+            Button(asked.confirm, role: asked.isDestructive ? .destructive : nil) { onConfirm(asked) }
             Button(SecurityCopy.cancel, role: .cancel) { onCancel() }
-        } message: {
-            Text(question?.message ?? "")
+        } message: { asked in
+            Text(asked.message)
         }
     }
 }
@@ -119,7 +135,7 @@ struct SyncConfirmation: ViewModifier {
             .modifier(
                 SyncQuestionDialog(
                     question: question, isPresented: isPresented,
-                    onConfirm: {
+                    onConfirm: { _ in
                         if gate.confirm() {
                             onConfirm()
                         }

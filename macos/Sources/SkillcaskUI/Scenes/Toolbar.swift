@@ -36,6 +36,14 @@ struct ScopeToolbar: ToolbarContent {
         isSetUp && ToolbarRules.isLoaded(snapshot) && !runner.isRunning
     }
 
+    /// The Sync button's action: `AppStore.sync(_:runner:)`, which asks first when it would replace a skill
+    /// changed on disk. A function of the toolbar's values, so a test presses it without a window toolbar.
+    func sync() {
+        if let store {
+            app.sync(store, runner: runner)
+        }
+    }
+
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
             Button {
@@ -59,9 +67,7 @@ struct ScopeToolbar: ToolbarContent {
             .help(ShellCopy.updateAllHelp)
             .disabled(!isIdle || !ToolbarRules.canUpdateAll(snapshot) || app.isPresenting)
             Button {
-                if let store {
-                    app.sync(store, runner: runner)
-                }
+                sync()
             } label: {
                 Label(ShellCopy.sync, systemImage: "arrow.triangle.2.circlepath").labelStyle(.titleOnly)
             }
