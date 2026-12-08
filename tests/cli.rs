@@ -659,22 +659,34 @@ fn add_names_the_github_spec_for_a_pasted_repository() {
         ("acme/tools@>=1.0", "if acme/tools is a GitHub repository, run skillcask add github:acme/tools\n"),
         ("acme/tools@1.*", "if acme/tools is a GitHub repository, run skillcask add github:acme/tools\n"),
         ("acme/tools@^1.0", "if acme/tools is a GitHub repository, run skillcask add github:acme/tools@^1.0\n"),
+        ("acme/tools@main", "if acme/tools is a GitHub repository, run skillcask add github:acme/tools@main\n"),
+        ("acme/tools.git", "if acme/tools.git is a GitHub repository, run skillcask add github:acme/tools\n"),
+        ("HTTPS://GitHub.com/acme/tools", "for a GitHub repository, run skillcask add github:acme/tools\n"),
         ("https://github.com/acme/tools/tree/$(id)", "for a GitHub repository, run skillcask add github:acme/tools\n"),
         ("https://github.com/acme/tools/tree/feature%2Fx", "for a GitHub repository, run skillcask add github:acme/tools\n"),
     ] {
         let out = p.expect(&["add", spec], 1);
         assert!(out.contains(&format!("hint: {want}")), "{spec}: {out}");
     }
+    // No hint for an SSH address, for credentials in a URL, or when a registry is named.
+    for args in [
+        &["add", "git@github.com:acme/tools.git"][..],
+        &["add", "https://user:secret@github.com/acme/tools"],
+        &["add", "https://github.com/acme/tools", "--repository", "fix"],
+    ] {
+        let out = p.expect(args, 1);
+        assert!(!out.contains("hint:") && !out.contains("github:"), "{args:?}: {out}");
+    }
     assert!(!s.log().iter().any(|l| l.starts_with("/repos/")), "{:?}", s.log());
     assert_eq!(p.read("skills.toml"), before);
 
     // No hint for a command the manifest refuses, or one that would turn an entry into a GitHub one.
     p.write("skills.toml", &before.replace("[repositories]\n", "[repositories]\ngithub = false\n"));
-    for spec in ["https://github.com/acme/tools", "acme/tools"] {
+    for spec in ["https://github.com/acme/tools", "acme/tools", "acme/tools@main"] {
         assert!(!p.expect(&["add", spec], 1).contains("hint:"), "{spec}");
     }
     p.manifest(&s, "\"acme/tools\" = \"^1.0\"\n");
-    for spec in ["https://github.com/acme/tools", "Acme/Tools", "acme/tools"] {
+    for spec in ["https://github.com/acme/tools", "Acme/Tools", "acme/tools", "acme/tools@main"] {
         let out = p.expect(&["add", spec], 1);
         assert!(!out.contains("github:"), "{spec}: {out}");
     }

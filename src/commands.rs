@@ -1517,7 +1517,7 @@ fn plan_add(ctx: &Ctx, m: &Manifest, spec: &str, repository: Option<String>) -> 
     };
     if !manifest::valid_package_name(&name) {
         let e = Error::new(MANIFEST, format!("{name:?} is not a valid package name (vendor/name, lowercase)"));
-        return Err(match github_hint(m, &name, constraint.as_deref()) {
+        return Err(match github_hint(m, &name, constraint.as_deref()).filter(|_| repository.is_none()) {
             Some(cmd) => e.hint(format!("for a GitHub repository, run {cmd}")),
             None => e,
         });
@@ -1536,7 +1536,14 @@ fn plan_add(ctx: &Ctx, m: &Manifest, spec: &str, repository: Option<String>) -> 
         };
     }
     if let Some(c) = &constraint {
-        Constraint::parse(c).map_err(|e| Error::new(MANIFEST, e))?;
+        Constraint::parse(c).map_err(|e| {
+            // `@main` is a ref, which only a GitHub or git entry takes.
+            let e = Error::new(MANIFEST, e);
+            match github_hint(m, &name, Some(c)).filter(|_| repository.is_none() && existing.is_none()) {
+                Some(cmd) => e.hint(format!("if {name} is a GitHub repository, run {cmd}")),
+                None => e,
+            }
+        })?;
         if !m.policy.allow_ranges && !version::is_exact(c) {
             bail!(MANIFEST, "policy.allow-ranges = false requires an exact version, got {c:?}");
         }
@@ -1576,15 +1583,16 @@ fn github_hint(m: &Manifest, name: &str, at: Option<&str>) -> Option<String> {
 }
 
 /// The `github:` spec for a GitHub repository written as a browser shows it,
-/// `[http[s]://][www.]github.com/owner/repo[.git][/tree/<ref>][/…]`, or as `owner/repo` (any
-/// case); `at` (the `@` part) wins over the `/tree/` ref, and is left out when the shell could
+/// `[http[s]://][www.]github.com/owner/repo[.git][/tree/<ref>][/…]`, or as `owner/repo[.git]` (any
+/// case; one `.git` is dropped in both); `at` (the `@` part) wins over the `/tree/` ref, and is left out when the shell could
 /// read it as more than a word. `None` for anything else, other hosts included: only a hint, the
 /// spec is never rewritten.
 fn github_spec_of(name: &str, at: Option<&str>) -> Option<String> {
-    let rest = name.strip_prefix("https://").or_else(|| name.strip_prefix("http://")).unwrap_or(name);
-    let path = ["github.com/", "www.github.com/"]
-        .iter()
-        .find_map(|h| rest.get(..h.len()).filter(|p| p.eq_ignore_ascii_case(h)).map(|_| &rest[h.len()..]));
+    fn strip<'s>(s: &'s str, prefix: &str) -> Option<&'s str> {
+        s.get(..prefix.len()).filter(|h| h.eq_ignore_ascii_case(prefix)).map(|_| &s[prefix.len()..])
+    }
+    let rest = strip(name, "https://").or_else(|| strip(name, "http://")).unwrap_or(name);
+    let path = strip(rest, "github.com/").or_else(|| strip(rest, "www.github.com/"));
     let url = path.is_some();
     let path = path.unwrap_or(name).split(['?', '#']).next().unwrap_or_default();
     let mut parts = path.split('/');
@@ -1593,7 +1601,7 @@ fn github_spec_of(name: &str, at: Option<&str>) -> Option<String> {
     if !url && !more.is_empty() {
         return None;
     }
-    let repo = if url { repo.strip_suffix(".git").unwrap_or(repo) } else { repo };
+    let repo = repo.strip_suffix(".git").unwrap_or(repo);
     // What GitHub allows, checked before lowercasing: hosts and Composer vendors (`.`, `_`) are no owners.
     let owner_ok = (1..=39).contains(&owner.len())
         && !owner.starts_with('-')
@@ -3188,11 +3196,16 @@ mod tests {
             ("https://github.com/acme/tools/issues/5", None, Some("github:acme/tools")),
             ("https://github.com/acme/tools/pull/3", None, Some("github:acme/tools")),
             ("https://github.com/acme/tools/blob/main/x", None, Some("github:acme/tools")),
-            ("git@github.com:acme/tools.git", None, None),
+            // What `plan_add` passes after splitting at the first `@`.
+            ("git", Some("github.com:acme/tools.git"), None),
             ("github.com/acme", None, None),
             ("github.com.evil.example/acme/tools", None, None),
             ("evilgithub.com/acme/tools", None, None),
-            ("https://user:secret@github.com/acme/tools", None, None),
+            ("https://user:secret", Some("github.com/acme/tools"), None),
+            ("HTTPS://GitHub.com/acme/tools", None, Some("github:acme/tools")),
+            ("Http://WWW.github.com/acme/tools", None, Some("github:acme/tools")),
+            ("acme/tools.git", None, Some("github:acme/tools")),
+            ("acme/tools.git.git", None, Some("github:acme/tools.git")),
         ] {
             assert_eq!(github_spec_of(input, at).as_deref(), want, "{input}");
         }
