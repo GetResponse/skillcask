@@ -13,44 +13,44 @@ import Testing
     /// 2026-12-08T15:23:00Z.
     static let reset = Date(timeIntervalSince1970: 1_796_743_380)
 
-    func limit(_ tail: String, status: Int = 403) -> GitHubRateLimit? {
+    func parse(_ tail: String, status: Int = 403) -> GitHubRateLimit? {
         GitHubRateLimit(message: "\(Self.url): HTTP \(status): \(tail)", receivedAt: Self.received)
     }
 
     @Test(.timeLimit(.minutes(1))) func readsASpentQuotaWithItsReset() throws {
-        let limit = try #require(limit("GitHub API rate limit reached, it resets at 2026-12-08T15:23:00Z (in 4 min)"))
+        let limit = try #require(parse("GitHub API rate limit reached, it resets at 2026-12-08T15:23:00Z (in 4 min)"))
         #expect(!limit.isSecondary && !limit.tokenLiftsIt)
         #expect(limit.retryAt == nil && limit.resetsAt == Self.reset && limit.tryAgainAt == Self.reset)
     }
 
     /// The CLI prints `(in …)` only while the reset is ahead; without it the time had passed and is not kept.
     @Test(.timeLimit(.minutes(1))) func aResetThatHadPassedIsNotKept() throws {
-        let limit = try #require(limit("GitHub API rate limit reached, it resets at 2026-12-08T15:00:00Z"))
+        let limit = try #require(parse("GitHub API rate limit reached, it resets at 2026-12-08T15:00:00Z"))
         #expect(limit.resetsAt == nil && limit.tryAgainAt == nil)
     }
 
     /// A spent quota stays spent until its reset: the later of the wait and the reset.
     @Test(.timeLimit(.minutes(1))) func aSpentQuotaWaitsForTheLaterOfWaitAndReset() throws {
         let both = try #require(
-            limit(
+            parse(
                 "GitHub API rate limit reached, retry in 30s, it resets at 2026-12-08T15:23:00Z (in 4 min); set "
                     + "GITHUB_TOKEN for a far higher limit"))
         #expect(both.retryAt == Self.received.addingTimeInterval(30) && both.resetsAt == Self.reset)
         #expect(both.tryAgainAt == Self.reset)
         let longWait = try #require(
-            limit("GitHub API rate limit reached, retry in 10 min, it resets at 2026-12-08T15:23:00Z (in 4 min)"))
+            parse("GitHub API rate limit reached, retry in 10 min, it resets at 2026-12-08T15:23:00Z (in 4 min)"))
         #expect(longWait.tryAgainAt == Self.received.addingTimeInterval(600))
-        let waitOnly = try #require(limit("GitHub API rate limit reached, retry in 2 min", status: 429))
+        let waitOnly = try #require(parse("GitHub API rate limit reached, retry in 2 min", status: 429))
         #expect(waitOnly.tryAgainAt == Self.received.addingTimeInterval(120))
-        let bare = try #require(limit("GitHub API rate limit reached"))
+        let bare = try #require(parse("GitHub API rate limit reached"))
         #expect(bare.retryAt == nil && bare.resetsAt == nil && bare.tryAgainAt == nil)
     }
 
     @Test(.timeLimit(.minutes(1))) func readsASecondaryLimitAsATime() throws {
-        let timed = try #require(limit("GitHub API secondary rate limit reached; retry in 45s"))
+        let timed = try #require(parse("GitHub API secondary rate limit reached; retry in 45s"))
         #expect(timed.isSecondary && timed.tryAgainAt == Self.received.addingTimeInterval(45))
         let open = try #require(
-            limit("GitHub API secondary rate limit reached; retry in a minute or later", status: 429))
+            parse("GitHub API secondary rate limit reached; retry in a minute or later", status: 429))
         #expect(open.isSecondary && open.tryAgainAt == Self.received.addingTimeInterval(60))
         let unknownReceipt = try #require(
             GitHubRateLimit(
@@ -60,7 +60,7 @@ import Testing
     }
 
     @Test(.timeLimit(.minutes(1))) func otherFailuresAreNotALimit() {
-        #expect(limit("Service Unavailable", status: 503) == nil)
+        #expect(parse("Service Unavailable", status: 503) == nil)
         #expect(
             GitHubRateLimit(message: "https://repo.packagist.org/p2/acme/x.json: connection refused", receivedAt: nil)
                 == nil)
@@ -70,8 +70,8 @@ import Testing
                     "\(Self.url): HTTP 403; check auth.json / COMPOSER_AUTH for api.github.com or run `skillcask auth set "
                     + "api.github.com` (GitHub: GITHUB_TOKEN, also for the anonymous rate limit)", receivedAt: nil)
                 == nil)
-        #expect(limit("GitHub API rate limit reached, and more words") == nil, "only the CLI's own tail")
-        #expect(limit("GitHub API rate limit reached", status: 500) == nil)
+        #expect(parse("GitHub API rate limit reached, and more words") == nil, "only the CLI's own tail")
+        #expect(parse("GitHub API rate limit reached", status: 500) == nil)
     }
 
     /// `src/git.rs` prints a git server's own text with exit 3 after `git: <url>: `; that text may quote anything.
