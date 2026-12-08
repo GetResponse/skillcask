@@ -57,7 +57,9 @@ uncoloured, tab-separated output with only the rows that need action; it is on b
 
 A failed connection, HTTP 429 or a 5xx response is retried twice, after 1 s and 2 s or after the
 `Retry-After` seconds the server sends. A `Retry-After` above 60 s, a spent GitHub rate limit, a
-timeout or a TLS error fails at once.
+timeout or a TLS error fails at once. A GitHub rate limit that a token would not lift is exit code
+3, not 2, and its message says when to try again
+([see Sources](sources.md#skills-from-github-and-skillssh)).
 
 `add`, `update` and `outdated` warn about a package its registry marks `abandoned` and name the
 replacement when there is one (and it is a valid package name). Installing from the lock does not ask the registry.
