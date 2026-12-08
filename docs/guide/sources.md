@@ -38,7 +38,21 @@ directory name is used. `skills = [...]` takes these names.
 GitHub allows 60 anonymous API requests per hour. `add`, `update` and `outdated` use a few per
 entry; `install` from the lock uses none, it downloads the pinned archive. Set `GITHUB_TOKEN`
 (GitHub Actions has one) or Composer's `"github-oauth": {"github.com": "<token>"}` in `auth.json`
-for a higher limit and for private repositories. `SKILLCASK_GITHUB_API` points at GitHub
+for a higher limit and for private repositories. When the limit is spent, the command fails and
+says when it resets:
+
+```
+error: https://api.github.com/repos/acme/skills/commits/HEAD: HTTP 403: GitHub API rate limit reached, it resets at 2026-12-08T15:23:00Z (in 4 min); set GITHUB_TOKEN for a far higher limit
+```
+
+The time is UTC. Without a token this is exit code 2, since a token is the fix; when the token's
+own limit is spent it is exit code 3. skillcask does not wait for the reset. GitHub's secondary
+limits (too many requests in a short time, with or without a token) are exit code 3 too: an HTTP
+429 that asks for a wait of up to 60 s (`Retry-After`) is retried twice after that wait, then, as
+at once for a longer wait or an HTTP 403, skillcask gives up and the message names the time to
+wait.
+
+`SKILLCASK_GITHUB_API` points at GitHub
 Enterprise (`https://ghe.example.com/api/v3`). `GITHUB_TOKEN` is sent only to the API the user or
 the runner names: `SKILLCASK_GITHUB_API`, else GitHub Actions' `GITHUB_API_URL`, else
 `api.github.com`; for an Enterprise URL set only in `skills.toml`, use

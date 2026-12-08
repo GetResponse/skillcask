@@ -1,9 +1,11 @@
 //! HTTPS-only client with Composer `auth.json` credentials.
 
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use base64::Engine as _;
+use jiff::Timestamp;
 use serde_json::Value;
 use ureq::tls::{PemItem, RootCerts, TlsConfig};
 use url::Url;
@@ -16,6 +18,10 @@ const JSON_LIMIT: u64 = 50 * 1024 * 1024;
 const ATTEMPTS: u32 = 3;
 /// A longer `Retry-After` (a rate limit window) fails at once instead of stalling the command.
 const MAX_RETRY_AFTER: u64 = 60;
+/// Bytes read of a GitHub error body to tell a secondary rate limit from a refusal.
+const ERROR_BODY_LIMIT: u64 = 64 * 1024;
+/// A shorter `Retry-After` on a rate limit we gave up on is not a wait worth naming.
+const MIN_WAIT_SHOWN: u64 = 5;
 
 #[derive(Clone, PartialEq)]
 enum Cred {
@@ -223,6 +229,62 @@ fn rate_limited<B>(r: &ureq::http::Response<B>) -> bool {
     r.headers().get("x-ratelimit-remaining").is_some_and(|v| v.as_bytes() == b"0")
 }
 
+/// GitHub's answer to too many requests (D75).
+#[derive(Debug, PartialEq)]
+enum Limited {
+    /// The quota is spent (`x-ratelimit-remaining: 0`) until `x-ratelimit-reset`, in epoch seconds.
+    Primary(Option<i64>),
+    /// A secondary limit, with the `Retry-After` seconds when GitHub sends them.
+    Secondary(Option<u64>),
+}
+
+/// Which limit a 403 or 429 of the GitHub API reports, if any: a 403 with none of the signals is
+/// an authentication failure. The headers are `x-ratelimit-remaining`, `x-ratelimit-reset` and
+/// `retry-after`; `body` is read only when they do not tell.
+fn github_limit(status: u16, [remaining, reset, retry_after]: [Option<&str>; 3], body: impl FnOnce() -> Vec<u8>) -> Option<Limited> {
+    if remaining.is_some_and(|v| v.trim() == "0") {
+        return Some(Limited::Primary(reset.and_then(|v| v.trim().parse().ok())));
+    }
+    if let Some(after) = retry_after {
+        return Some(Limited::Secondary(after.trim().parse().ok()));
+    }
+    // "abuse detection" is the wording of older GitHub Enterprise Server versions.
+    let named = || {
+        let text = String::from_utf8_lossy(&body()).to_ascii_lowercase();
+        text.contains("secondary rate limit") || text.contains("abuse detection")
+    };
+    (status == 429 || named()).then_some(Limited::Secondary(None))
+}
+
+/// `45s` below a minute, else minutes rounded up.
+fn wait_shown(secs: u64) -> String {
+    if secs < 60 { format!("{secs}s") } else { format!("{} min", secs.div_ceil(60)) }
+}
+
+impl Limited {
+    /// `hint`: how to send a token, when the request carried none. Only then is a spent quota an
+    /// authentication failure: a token lifts it. Every other limit is waited out.
+    fn error(&self, shown: &str, status: u16, hint: Option<String>, now: Timestamp) -> Error {
+        let code = if matches!(self, Limited::Primary(_)) && hint.is_some() { AUTH } else { NETWORK };
+        let msg = match self {
+            Limited::Primary(reset) => {
+                let reset = reset.and_then(|s| Timestamp::from_second(s).ok()).map(|t| {
+                    let left = u64::try_from(t.as_second() - now.as_second()).ok().filter(|s| *s > 0);
+                    format!(", it resets at {t}{}", left.map(|s| format!(" (in {})", wait_shown(s))).unwrap_or_default())
+                });
+                let token = hint.map(|h| format!("; set {h} for a far higher limit")).unwrap_or_default();
+                format!("GitHub API rate limit reached{}{token}", reset.unwrap_or_default())
+            }
+            Limited::Secondary(Some(s)) if *s >= MIN_WAIT_SHOWN => {
+                format!("GitHub API secondary rate limit reached; retry in {}", wait_shown(*s))
+            }
+            // Also after the retries of a short `Retry-After` are used up: not "retry in 0s".
+            Limited::Secondary(_) => "GitHub API secondary rate limit reached; retry in a minute or later".into(),
+        };
+        Error::new(code, format!("{shown}: HTTP {status}: {msg}"))
+    }
+}
+
 /// Wait before retry number `retry` (1-based), or `None` when `Retry-After` asks for longer than
 /// we are willing to wait. Only the delay-seconds form is read; a date falls back to backoff.
 fn retry_delay(retry: u32, retry_after: Option<&str>, backoff: Duration) -> Option<Duration> {
@@ -301,6 +363,7 @@ impl Http {
                 Cred::PrivateToken(t) if git => Cred::Basic(crate::credential::OAUTH2.into(), t),
                 c => c,
             });
+            let github_api = !self.anonymous && crate::github::is_api_host(&cur);
             let mut retry = 0;
             let mut resp = loop {
                 if self.verbose {
@@ -319,25 +382,44 @@ impl Http {
                     }
                     None => self.agent.run(req.body(()).map_err(|e| Error::new(NETWORK, format!("{shown}: {e}")))?),
                 };
-                let (why, after) = match sent {
+                let (why, after, last) = match sent {
                     Ok(r) if (r.status() == 429 && !rate_limited(&r)) || r.status().is_server_error() => {
                         let after = r.headers().get("retry-after").and_then(|v| v.to_str().ok()).map(String::from);
-                        (format!("HTTP {}", r.status().as_u16()), after)
+                        (format!("HTTP {}", r.status().as_u16()), after, Some(r))
                     }
                     Ok(r) => break r,
-                    Err(e) if transient(&e) => (e.to_string(), None),
+                    Err(e) if transient(&e) => (e.to_string(), None, None),
                     Err(e) => bail!(NETWORK, "{shown}: {e}"),
                 };
                 retry += 1;
                 let wait = (retry < ATTEMPTS).then(|| retry_delay(retry, after.as_deref(), self.backoff)).flatten();
                 let Some(wait) = wait else {
+                    // GitHub's last 429 is named as its rate limit below.
+                    if let Some(r) = last.filter(|r| r.status() == 429 && github_api) {
+                        break r;
+                    }
                     let after = after.map(|a| format!(" (Retry-After: {})", a.trim())).unwrap_or_default();
                     bail!(NETWORK, "{shown}: {why}{after}")
                 };
+                drop(last);
                 crate::ui::warn(format!("{shown}: {why}; retrying in {}s", wait.as_secs()));
                 std::thread::sleep(wait);
             };
             let status = resp.status().as_u16();
+            if github_api && matches!(status, 403 | 429) {
+                let header = |k: &str| resp.headers().get(k).and_then(|v| v.to_str().ok()).map(String::from);
+                let headers = [header("x-ratelimit-remaining"), header("x-ratelimit-reset"), header("retry-after")];
+                let limit = github_limit(status, headers.each_ref().map(Option::as_deref), || {
+                    // The start of a longer or broken body is still read for its wording.
+                    let mut start = Vec::new();
+                    let _ = resp.body_mut().as_reader().take(ERROR_BODY_LIMIT).read_to_end(&mut start);
+                    start
+                });
+                if let Some(limit) = limit {
+                    let hint = cred.is_none().then(crate::github::token_hint);
+                    return Err(limit.error(&shown, status, hint, Timestamp::now()));
+                }
+            }
             match status {
                 200..=299 => {
                     return match resp.body_mut().with_config().limit(max_bytes).read_to_vec() {
@@ -359,9 +441,6 @@ impl Http {
                 }
                 404 | 410 => return Ok(None),
                 401 | 403 | 429 if self.anonymous => bail!(NETWORK, "{shown}: HTTP {status}"),
-                403 | 429 if rate_limited(&resp) && crate::github::is_api_host(&cur) => {
-                    bail!(AUTH, "{shown}: HTTP {status}: GitHub API rate limit reached; set {}", crate::github::token_hint())
-                }
                 401 | 403 => {
                     let github = if crate::github::on_trusted_host(&cur) {
                         " (GitHub: GITHUB_TOKEN, also for the anonymous rate limit)"
@@ -511,6 +590,54 @@ mod tests {
         assert_eq!(retry_delay(1, Some("60"), unit), Some(Duration::from_secs(60)));
         assert_eq!(retry_delay(1, Some("3600"), unit), None);
         assert_eq!(retry_delay(2, Some("Wed, 21 Oct 2026 07:28:00 GMT"), unit), Some(unit * 2));
+    }
+
+    #[test]
+    fn github_limits_are_told_from_a_refusal() {
+        let none = Vec::new;
+        let secondary = || br#"{"message":"You have exceeded a secondary rate limit. Please wait."}"#.to_vec();
+        assert_eq!(github_limit(403, [Some("0"), Some(" 1796700000 "), None], none), Some(Limited::Primary(Some(1_796_700_000))));
+        assert_eq!(github_limit(429, [Some("0"), None, Some("5")], none), Some(Limited::Primary(None)));
+        assert_eq!(github_limit(403, [Some("41"), Some("1796700000"), Some("120")], none), Some(Limited::Secondary(Some(120))));
+        assert_eq!(github_limit(403, [None, None, Some("Wed, 21 Oct 2026 07:28:00 GMT")], none), Some(Limited::Secondary(None)));
+        assert_eq!(github_limit(403, [Some("41"), None, None], secondary), Some(Limited::Secondary(None)));
+        let abuse = || b"You have triggered an Abuse Detection mechanism. Please wait a few minutes.".to_vec();
+        assert_eq!(github_limit(403, [None, None, None], abuse), Some(Limited::Secondary(None)));
+        assert_eq!(github_limit(429, [None, None, None], none), Some(Limited::Secondary(None)));
+        assert_eq!(github_limit(403, [Some("41"), Some("1796700000"), None], || b"Bad credentials".to_vec()), None);
+        assert_eq!(github_limit(403, [None, None, None], none), None);
+    }
+
+    #[test]
+    fn a_github_limit_names_the_reset_the_wait_and_the_token() {
+        let now: Timestamp = "2026-12-08T15:19:10Z".parse().unwrap();
+        let at = |t: &str| Some(t.parse::<Timestamp>().unwrap().as_second());
+        let error = |l: Limited, hint: Option<&str>| l.error("https://api.github.com/x", 403, hint.map(String::from), now);
+        let msg = |l: Limited, hint: Option<&str>| {
+            let e = error(l, hint);
+            assert_eq!(e.code, NETWORK);
+            e.msg
+        };
+        // Without a token the remedy is one, so it stays an authentication failure.
+        let e = error(Limited::Primary(at("2026-12-08T15:23:00Z")), Some("GITHUB_TOKEN"));
+        assert_eq!(e.code, AUTH);
+        assert_eq!(
+            e.msg,
+            "https://api.github.com/x: HTTP 403: GitHub API rate limit reached, it resets at 2026-12-08T15:23:00Z (in 4 min); set GITHUB_TOKEN for a far higher limit"
+        );
+        // A token was sent: its own quota is spent.
+        assert!(msg(Limited::Primary(at("2026-12-08T15:19:55Z")), None).ends_with("reached, it resets at 2026-12-08T15:19:55Z (in 45s)"));
+        // A reset in the past (clock skew) or none: no wait is made up.
+        assert!(msg(Limited::Primary(at("2026-12-08T15:00:00Z")), None).ends_with("it resets at 2026-12-08T15:00:00Z"));
+        assert!(msg(Limited::Primary(None), None).ends_with("GitHub API rate limit reached"));
+        assert!(msg(Limited::Primary(Some(i64::MAX)), None).ends_with("GitHub API rate limit reached"));
+        assert!(msg(Limited::Secondary(Some(30)), Some("GITHUB_TOKEN")).ends_with("secondary rate limit reached; retry in 30s"));
+        assert!(msg(Limited::Secondary(Some(61)), None).ends_with("retry in 2 min"));
+        assert!(msg(Limited::Secondary(Some(5)), None).ends_with("retry in 5s"));
+        for soon in [0, 4] {
+            assert!(msg(Limited::Secondary(Some(soon)), None).ends_with("retry in a minute or later"));
+        }
+        assert!(msg(Limited::Secondary(None), None).ends_with("retry in a minute or later"));
     }
 
     #[test]
