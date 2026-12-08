@@ -1516,7 +1516,11 @@ fn plan_add(ctx: &Ctx, m: &Manifest, spec: &str, repository: Option<String>) -> 
         None => (spec.to_string(), None),
     };
     if !manifest::valid_package_name(&name) {
-        bail!(MANIFEST, "{name:?} is not a valid package name (vendor/name, lowercase)");
+        let e = Error::new(MANIFEST, format!("{name:?} is not a valid package name (vendor/name, lowercase)"));
+        return Err(match github_spec_of(&name, constraint.as_deref()) {
+            Some(g) => e.hint(format!("for a GitHub repository, run skillcask add {g}")),
+            None => e,
+        });
     }
     if let Some(r) = &repository
         && m.repository(r).is_none()
@@ -1542,12 +1546,49 @@ fn plan_add(ctx: &Ctx, m: &Manifest, spec: &str, repository: Option<String>) -> 
 
     let lock = Lock::load(&ctx.s.config)?;
     let probe = SkillReq { name: name.clone(), repository: repository.clone(), ..Default::default() };
-    let (repo, cands) = find(&Registry::new(ctx.http()?), m, &probe, lock.get(&name))?;
+    let (repo, cands) = find(&Registry::new(ctx.http()?), m, &probe, lock.get(&name)).map_err(|e| {
+        // A name that is not in any registry may be a GitHub repository; its form says nothing more.
+        let missing = repository.is_none() && e.hint.is_none() && e.msg.starts_with(&format!("package {name} not found in repositories"));
+        match github_spec_of(&name, constraint.as_deref()).filter(|_| missing) {
+            Some(g) => e.hint(format!("if {name} is a GitHub repository, run skillcask add {g}")),
+            None => e,
+        }
+    })?;
     let c = registry::select(&cands, &name, constraint.as_deref().unwrap_or("*"), m.min_release_age(&repo), Timestamp::now())?;
     let constraint = constraint.unwrap_or_else(|| default_constraint(&c, m.policy.allow_ranges));
     let (skills, rename) = existing.map(|e| (e.skills, e.rename)).unwrap_or_default();
     let req = SkillReq { name, constraint, repository, skills, rename, ..Default::default() };
     Ok(Planned { req, repo, c, must_have: Vec::new() })
+}
+
+/// The `github:` spec for a GitHub repository written as a browser shows it,
+/// `[http[s]://][www.]github.com/owner/repo[.git][/tree/<ref>][/…]`, or as `owner/repo` (any
+/// case); `at` (the `@` part) wins over the `/tree/` ref. `None` for anything else, other hosts
+/// included: only a hint, the spec is never rewritten.
+fn github_spec_of(name: &str, at: Option<&str>) -> Option<String> {
+    let rest = name.strip_prefix("https://").or_else(|| name.strip_prefix("http://")).unwrap_or(name);
+    let path = ["github.com/", "www.github.com/"]
+        .iter()
+        .find_map(|h| rest.get(..h.len()).filter(|p| p.eq_ignore_ascii_case(h)).map(|_| &rest[h.len()..]));
+    let url = path.is_some();
+    let path = path.unwrap_or(name).split(['?', '#']).next().unwrap_or_default();
+    let mut parts = path.split('/');
+    let (owner, repo) = (parts.next()?, parts.next()?);
+    let more: Vec<&str> = parts.filter(|p| !p.is_empty()).collect();
+    if !url && !more.is_empty() {
+        return None;
+    }
+    let repo = if url { repo.strip_suffix(".git").unwrap_or(repo) } else { repo };
+    let repo_name = format!("{owner}/{repo}").to_lowercase();
+    if !manifest::valid_package_name(&repo_name) {
+        return None;
+    }
+    let tree = match more[..] {
+        ["tree", r] => Some(r),
+        _ => None,
+    };
+    let at = at.or(tree).filter(|a| !a.is_empty() && a.chars().all(|c| c.is_ascii_graphic()));
+    Some(format!("github:{repo_name}{}", at.map(|a| format!("@{a}")).unwrap_or_default()))
 }
 
 /// `owner/repo[/skill][@constraint-or-ref]`, the form skills.sh shows as `owner/repo/skill`.
@@ -3075,6 +3116,31 @@ mod tests {
         assert_eq!(first_sentence("Upgrade React (e.g. 18 to 19). Then more."), "Upgrade React (e.g. 18 to 19).");
         assert_eq!(first_sentence("No period"), "No period");
         assert_eq!(first_sentence(&"x".repeat(150)).chars().count(), 100);
+    }
+
+    #[test]
+    fn github_spec_of_reads_what_a_browser_shows() {
+        for (input, at, want) in [
+            ("https://github.com/Acme/Tools", None, Some("github:acme/tools")),
+            ("https://github.com/acme/tools/", None, Some("github:acme/tools")),
+            ("https://github.com/acme/tools.git", None, Some("github:acme/tools")),
+            ("http://www.github.com/acme/tools", None, Some("github:acme/tools")),
+            ("github.com/acme/tools", None, Some("github:acme/tools")),
+            ("https://github.com/acme/tools/tree/v2", None, Some("github:acme/tools@v2")),
+            ("https://github.com/acme/tools/tree/main/skills/one", None, Some("github:acme/tools")),
+            ("https://github.com/acme/tools/tree/v2", Some("^1.0"), Some("github:acme/tools@^1.0")),
+            ("https://github.com/acme/tools?tab=readme#top", None, Some("github:acme/tools")),
+            ("Acme/Agent-Tools", None, Some("github:acme/agent-tools")),
+            ("acme/tools", Some("main"), Some("github:acme/tools@main")),
+            ("https://github.com/acme", None, None),
+            ("https://gitlab.com/acme/tools", None, None),
+            ("gitlab.com/acme/tools", None, None),
+            ("https://notgithub.com/acme/tools", None, None),
+            ("acme/tools/one", None, None),
+            ("tools", None, None),
+        ] {
+            assert_eq!(github_spec_of(input, at).as_deref(), want, "{input}");
+        }
     }
 
     #[test]

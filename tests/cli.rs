@@ -624,6 +624,44 @@ fn add_takes_several_specs_at_once() {
 }
 
 #[test]
+fn add_names_the_github_spec_for_a_pasted_repository() {
+    let s = Server::start();
+    s.simple("acme/simple", "1.0.0", "simple");
+    let p = with_github(Project::new(&s), &s);
+    p.manifest(&s, "");
+    let before = p.read("skills.toml");
+    for (spec, want) in [
+        ("https://github.com/acme/tools", "github:acme/tools"),
+        ("https://github.com/acme/tools/", "github:acme/tools"),
+        ("https://github.com/acme/tools.git", "github:acme/tools"),
+        ("https://www.github.com/acme/tools", "github:acme/tools"),
+        ("http://github.com/acme/tools", "github:acme/tools"),
+        ("github.com/Acme/Tools", "github:acme/tools"),
+        ("https://github.com/acme/tools/tree/v2", "github:acme/tools@v2"),
+        ("https://github.com/acme/tools/tree/main/skills/one", "github:acme/tools"),
+        ("Acme/Tools", "github:acme/tools"),
+    ] {
+        let out = p.expect(&["add", spec], 1);
+        assert!(out.contains("is not a valid package name"), "{spec}: {out}");
+        assert!(out.contains(&format!("hint: for a GitHub repository, run skillcask add {want}\n")), "{spec}: {out}");
+    }
+    let out = p.expect(&["add", "https://gitlab.com/acme/tools"], 1);
+    assert!(out.contains(r#""https://gitlab.com/acme/tools" is not a valid package name"#) && !out.contains("hint:"), "{out}");
+
+    // owner/repo is a Composer name first: a hint only when no registry has it, and no GitHub request.
+    let out = p.expect(&["add", "acme/tools"], 1);
+    assert!(out.contains("package acme/tools not found in repositories fix"), "{out}");
+    assert!(out.contains("hint: if acme/tools is a GitHub repository, run skillcask add github:acme/tools\n"), "{out}");
+    assert!(!p.expect(&["add", "acme/tools", "--repository", "fix"], 1).contains("hint:"));
+    assert!(!s.log().iter().any(|l| l.starts_with("/repos/")), "{:?}", s.log());
+    assert_eq!(p.read("skills.toml"), before);
+
+    p.ok(&["add", "acme/simple"]);
+    let toml = p.read("skills.toml");
+    assert!(toml.contains("\"acme/simple\" = \"^1.0\"") && !toml.contains("github"), "{toml}");
+}
+
+#[test]
 fn github_branch_respects_cooldown_and_selects_skills() {
     let s = Server::start();
     let (old, new) = ("a".repeat(40), "b".repeat(40));
