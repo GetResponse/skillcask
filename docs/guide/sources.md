@@ -12,6 +12,13 @@ skillcask add github:anthropics/skills            # every skill in the repositor
 skillcask add github:mattpocock/skills/tdd github:mattpocock/skills/grill-me   # several at once
 ```
 
+A repository is always written `github:owner/repo`. A URL copied from the browser
+(`https://github.com/owner/repo`, also with `/tree/<ref>`) is not a package name: `add` refuses it
+and prints the `github:` command to run instead. A bare `owner/repo` is a Composer package name;
+when no registry has it, or its `@` part is a ref such as `@main`, `add` names the `github:`
+command for the case that it is a GitHub repository. No command is suggested when `skills.toml` would refuse that GitHub repository, or
+already has an entry of that name from another source.
+
 All skills of one repository share one entry in `skills.toml`:
 
 ```toml
