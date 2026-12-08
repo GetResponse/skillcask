@@ -90,7 +90,7 @@ import Testing
 
     /// 2026-12-08T15:19:20Z.
     static let received = Date(timeIntervalSince1970: 1_796_743_160)
-    static let utc = TimeZone(identifier: "UTC")!
+    static let utc = TimeZone.gmt
     static let secondaryLine =
         "https://api.github.com/x: HTTP 403: GitHub API secondary rate limit reached; retry in 2 min"
     static let secondaryLimit = CLIError.failed(
