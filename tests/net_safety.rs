@@ -272,6 +272,14 @@ fn a_spent_github_rate_limit_names_its_reset_and_the_token() {
     // Without the reset header the rest of the message stands.
     let (out, _s) = add_refused(403, &[("x-ratelimit-remaining", "0")], "", None, 2);
     assert!(out.contains("GitHub API rate limit reached; set GITHUB_TOKEN for a far higher limit"), "{out}");
+    // `Retry-After` on a spent quota is the wait to name, not a secondary limit: still exit 2 without a token.
+    for status in [403, 429] {
+        let (out, _s) = add_refused(status, &[("x-ratelimit-remaining", "0"), ("retry-after", "120")], "", None, 2);
+        assert!(out.contains("GitHub API rate limit reached, retry in 2 min; set GITHUB_TOKEN for a far higher limit"), "{out}");
+        assert!(!out.contains("secondary"), "{out}");
+    }
+    let (out, _s) = add_refused(403, &[("x-ratelimit-remaining", "0"), ("retry-after", "120")], "", Some("ghp_s3cret"), 3);
+    assert!(out.contains("GitHub API rate limit reached, retry in 2 min\n") && !out.contains("ghp_s3cret"), "{out}");
 }
 
 #[test]

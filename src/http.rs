@@ -232,8 +232,9 @@ fn rate_limited<B>(r: &ureq::http::Response<B>) -> bool {
 /// GitHub's answer to too many requests (D75).
 #[derive(Debug, PartialEq)]
 enum Limited {
-    /// The quota is spent (`x-ratelimit-remaining: 0`) until `x-ratelimit-reset`, in epoch seconds.
-    Primary(Option<i64>),
+    /// The quota is spent (`x-ratelimit-remaining: 0`) until `x-ratelimit-reset`, in epoch seconds;
+    /// then the `Retry-After` seconds, which GitHub asks to honour first when it sends them.
+    Primary(Option<i64>, Option<u64>),
     /// A secondary limit, with the `Retry-After` seconds when GitHub sends them.
     Secondary(Option<u64>),
 }
@@ -242,11 +243,14 @@ enum Limited {
 /// an authentication failure. The headers are `x-ratelimit-remaining`, `x-ratelimit-reset` and
 /// `retry-after`; `body` is read only when they do not tell.
 fn github_limit(status: u16, [remaining, reset, retry_after]: [Option<&str>; 3], body: impl FnOnce() -> Vec<u8>) -> Option<Limited> {
+    let after = retry_after.and_then(|v| v.trim().parse().ok());
+    // `Retry-After` on a spent quota changes the wait, not the kind: GitHub tells a secondary
+    // limit by its message, and only the kind decides the exit code.
     if remaining.is_some_and(|v| v.trim() == "0") {
-        return Some(Limited::Primary(reset.and_then(|v| v.trim().parse().ok())));
+        return Some(Limited::Primary(reset.and_then(|v| v.trim().parse().ok()), after));
     }
-    if let Some(after) = retry_after {
-        return Some(Limited::Secondary(after.trim().parse().ok()));
+    if retry_after.is_some() {
+        return Some(Limited::Secondary(after));
     }
     // "abuse detection" is the wording of older GitHub Enterprise Server versions.
     let named = || {
@@ -265,15 +269,16 @@ impl Limited {
     /// `hint`: how to send a token, when the request carried none. Only then is a spent quota an
     /// authentication failure: a token lifts it. Every other limit is waited out.
     fn error(&self, shown: &str, status: u16, hint: Option<String>, now: Timestamp) -> Error {
-        let code = if matches!(self, Limited::Primary(_)) && hint.is_some() { AUTH } else { NETWORK };
+        let code = if matches!(self, Limited::Primary(..)) && hint.is_some() { AUTH } else { NETWORK };
         let msg = match self {
-            Limited::Primary(reset) => {
+            Limited::Primary(reset, after) => {
+                let after = after.filter(|s| *s >= MIN_WAIT_SHOWN).map(|s| format!(", retry in {}", wait_shown(s)));
                 let reset = reset.and_then(|s| Timestamp::from_second(s).ok()).map(|t| {
                     let left = u64::try_from(t.as_second() - now.as_second()).ok().filter(|s| *s > 0);
                     format!(", it resets at {t}{}", left.map(|s| format!(" (in {})", wait_shown(s))).unwrap_or_default())
                 });
                 let token = hint.map(|h| format!("; set {h} for a far higher limit")).unwrap_or_default();
-                format!("GitHub API rate limit reached{}{token}", reset.unwrap_or_default())
+                format!("GitHub API rate limit reached{}{}{token}", after.unwrap_or_default(), reset.unwrap_or_default())
             }
             Limited::Secondary(Some(s)) if *s >= MIN_WAIT_SHOWN => {
                 format!("GitHub API secondary rate limit reached; retry in {}", wait_shown(*s))
@@ -596,8 +601,10 @@ mod tests {
     fn github_limits_are_told_from_a_refusal() {
         let none = Vec::new;
         let secondary = || br#"{"message":"You have exceeded a secondary rate limit. Please wait."}"#.to_vec();
-        assert_eq!(github_limit(403, [Some("0"), Some(" 1796700000 "), None], none), Some(Limited::Primary(Some(1_796_700_000))));
-        assert_eq!(github_limit(429, [Some("0"), None, Some("5")], none), Some(Limited::Primary(None)));
+        assert_eq!(github_limit(403, [Some("0"), Some(" 1796700000 "), None], none), Some(Limited::Primary(Some(1_796_700_000), None)));
+        // `Retry-After` on a spent quota is kept for the message; the limit stays the primary one.
+        assert_eq!(github_limit(429, [Some("0"), None, Some("5")], none), Some(Limited::Primary(None, Some(5))));
+        assert_eq!(github_limit(403, [Some("0"), Some("7"), Some("soon")], secondary), Some(Limited::Primary(Some(7), None)));
         assert_eq!(github_limit(403, [Some("41"), Some("1796700000"), Some("120")], none), Some(Limited::Secondary(Some(120))));
         assert_eq!(github_limit(403, [None, None, Some("Wed, 21 Oct 2026 07:28:00 GMT")], none), Some(Limited::Secondary(None)));
         assert_eq!(github_limit(403, [Some("41"), None, None], secondary), Some(Limited::Secondary(None)));
@@ -619,18 +626,28 @@ mod tests {
             e.msg
         };
         // Without a token the remedy is one, so it stays an authentication failure.
-        let e = error(Limited::Primary(at("2026-12-08T15:23:00Z")), Some("GITHUB_TOKEN"));
+        let e = error(Limited::Primary(at("2026-12-08T15:23:00Z"), None), Some("GITHUB_TOKEN"));
         assert_eq!(e.code, AUTH);
         assert_eq!(
             e.msg,
             "https://api.github.com/x: HTTP 403: GitHub API rate limit reached, it resets at 2026-12-08T15:23:00Z (in 4 min); set GITHUB_TOKEN for a far higher limit"
         );
         // A token was sent: its own quota is spent.
-        assert!(msg(Limited::Primary(at("2026-12-08T15:19:55Z")), None).ends_with("reached, it resets at 2026-12-08T15:19:55Z (in 45s)"));
+        assert!(
+            msg(Limited::Primary(at("2026-12-08T15:19:55Z"), None), None).ends_with("reached, it resets at 2026-12-08T15:19:55Z (in 45s)")
+        );
         // A reset in the past (clock skew) or none: no wait is made up.
-        assert!(msg(Limited::Primary(at("2026-12-08T15:00:00Z")), None).ends_with("it resets at 2026-12-08T15:00:00Z"));
-        assert!(msg(Limited::Primary(None), None).ends_with("GitHub API rate limit reached"));
-        assert!(msg(Limited::Primary(Some(i64::MAX)), None).ends_with("GitHub API rate limit reached"));
+        assert!(msg(Limited::Primary(at("2026-12-08T15:00:00Z"), None), None).ends_with("it resets at 2026-12-08T15:00:00Z"));
+        assert!(msg(Limited::Primary(None, None), None).ends_with("GitHub API rate limit reached"));
+        assert!(msg(Limited::Primary(Some(i64::MAX), None), None).ends_with("GitHub API rate limit reached"));
+        // `Retry-After` comes first, as GitHub asks; without a reset it is the only wait named.
+        assert!(msg(Limited::Primary(None, Some(120)), None).ends_with("GitHub API rate limit reached, retry in 2 min"));
+        assert!(msg(Limited::Primary(None, Some(4)), None).ends_with("GitHub API rate limit reached"));
+        let e = error(Limited::Primary(at("2026-12-08T15:23:00Z"), Some(30)), Some("GITHUB_TOKEN"));
+        assert_eq!(e.code, AUTH, "the wait does not change the kind of limit");
+        assert!(
+            e.msg.ends_with("reached, retry in 30s, it resets at 2026-12-08T15:23:00Z (in 4 min); set GITHUB_TOKEN for a far higher limit")
+        );
         assert!(msg(Limited::Secondary(Some(30)), Some("GITHUB_TOKEN")).ends_with("secondary rate limit reached; retry in 30s"));
         assert!(msg(Limited::Secondary(Some(61)), None).ends_with("retry in 2 min"));
         assert!(msg(Limited::Secondary(Some(5)), None).ends_with("retry in 5s"));
