@@ -375,9 +375,11 @@ import SkillcaskDomain
             break
         case .failure(let error):
             checkError = error
-            if case .failed(.network, _, _, _) = error {
-                // GitHub's rate limit (D75) exits 3 too, but GitHub answered: the Overview header names it instead.
-                checkFailedOffline = GitHubRateLimit(error) == nil
+            if GitHubRateLimit(error) != nil {
+                // GitHub answered with its rate limit (D75, exit 3 or 2): online, and the Overview header names it.
+                checkFailedOffline = false
+            } else if case .failed(.network, _, _, _, _) = error {
+                checkFailedOffline = true
             }
             if snapshot != nil, checkFailedOffline {
                 presentation = .offline

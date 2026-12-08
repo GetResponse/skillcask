@@ -197,16 +197,19 @@ import Testing
         #expect(online.banners.isEmpty)
     }
 
-    /// `info` on GitHub's rate limit (exit 3, D75): the offline rows, with the rate limit's strip, not Offline's.
-    @Test(.timeLimit(.minutes(1))) func aRateLimitedInfoSaysSoInsteadOfOffline() {
-        let detail = SkillDetail(infoError: ErrorCopyTests.secondaryLimit)
+    /// `info` on GitHub's rate limit (D75), exit 3 or exit 2: the offline rows, with the rate limit's strip, not
+    /// Offline's, whether or not the scope is offline.
+    @Test(.timeLimit(.minutes(1)), arguments: [ErrorCopyTests.secondaryLimit, ErrorCopyTests.spentQuotaWithoutToken])
+    func aRateLimitedInfoSaysSoInsteadOfOffline(error: CLIError) throws {
+        let limit = try #require(GitHubRateLimit(error))
+        let detail = SkillDetail(infoError: error)
         let reach = DesignFixtures.agentReach(
             of: DesignFixtures.commitMessageOffline, in: DesignFixtures.apiOffline, scope: Boot.apiScope)
         for isOffline in [false, true] {
             let content = OverviewContent(
                 entry: DesignFixtures.commitMessageOffline, detail: detail, snapshot: DesignFixtures.apiOffline,
                 scope: Boot.apiScope, isOffline: isOffline, agents: reach)
-            #expect(content.banners == [.rateLimited(GitHubRateLimit(isSecondary: true, retryIn: .minutes(2)))])
+            #expect(content.banners == [.rateLimited(limit)])
             #expect(content.state == .offline && content.facts.isEmpty)
         }
     }

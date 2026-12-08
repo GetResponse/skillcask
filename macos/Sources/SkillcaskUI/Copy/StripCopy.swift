@@ -107,10 +107,13 @@ public enum StripCopy {
     }
 
     /// The Overview tab's info strip when `info` met GitHub's rate limit (D75) instead of the network; its button
-    /// is `OutcomeCopy.retry`. Invented: `… will load when you try again after 16:23.`
+    /// is `OutcomeCopy.retry`. Invented: `… will load when you try again after 16:23.`, and when a token would lift
+    /// the limit `… after 16:23, or add a GitHub token in Settings for a far higher limit.`
     public static func detailsRateLimited(_ limit: GitHubRateLimit, timeZone: TimeZone = .current) -> String {
-        "GitHub’s rate limit was reached. Description, license, versions and dependencies will load when you try "
-            + "again \(ErrorCopy.rateLimitWait(limit, timeZone: timeZone) ?? "later")."
+        let wait = ErrorCopy.rateLimitWait(limit, timeZone: timeZone) ?? "later"
+        let token = limit.tokenLiftsIt ? ", or add a GitHub token in Settings for a far higher limit" : ""
+        return "GitHub’s rate limit was reached. Description, license, versions and dependencies will load when you "
+            + "try again \(wait)\(token)."
     }
 
     /// The Overview tab's info strip while offline; its button is `OutcomeCopy.retry`.

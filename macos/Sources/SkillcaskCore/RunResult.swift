@@ -9,16 +9,23 @@ public struct RunResult: Sendable {
     public let stdout: Data
     public let stderr: String
     public let duration: Duration
+    /// When the run ended, by the Mac's clock: a failure carries it (`CLIError.failed`'s `receivedAt`).
+    public let receivedAt: Date
     /// The Settings environment names the child got (`EnvironmentPolicy.appliedOverrideNames`), set by
     /// `ProcessRunner`; names only, so a run record can say which overrides applied without showing a value.
     public var environmentOverrides: [String] = []
 
-    public init(invocation: Invocation, status: ExitStatus, stdout: Data, stderr: String, duration: Duration = .zero) {
+    /// - Parameter receivedAt: When the run ended; the clock is read here unless a test passes a time.
+    public init(
+        invocation: Invocation, status: ExitStatus, stdout: Data, stderr: String, duration: Duration = .zero,
+        receivedAt: Date = Date()
+    ) {
         self.invocation = invocation
         self.status = status
         self.stdout = stdout
         self.stderr = stderr
         self.duration = duration
+        self.receivedAt = receivedAt
     }
 
     public var report: StderrReport {
@@ -55,7 +62,9 @@ public struct RunResult: Sendable {
         case .exited(let code):
             let report = report
             let message = report.error ?? report.other.last ?? "skillcask exited with status \(code)"
-            return .failed(code: ExitCode(code), message: message, hint: report.hint, stderr: stderr)
+            return .failed(
+                code: ExitCode(code), message: message, hint: report.hint, stderr: stderr, receivedAt: .init(receivedAt)
+            )
         case .signaled(let signal):
             return signal == SIGTERM ? .cancelled : .killed(signal: signal)
         }

@@ -495,7 +495,7 @@ public enum AddSkillCopy {
         _ error: CLIError, spec: PackageSpec?, source: SourceKind? = nil, personal: Bool = false
     ) -> UserMessage {
         let plain = ErrorCopy.message(for: error)
-        guard case .failed(.problem, let text, _, _) = error, let spec else { return plain }
+        guard case .failed(.problem, let text, _, _, _) = error, let spec else { return plain }
         if plain.severity == .warning {
             let kind: SourceKind? =
                 switch spec.kind {

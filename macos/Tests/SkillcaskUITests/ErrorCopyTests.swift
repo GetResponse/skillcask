@@ -49,7 +49,7 @@ import Testing
     @Test func integrityFlagMarksExitFourOnly() {
         for error in Self.everyError {
             let message = ErrorCopy.message(for: error)
-            if case .failed(.integrity, _, _, _) = error {
+            if case .failed(.integrity, _, _, _, _) = error {
                 #expect(message.isIntegrity)
                 #expect(message.reason == ErrorCopy.nothingWasChanged)
                 #expect(message.remedy == nil)
@@ -88,63 +88,79 @@ import Testing
 
     // MARK: - GitHub's rate limit (D75)
 
+    /// 2026-12-08T15:19:20Z.
+    static let received = Date(timeIntervalSince1970: 1_796_743_160)
+    static let utc = TimeZone(identifier: "UTC")!
+    static let secondaryLine =
+        "https://api.github.com/x: HTTP 403: GitHub API secondary rate limit reached; retry in 2 min"
     static let secondaryLimit = CLIError.failed(
-        code: .network,
-        message: "https://api.github.com/x: HTTP 403: GitHub API secondary rate limit reached; retry in 2 min",
-        hint: nil,
-        stderr: "error: https://api.github.com/x: HTTP 403: GitHub API secondary rate limit reached; retry in 2 min")
+        code: .network, message: secondaryLine, hint: nil, stderr: "error: \(secondaryLine)",
+        receivedAt: .init(received))
+    static let spentQuotaWithoutToken = CLIError.failed(
+        code: .signIn,
+        message:
+            "https://api.github.com/x: HTTP 403: GitHub API rate limit reached; set GITHUB_TOKEN for a far higher limit",
+        hint: nil, stderr: "")
 
     /// Exit 3 on GitHub's rate limit is not offline: its own sentence, Retry, the hourglass, no Open Settings.
     @Test(.timeLimit(.minutes(1))) func aRateLimitNoTokenLiftsIsNotANetworkFailure() {
         let message = ErrorCopy.message(for: Self.secondaryLimit)
         #expect(message.title == "GitHub’s rate limit was reached.")
-        #expect(message.action == "Try again in 2 minutes.")
+        #expect(message.action?.hasPrefix("Try again after ") == true, "a time, not a wait that goes stale")
         #expect(message.remedy == .retry && message.isRateLimit && !message.isNetwork)
         #expect(!FailureBanner.showsSignIn(message) && FailureBanner.showsRetry(message))
         #expect(FailureBanner.symbol(for: message) == "hourglass")
         #expect(message.details?.contains("secondary rate limit reached") == true, "the CLI's words stay in Details")
         let titled = ErrorCopy.message(for: Self.secondaryLimit, title: "Couldn’t check for updates.")
-        #expect(titled.reason == "GitHub’s rate limit was reached." && titled.action == "Try again in 2 minutes.")
+        #expect(titled.reason == "GitHub’s rate limit was reached." && titled.action == message.action)
         let network = ErrorCopy.message(for: .failed(code: .network, message: "down", hint: nil, stderr: ""))
         #expect(network.isNetwork && !network.isRateLimit)
     }
 
     /// Exit 2 on a spent quota without a token: a token lifts it, so Open Settings stays.
     @Test(.timeLimit(.minutes(1))) func aRateLimitATokenLiftsOffersSettings() {
-        let error = CLIError.failed(
-            code: .signIn,
-            message:
-                "https://api.github.com/x: HTTP 403: GitHub API rate limit reached; set GITHUB_TOKEN for a far higher limit",
-            hint: nil, stderr: "")
-        let message = ErrorCopy.message(for: error)
+        let message = ErrorCopy.message(for: Self.spentQuotaWithoutToken)
         #expect(message.title == "GitHub’s rate limit was reached.")
         #expect(message.action == "Add a GitHub token in Settings for a far higher limit, or try again later.")
         #expect(message.remedy == .signIn && message.isRateLimit && !message.isNetwork)
         #expect(message.details?.hasSuffix("for a far higher limit") == true)
     }
 
-    @Test(.timeLimit(.minutes(1))) func theWaitIsTheRetryAfterThenTheResetOnTheMacsClock() {
-        let utc = TimeZone(identifier: "UTC")!
-        let reset = Date(timeIntervalSince1970: 1_796_743_380)
-        #expect(ErrorCopy.rateLimitAction(GitHubRateLimit(resetsAt: reset), timeZone: utc) == "Try again after 15:23.")
+    /// Every wait reads as a time on the Mac's clock, rounded up to the minute; a spent quota names the later of
+    /// wait and reset, a secondary limit its wait.
+    @Test(.timeLimit(.minutes(1))) func theWaitIsATimeThatDoesNotGoStale() {
+        let reset = Date(timeIntervalSince1970: 1_796_743_380)  // 15:23:00Z
+        let wait = Self.received.addingTimeInterval(30)  // 15:19:50Z
         #expect(
-            ErrorCopy.rateLimitAction(GitHubRateLimit(retryIn: .seconds(30), resetsAt: reset), timeZone: utc)
-                == "Try again in 30 seconds.")
-        #expect(ErrorCopy.rateLimitAction(GitHubRateLimit(retryIn: .minutes(1))) == "Try again in 1 minute.")
+            ErrorCopy.rateLimitAction(GitHubRateLimit(resetsAt: reset), timeZone: Self.utc) == "Try again after 15:23.")
         #expect(
-            ErrorCopy.rateLimitAction(GitHubRateLimit(isSecondary: true, retryIn: .aMinuteOrLater))
-                == "Try again in a minute or later.")
+            ErrorCopy.rateLimitAction(GitHubRateLimit(retryAt: wait, resetsAt: reset), timeZone: Self.utc)
+                == "Try again after 15:23.")
+        #expect(
+            ErrorCopy.rateLimitAction(GitHubRateLimit(isSecondary: true, retryAt: wait), timeZone: Self.utc)
+                == "Try again after 15:20.")
+        #expect(
+            ErrorCopy.rateLimitAction(GitHubRateLimit(isSecondary: true, retryAt: reset), timeZone: Self.utc)
+                == "Try again after 15:23.", "a whole minute is not rounded up")
         #expect(ErrorCopy.rateLimitAction(GitHubRateLimit()) == "Try again later.")
         #expect(
-            ErrorCopy.rateLimitSignInAction(GitHubRateLimit(resetsAt: reset), timeZone: utc)
+            ErrorCopy.rateLimitAction(GitHubRateLimit(tokenLiftsIt: true, resetsAt: reset), timeZone: Self.utc)
                 == "Add a GitHub token in Settings for a far higher limit, or try again after 15:23.")
         #expect(
-            StripCopy.detailsRateLimited(GitHubRateLimit(resetsAt: reset), timeZone: utc)
+            GitHubRateLimit(Self.secondaryLimit).flatMap { ErrorCopy.rateLimitWait($0, timeZone: Self.utc) }
+                == "after 15:22")
+        #expect(
+            StripCopy.detailsRateLimited(GitHubRateLimit(resetsAt: reset), timeZone: Self.utc)
                 == "GitHub’s rate limit was reached. Description, license, versions and dependencies will load when "
                 + "you try again after 15:23.")
         #expect(
+            StripCopy.detailsRateLimited(GitHubRateLimit(tokenLiftsIt: true))
+                == "GitHub’s rate limit was reached. Description, license, versions and dependencies will load when "
+                + "you try again later, or add a GitHub token in Settings for a far higher limit.")
+        #expect(
             StripCopy.checkFailure(Self.secondaryLimit)
                 == "GitHub’s rate limit was reached: updates are from the last check.")
+        #expect(StripCopy.checkFailure(Self.spentQuotaWithoutToken) == StripCopy.checkRateLimited)
         #expect(
             StripCopy.checkFailure(.failed(code: .problem, message: "x", hint: nil, stderr: ""))
                 == StripCopy.checkFailed)

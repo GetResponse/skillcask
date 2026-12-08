@@ -341,7 +341,7 @@ import Testing
         #expect(DesignFixtures.addedJira.installed == ["jira-syntax", "jira-communication"])
         #expect(DesignFixtures.addedToast.message == "Added jira-syntax and jira-communication (4.2.0)")
         #expect(DesignFixtures.notFoundFailure.title == "Couldn’t find acme/jira-triage-v2.")
-        if case .failed(let code, _, _, _) = DesignFixtures.policyFailure.error {
+        if case .failed(let code, _, _, _, _) = DesignFixtures.policyFailure.error {
             #expect(code == .problem)
         } else {
             Issue.record("policy failure is not a CLI failure")
@@ -392,8 +392,8 @@ import Testing
         #expect(DesignFixtures.apiSynced.entry(id: "jira-syntax")?.state == .ok)
         #expect(DesignFixtures.apiSynced.entry(id: "sql-review")?.health == .notInstalled)
         #expect(DesignFixtures.signInBanner.title == "Couldn’t sync sql-review.")
-        if case .failed(let code, _, _, _) = DesignFixtures.signInBanner.error { #expect(code == .signIn) }
-        if case .failed(let code, _, _, _) = DesignFixtures.integrityBanner.error { #expect(code == .integrity) }
+        if case .failed(let code, _, _, _, _) = DesignFixtures.signInBanner.error { #expect(code == .signIn) }
+        if case .failed(let code, _, _, _, _) = DesignFixtures.integrityBanner.error { #expect(code == .integrity) }
         #expect(DesignFixtures.apiUpdated.entry(id: "pdf")?.health == .installed)
         #expect(DesignFixtures.apiUpdated.entry(id: "pdf")?.version == "1.4.0")
         #expect(

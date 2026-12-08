@@ -126,7 +126,7 @@ import Testing
         let stderr = try Fixture.text(Self.directory, "\(name).stderr")
         let invocation = try Invocation(.configList, in: .personal, capabilities: capabilities)
         let result = RunResult(invocation: invocation, status: .exited(1), stdout: Data(), stderr: stderr)
-        guard case .failed(let code, let text, let hint, _)? = result.failure() else {
+        guard case .failed(let code, let text, let hint, _, _)? = result.failure() else {
             Issue.record("no failure for \(name)")
             return
         }

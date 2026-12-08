@@ -60,20 +60,21 @@ import Testing
         #expect(noMatches.showsClearSearch)
     }
 
-    /// A check that meets GitHub's rate limit (exit 3, D75) is not offline: the list keeps no offline strip, the
-    /// Overview names the limit, and a limit after an offline check shows the network is back.
-    @Test(.timeLimit(.minutes(1))) func aRateLimitedCheckIsNotOffline() async {
+    /// A check that meets GitHub's rate limit (D75), with exit 3 or exit 2, is not offline: the list keeps no
+    /// offline strip, the Overview names the limit, and a limit after an offline check shows the network is back.
+    @Test(.timeLimit(.minutes(1)), arguments: [ErrorCopyTests.secondaryLimit, ErrorCopyTests.spentQuotaWithoutToken])
+    func aRateLimitedCheckIsNotOffline(limit: CLIError) async {
         let store = await store()
         await client.script(
             .outdated, in: scope, .error(.failed(code: .network, message: "offline", hint: nil, stderr: "")))
         await store.checkUpdates()
         #expect(store.isOffline)
-        await client.script(.outdated, in: scope, .error(ErrorCopyTests.secondaryLimit))
+        await client.script(.outdated, in: scope, .error(limit))
         await store.checkUpdates()
         let state = ListState.resolve(store: store, running: nil)
         #expect(!state.isOffline && !store.isOffline)
         #expect(state.dimmedFilters.isEmpty)
-        #expect(store.checkError == ErrorCopyTests.secondaryLimit)
+        #expect(store.checkError == limit)
         #expect(store.checkError.map(StripCopy.checkFailure) == StripCopy.checkRateLimited)
         await store.refresh()
         #expect(!store.isOffline, "a local refresh keeps it online")

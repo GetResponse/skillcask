@@ -20,7 +20,7 @@ public enum Presentation: Hashable, Sendable {
         switch error {
         case .binaryMissing(let searched): .cliMissing(searched: searched)
         case .tooOld(let found, let needs): .cliTooOld(found: found, needs: needs)
-        case .failed(.problem, let message, _, _) where message.contains("skills.toml not found"): .noManifest
+        case .failed(.problem, let message, _, _, _) where message.contains("skills.toml not found"): .noManifest
         default: .error(error)
         }
     }

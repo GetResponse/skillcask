@@ -10,8 +10,8 @@ struct OverviewContent: Hashable {
     enum Banner: Hashable {
         /// Detail-States "Info unavailable — offline": `info` did not answer, the status-known rows stay.
         case offline
-        /// Invented: `info` met GitHub's rate limit (D75), which exits as a network failure; the rows are the
-        /// offline ones, the strip says when to try again.
+        /// Invented: `info` met GitHub's rate limit (D75, exit 3 or 2); the rows are the offline ones, the strip
+        /// says when to try again.
         case rateLimited(GitHubRateLimit)
         /// Detail-States "Abandoned package": `info.abandoned`, with its replacement when it names one.
         case abandoned(replacement: String?)
@@ -110,11 +110,15 @@ struct OverviewContent: Hashable {
         agents: AgentReach
     ) {
         let info = detail?.info?.package == nil ? nil : detail?.info
-        let offline = entry.package != nil && info == nil && (isOffline || Self.isNetworkFailure(detail?.infoError))
+        // GitHub's rate limit (D75, exit 3 or 2) on `info` wins over the network: it says when to try again.
+        let limit = GitHubRateLimit(detail?.infoError)
+        let offline =
+            entry.package != nil && info == nil
+            && (limit != nil || isOffline || Self.isNetworkFailure(detail?.infoError))
         let state = Self.state(of: entry, info: info, offline: offline)
         self.state = state
         let unavailable: Banner? =
-            switch (offline, Self.rateLimit(detail?.infoError)) {
+            switch (offline, limit) {
             case (false, _): nil
             case (true, let limit?): .rateLimited(limit)
             case (true, nil): .offline
@@ -268,11 +272,6 @@ struct OverviewContent: Hashable {
     }
 
     private static func isNetworkFailure(_ error: CLIError?) -> Bool {
-        if case .failed(.network, _, _, _) = error { true } else { false }
-    }
-
-    /// GitHub's rate limit behind a network exit of `info`: the offline rows, but not the offline strip.
-    private static func rateLimit(_ error: CLIError?) -> GitHubRateLimit? {
-        isNetworkFailure(error) ? GitHubRateLimit(error) : nil
+        if case .failed(.network, _, _, _, _) = error { true } else { false }
     }
 }

@@ -309,12 +309,16 @@ them by number; the numbers have gaps.
 - A failure's kind follows the exit code: exit 2 offers Open Settings (a token), exit 3 is a
   network failure with Retry and the crossed wifi, and an `outdated` that exits 3 makes the scope
   offline (the list's Offline strip, Updates dimmed) until a check answers. GitHub's rate limit is
-  told apart by the CLI's wording (`GitHubRateLimit`; the CLI prints no kind for it, D75): "GitHub’s
-  rate limit was reached." with when to try again (the wait the CLI names, else the reset on the
-  Mac's clock), the hourglass, and "rate limited" in Activity. Exit 3 there (no token lifts it)
-  offers Retry, never Open Settings, and is never Offline: a check names it in the Overview header
-  and leaves the scope online, and a skill's details say it in place of the offline strip. Exit 2
-  there (no token was sent) keeps Open Settings and says a token lifts the limit.
+  told apart by the CLI's wording, matched as `src/http.rs` shapes it and never in a git server's
+  own text (`GitHubRateLimit`; the CLI prints no kind for it, D75): "GitHub’s rate limit was
+  reached." with the time to try again on the Mac's clock, rounded up to the minute ("Try again
+  after 16:23."), the hourglass, and "rate limited" in Activity. That time is a time, not a wait,
+  so it stays true on screen: a wait the CLI names counts from when the run ended. A spent quota
+  names the later of its wait and its reset, a secondary limit its wait; a reset the CLI shows as
+  passed, or no time at all, reads "later". Exit 3 there (no token lifts it) offers Retry, never
+  Open Settings. Exit 2 there (no token was sent) keeps Open Settings and says a token lifts the
+  limit. Neither is Offline: a check names it in the Overview header and leaves the scope online
+  (also after an offline check), and a skill's details say it in place of the offline strip.
 - Activity (⌥⌘L) is a drawer in the list column with one row per run this session: title, command,
   exit word, duration and the full transcript. It opens by itself only from a failure's Details.
 - The skill detail's primary action is what fixes the skill (no board draws it); the first of

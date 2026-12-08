@@ -107,24 +107,21 @@ public enum ErrorCopy {
     /// Invented (no board shows it): GitHub's rate limit (D75), in place of the CLI's sentence. Exit 3, which
     /// reads as a network failure, is not one here.
     public static let rateLimitTitle = "GitHub’s rate limit was reached."
-    /// Invented, with `rateLimitTitle` when no token would lift the limit: `Try again after 16:23.`, `Try again in
-    /// 2 minutes.`, `Try again later.`; Retry is offered, Open Settings is not.
+    /// Invented, with `rateLimitTitle`: `Try again after 16:23.` (`Try again later.` without a time); when a token
+    /// would lift the limit (exit 2, the request carried none), `Add a GitHub token in Settings for a far higher
+    /// limit, or try again after 16:23.`
     public static func rateLimitAction(_ limit: GitHubRateLimit, timeZone: TimeZone = .current) -> String {
-        "Try again \(rateLimitWait(limit, timeZone: timeZone) ?? "later")."
+        let wait = rateLimitWait(limit, timeZone: timeZone) ?? "later"
+        return limit.tokenLiftsIt
+            ? "Add a GitHub token in Settings for a far higher limit, or try again \(wait)." : "Try again \(wait)."
     }
-    /// Invented, with `rateLimitTitle` when a token would lift it (the request carried none, exit 2).
-    public static func rateLimitSignInAction(_ limit: GitHubRateLimit, timeZone: TimeZone = .current) -> String {
-        "Add a GitHub token in Settings for a far higher limit, or try again "
-            + "\(rateLimitWait(limit, timeZone: timeZone) ?? "later")."
-    }
-    /// When to try again after `limit`: the wait the CLI named first (GitHub asks to honour `Retry-After` before
-    /// the reset), else the reset on the Mac's clock (`after 16:23`); nil when it named neither.
+    /// `after 16:23`: when trying again after `limit` can work (`GitHubRateLimit.tryAgainAt`) on the Mac's clock,
+    /// rounded up to the minute so the time shown is never early. A time, not a wait: it stays true on screen.
+    /// Nil when the CLI named neither a wait nor a reset.
     public static func rateLimitWait(_ limit: GitHubRateLimit, timeZone: TimeZone = .current) -> String? {
-        switch limit.retryIn {
-        case .seconds(let n): return n == 1 ? "in 1 second" : "in \(n) seconds"
-        case .minutes(let n): return n == 1 ? "in 1 minute" : "in \(n) minutes"
-        case .aMinuteOrLater: return "in a minute or later"
-        case nil: return limit.resetsAt.map { "after \(ActivityCopy.clock($0, timeZone: timeZone))" }
+        limit.tryAgainAt.map { at in
+            let minute = (at.timeIntervalSinceReferenceDate / 60).rounded(.up) * 60
+            return "after \(ActivityCopy.clock(Date(timeIntervalSinceReferenceDate: minute), timeZone: timeZone))"
         }
     }
     public static let cancelled = "Cancelled."
@@ -246,7 +243,11 @@ public enum ErrorCopy {
 
     private static func base(for error: CLIError) -> UserMessage {
         switch error {
-        case .failed(let code, let message, let hint, let stderr):
+        case .failed(let code, let message, let hint, let stderr, _):
+            // Exit 3 or 2 that names GitHub's rate limit (D75): not offline, and a token helps only with exit 2.
+            if let limit = GitHubRateLimit(error) {
+                return rateLimited(limit, details: details(stderr) ?? details(message))
+            }
             return failed(code: code, message: message, hint: hint, stderr: stderr)
         case .cancelled:
             return UserMessage(title: cancelled, severity: .neutral)
@@ -301,10 +302,6 @@ public enum ErrorCopy {
         let title = sentence(message)
         let hintAction = action(forHint: hint)
         let transcript = details(stderr)
-        // Exit 3 or 2 that names GitHub's rate limit (D75): not offline, and a token helps only with exit 2.
-        if code == .network || code == .signIn, let limit = GitHubRateLimit(message: message) {
-            return rateLimited(limit, tokenHelps: code == .signIn, details: transcript ?? details(message))
-        }
         switch code {
         case .integrity:
             let said = message.localizedCaseInsensitiveContains("nothing was changed")
@@ -330,10 +327,10 @@ public enum ErrorCopy {
 
     /// GitHub's rate limit in the app's words (the CLI's sentence stays in Details): Open Settings when a token
     /// would lift it, else Retry; never the network mark.
-    private static func rateLimited(_ limit: GitHubRateLimit, tokenHelps: Bool, details: String?) -> UserMessage {
+    private static func rateLimited(_ limit: GitHubRateLimit, details: String?) -> UserMessage {
         var message = UserMessage(
-            title: rateLimitTitle, action: tokenHelps ? rateLimitSignInAction(limit) : rateLimitAction(limit),
-            details: details, remedy: tokenHelps ? .signIn : .retry)
+            title: rateLimitTitle, action: rateLimitAction(limit), details: details,
+            remedy: limit.tokenLiftsIt ? .signIn : .retry)
         message.isRateLimit = true
         return message
     }

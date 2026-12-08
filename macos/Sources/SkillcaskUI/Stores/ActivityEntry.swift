@@ -115,7 +115,7 @@ extension ActionRunner {
                 return .ok
             }
             switch error {
-            case .failed(let code, _, _, _):
+            case .failed(let code, _, _, _, _):
                 if GitHubRateLimit(error) != nil {
                     return .rateLimited
                 }
