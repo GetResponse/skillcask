@@ -1517,8 +1517,8 @@ fn plan_add(ctx: &Ctx, m: &Manifest, spec: &str, repository: Option<String>) -> 
     };
     if !manifest::valid_package_name(&name) {
         let e = Error::new(MANIFEST, format!("{name:?} is not a valid package name (vendor/name, lowercase)"));
-        return Err(match github_spec_of(&name, constraint.as_deref()) {
-            Some(g) => e.hint(format!("for a GitHub repository, run skillcask add {g}")),
+        return Err(match github_hint(m, &name, constraint.as_deref()) {
+            Some(cmd) => e.hint(format!("for a GitHub repository, run {cmd}")),
             None => e,
         });
     }
@@ -1541,6 +1541,7 @@ fn plan_add(ctx: &Ctx, m: &Manifest, spec: &str, repository: Option<String>) -> 
             bail!(MANIFEST, "policy.allow-ranges = false requires an exact version, got {c:?}");
         }
     }
+    let typed = constraint.clone();
     let repository = repository.or_else(|| existing.as_ref().and_then(|e| e.repository.clone()));
     let constraint = constraint.or_else(|| existing.as_ref().map(|e| e.constraint.clone()));
 
@@ -1548,9 +1549,13 @@ fn plan_add(ctx: &Ctx, m: &Manifest, spec: &str, repository: Option<String>) -> 
     let probe = SkillReq { name: name.clone(), repository: repository.clone(), ..Default::default() };
     let (repo, cands) = find(&Registry::new(ctx.http()?), m, &probe, lock.get(&name)).map_err(|e| {
         // A name that is not in any registry may be a GitHub repository; its form says nothing more.
-        let missing = repository.is_none() && e.hint.is_none() && e.msg.starts_with(&format!("package {name} not found in repositories"));
-        match github_spec_of(&name, constraint.as_deref()).filter(|_| missing) {
-            Some(g) => e.hint(format!("if {name} is a GitHub repository, run skillcask add {g}")),
+        // Not for an entry of skills.toml: the hinted command would turn it into a GitHub one.
+        let missing = repository.is_none()
+            && existing.is_none()
+            && e.hint.is_none()
+            && e.msg.starts_with(&format!("package {name} not found in repositories"));
+        match github_hint(m, &name, typed.as_deref()).filter(|_| missing) {
+            Some(cmd) => e.hint(format!("if {name} is a GitHub repository, run {cmd}")),
             None => e,
         }
     })?;
@@ -1561,10 +1566,20 @@ fn plan_add(ctx: &Ctx, m: &Manifest, spec: &str, repository: Option<String>) -> 
     Ok(Planned { req, repo, c, must_have: Vec::new() })
 }
 
+/// `skillcask add github:…` for `name` (see `github_spec_of`) when `m` takes that GitHub
+/// repository and has no other entry of its name, which the command would turn into a GitHub one.
+fn github_hint(m: &Manifest, name: &str, at: Option<&str>) -> Option<String> {
+    let spec = github_spec_of(name, at)?;
+    let repo = spec["github:".len()..].split('@').next().unwrap_or_default();
+    let allowed = m.check_source(&SkillReq { name: repo.to_string(), ..Default::default() }).is_ok();
+    (allowed && m.skill(repo).is_none_or(|e| e.github.is_some())).then(|| format!("skillcask add {spec}"))
+}
+
 /// The `github:` spec for a GitHub repository written as a browser shows it,
 /// `[http[s]://][www.]github.com/owner/repo[.git][/tree/<ref>][/…]`, or as `owner/repo` (any
-/// case); `at` (the `@` part) wins over the `/tree/` ref. `None` for anything else, other hosts
-/// included: only a hint, the spec is never rewritten.
+/// case); `at` (the `@` part) wins over the `/tree/` ref, and is left out when the shell could
+/// read it as more than a word. `None` for anything else, other hosts included: only a hint, the
+/// spec is never rewritten.
 fn github_spec_of(name: &str, at: Option<&str>) -> Option<String> {
     let rest = name.strip_prefix("https://").or_else(|| name.strip_prefix("http://")).unwrap_or(name);
     let path = ["github.com/", "www.github.com/"]
@@ -1579,6 +1594,15 @@ fn github_spec_of(name: &str, at: Option<&str>) -> Option<String> {
         return None;
     }
     let repo = if url { repo.strip_suffix(".git").unwrap_or(repo) } else { repo };
+    // What GitHub allows, checked before lowercasing: hosts and Composer vendors (`.`, `_`) are no owners.
+    let owner_ok = (1..=39).contains(&owner.len())
+        && !owner.starts_with('-')
+        && !owner.ends_with('-')
+        && !owner.contains("--")
+        && owner.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    if !owner_ok || repo.is_empty() || !repo.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) {
+        return None;
+    }
     let repo_name = format!("{owner}/{repo}").to_lowercase();
     if !manifest::valid_package_name(&repo_name) {
         return None;
@@ -1587,7 +1611,8 @@ fn github_spec_of(name: &str, at: Option<&str>) -> Option<String> {
         ["tree", r] => Some(r),
         _ => None,
     };
-    let at = at.or(tree).filter(|a| !a.is_empty() && a.chars().all(|c| c.is_ascii_graphic()));
+    let word = |a: &&str| !a.is_empty() && a.chars().all(|c| c.is_ascii_alphanumeric() || "._/^~+-".contains(c));
+    let at = at.or(tree).filter(word);
     Some(format!("github:{repo_name}{}", at.map(|a| format!("@{a}")).unwrap_or_default()))
 }
 
@@ -3120,6 +3145,8 @@ mod tests {
 
     #[test]
     fn github_spec_of_reads_what_a_browser_shows() {
+        let (too_long, longest) = (format!("{}/tools", "a".repeat(40)), format!("{}/tools", "a".repeat(39)));
+        let longest_spec = format!("github:{longest}");
         for (input, at, want) in [
             ("https://github.com/Acme/Tools", None, Some("github:acme/tools")),
             ("https://github.com/acme/tools/", None, Some("github:acme/tools")),
@@ -3138,6 +3165,34 @@ mod tests {
             ("https://notgithub.com/acme/tools", None, None),
             ("acme/tools/one", None, None),
             ("tools", None, None),
+            // Hosts and Composer vendors are no GitHub owners, also when they case-fold to one.
+            ("gitlab.com/acme", None, None),
+            ("GitLab.com/Acme", None, None),
+            ("gist.github.com/abc", None, None),
+            ("raw.githubusercontent.com/o", None, None),
+            ("vendor_x/pkg", None, None),
+            ("\u{212A}elvin/tools", None, None),
+            ("-acme/tools", None, None),
+            ("acme-/tools", None, None),
+            ("ac--me/tools", None, None),
+            (too_long.as_str(), None, None),
+            (longest.as_str(), None, Some(longest_spec.as_str())),
+            // What the shell would read as more than a word is left out.
+            ("acme/tools", Some(">=1.0"), Some("github:acme/tools")),
+            ("acme/tools", Some("1.*"), Some("github:acme/tools")),
+            ("acme/tools", Some("^1.0"), Some("github:acme/tools@^1.0")),
+            ("https://github.com/acme/tools/tree/$(id)", None, Some("github:acme/tools")),
+            ("https://github.com/acme/tools/tree/feature%2Fx", None, Some("github:acme/tools")),
+            ("https://github.com/acme/tools/tree/", None, Some("github:acme/tools")),
+            ("https://github.com/acme/tools/tree/feature/x", None, Some("github:acme/tools")),
+            ("https://github.com/acme/tools/issues/5", None, Some("github:acme/tools")),
+            ("https://github.com/acme/tools/pull/3", None, Some("github:acme/tools")),
+            ("https://github.com/acme/tools/blob/main/x", None, Some("github:acme/tools")),
+            ("git@github.com:acme/tools.git", None, None),
+            ("github.com/acme", None, None),
+            ("github.com.evil.example/acme/tools", None, None),
+            ("evilgithub.com/acme/tools", None, None),
+            ("https://user:secret@github.com/acme/tools", None, None),
         ] {
             assert_eq!(github_spec_of(input, at).as_deref(), want, "{input}");
         }

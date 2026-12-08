@@ -653,8 +653,32 @@ fn add_names_the_github_spec_for_a_pasted_repository() {
     assert!(out.contains("package acme/tools not found in repositories fix"), "{out}");
     assert!(out.contains("hint: if acme/tools is a GitHub repository, run skillcask add github:acme/tools\n"), "{out}");
     assert!(!p.expect(&["add", "acme/tools", "--repository", "fix"], 1).contains("hint:"));
+
+    // Only what is one word to a shell goes after `@`; a percent-encoded ref names no ref.
+    for (spec, want) in [
+        ("acme/tools@>=1.0", "if acme/tools is a GitHub repository, run skillcask add github:acme/tools\n"),
+        ("acme/tools@1.*", "if acme/tools is a GitHub repository, run skillcask add github:acme/tools\n"),
+        ("acme/tools@^1.0", "if acme/tools is a GitHub repository, run skillcask add github:acme/tools@^1.0\n"),
+        ("https://github.com/acme/tools/tree/$(id)", "for a GitHub repository, run skillcask add github:acme/tools\n"),
+        ("https://github.com/acme/tools/tree/feature%2Fx", "for a GitHub repository, run skillcask add github:acme/tools\n"),
+    ] {
+        let out = p.expect(&["add", spec], 1);
+        assert!(out.contains(&format!("hint: {want}")), "{spec}: {out}");
+    }
     assert!(!s.log().iter().any(|l| l.starts_with("/repos/")), "{:?}", s.log());
     assert_eq!(p.read("skills.toml"), before);
+
+    // No hint for a command the manifest refuses, or one that would turn an entry into a GitHub one.
+    p.write("skills.toml", &before.replace("[repositories]\n", "[repositories]\ngithub = false\n"));
+    for spec in ["https://github.com/acme/tools", "acme/tools"] {
+        assert!(!p.expect(&["add", spec], 1).contains("hint:"), "{spec}");
+    }
+    p.manifest(&s, "\"acme/tools\" = \"^1.0\"\n");
+    for spec in ["https://github.com/acme/tools", "Acme/Tools", "acme/tools"] {
+        let out = p.expect(&["add", spec], 1);
+        assert!(!out.contains("github:"), "{spec}: {out}");
+    }
+    p.write("skills.toml", &before);
 
     p.ok(&["add", "acme/simple"]);
     let toml = p.read("skills.toml");
