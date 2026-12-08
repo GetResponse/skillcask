@@ -5,7 +5,8 @@ import SwiftUI
 /// window's stores through `FocusedValues`. View is SwiftUI's own menu with the filters, the sort order
 /// and Activity inserted after its sidebar items. Add Skill…, Update…, Update All, Remove… and Adopt… set
 /// `AppStore.sheet`, which `MainWindow` presents (Remove as an alert); View › Activity (⌥⌘L) shows or hides the
-/// Activity drawer (S15), ticked while it shows.
+/// Activity drawer (S15), ticked while it shows. Scope › Sync asks as the toolbar's does
+/// (`AppStore.sync(_:runner:)`).
 public struct SkillcaskCommands: Commands {
     /// Remove…: ⌘⌫ (Remove board, "⌘⌫ from the list"); a plain ⌫ would fire while typing in a field.
     static let removeShortcut = KeyboardShortcut(.delete, modifiers: .command)
@@ -120,8 +121,12 @@ public struct SkillcaskCommands: Commands {
             .disabled(revealURL == nil)
         }
         CommandMenu(ShellCopy.scopeMenu) {
-            Button(ShellCopy.sync) { start(.sync) }
-                .disabled(!ToolbarRules.canSync(snapshot) || isBusy || isPresenting)
+            Button(ShellCopy.sync) {
+                if let app, let store, let runner {
+                    app.sync(store, runner: runner)
+                }
+            }
+            .disabled(!ToolbarRules.canSync(snapshot) || isBusy || isPresenting)
             Button(ShellCopy.check) { start(.check) }
                 .disabled(snapshot == nil || isBusy || isPresenting)
             Button(ShellCopy.repair) { start(.repair) }

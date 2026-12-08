@@ -145,7 +145,9 @@ import Testing
         }
     }
 
-    /// What `action` leaves when the toolbar or the Scope menu starts it: `runner.start(action, in: store)`.
+    /// What `action` leaves when the runner starts it for the whole scope (`runner.start(action, in: store)`): the
+    /// run the Scope menu's Repair starts, and the one the toolbar's Sync ends in once nothing is left to ask
+    /// (`AppStore.sync`, `OverwriteConfirmTests`).
     func toolbarRun(_ action: ActionRunner.Action, _ snapshot: ScopeSnapshot) async throws -> Record {
         let (store, client) = await scripted(snapshot, selecting: nil)
         let runner = ActionRunner(queue: MutationQueue())

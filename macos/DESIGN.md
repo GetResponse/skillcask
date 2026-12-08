@@ -331,8 +331,26 @@ them by number; the numbers have gaps.
   message says only that edits inside its skills may be replaced. Sync is the destructive button
   in both cases. A question still open when
   the button goes (a refresh shows the skill installed) is dropped, never asked again without a
-  click. The toolbar's Sync asks nothing, as before. The list row's hover Update… follows the
-  update rules alone.
+  click. The list row's hover Update… follows the update rules alone.
+- Sync and Update never replace an edited skill without asking (Q15). Plain `install` and `update`
+  both end by putting back every locked skill of the scope whose folder differs from skills.lock,
+  also in packages an update does not touch, and keep no copy. So while `status` or `audit` names
+  a locked skill changed on disk, the Sync of the whole scope (the toolbar, Scope › Sync, the
+  Health card and its popover, and the Retry of a failed Sync) first asks "Sync and replace edited
+  files?", and Update in the Review Update sheet (one package or Update All, also its Retry) asks
+  "Update and replace edited files?". Both name the skills changed on disk and those not
+  installed, Sync also the packages that need sync; the run starts only from the yes, which is
+  the destructive button, and Cancel changes nothing. A scope with nothing changed on disk is
+  never asked: Sync and Update start as before. Sync's question is pinned to its scope like a
+  sheet and counts as one (no other sheet or alert opens over it); Update's is read from the
+  scope as it is when Update is pressed, not as it was when the sheet opened. Both list the
+  skills as they were when the question was asked: an edit made while it is open is not added to
+  it. The Retry of a failed Sync that was asked about runs as any Retry does (the banner goes
+  when it starts). The Retry of a failed "Reinstall from lock" asks the Security tab's "Reinstall
+  … from the lock?" again when a skill it puts back is changed on disk. Not covered: the
+  skills of a package that needs sync, which `status` prints as one row, so the app cannot know
+  whether one was edited (such a package alone asks nothing in the toolbar; the detail header's
+  Sync asks for it); and Add, Remove and Adopt, whose commands restore the same skills.
 - The Add Skill sheet stays open after an add, so several skills can be added in one visit. The
   progress covers the body during the run; then the results are back with the same query, source
   filter and scroll position, the selection and the keyboard on the added row (the field keeps the

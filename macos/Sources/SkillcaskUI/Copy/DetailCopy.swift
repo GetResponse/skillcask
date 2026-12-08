@@ -84,24 +84,48 @@ public enum DetailCopy {
         "Sync replaces the edited files with the locked version. Your changes are not kept; copy them first if you "
         + "need them."
 
+    /// The title of the question the Sync of the whole scope asks (the toolbar, the Scope menu, the Overview), which
+    /// is asked only when a skill changed on disk is restored. Invented.
+    public static let scopeSyncQuestion = "Sync and replace edited files?"
+
+    /// `syncInstallsLock` and `syncResolvesFirst` for the Sync of the whole scope, which never named one skill.
+    /// Invented.
+    public static let scopeSyncInstallsLock = "Sync installs exactly what skills.lock pins, in the whole scope."
+    public static let scopeSyncResolvesFirst =
+        "Sync resolves skills.toml and updates skills.lock, then installs, in the whole scope. "
+        + "A package that needs sync can add, remove or change the version of its skills. Edits inside those skills "
+        + "may be replaced and are not kept."
+
     /// The question's message: what Sync does, then the names `status` gives by what happens to them (`resolved`:
     /// the packages that need sync; `restores`: the locked skills put back), then the warning when a named skill's
-    /// edits are lost. Not a full list: a dependency that resolving adds or drops is not named. Invented.
-    public static func syncMessage(restores: [LockRestore], resolved: [String]) -> String {
-        let changed = restores.filter { $0.reason == .changed }.map(\.skill)
-        let missing = restores.filter { $0.reason == .notInstalled }.map(\.skill)
-        var names = [resolved.isEmpty ? syncInstallsLock : syncResolvesFirst]
+    /// edits are lost. Not a full list: a dependency that resolving adds or drops is not named. `wholeScope` is the
+    /// toolbar's Sync, whose first sentences leave "not only this skill" out. Invented.
+    public static func syncMessage(restores: [LockRestore], resolved: [String], wholeScope: Bool = false) -> String {
+        let installs = wholeScope ? scopeSyncInstallsLock : syncInstallsLock
+        let resolves = wholeScope ? scopeSyncResolvesFirst : syncResolvesFirst
+        var names = [resolved.isEmpty ? installs : resolves]
         if !resolved.isEmpty {
             names.append("Needs sync: \(resolved.joined(separator: ", ")).")
         }
+        names += restoreLines(restores)
+        let replaces = restores.contains { $0.reason == .changed }
+        let parts = [names.joined(separator: "\n")] + (replaces ? [syncReplacesNote] : [])
+        return parts.joined(separator: "\n\n")
+    }
+
+    /// The restored skills by what happens to them, one line each: `Changed on disk: …`, `Not installed: …`; a line
+    /// without names is left out. Shared with Update's question (`ReviewUpdateCopy.overwriteMessage`).
+    public static func restoreLines(_ restores: [LockRestore]) -> [String] {
+        let changed = restores.filter { $0.reason == .changed }.map(\.skill)
+        let missing = restores.filter { $0.reason == .notInstalled }.map(\.skill)
+        var lines: [String] = []
         if !changed.isEmpty {
-            names.append("Changed on disk: \(changed.joined(separator: ", ")).")
+            lines.append("Changed on disk: \(changed.joined(separator: ", ")).")
         }
         if !missing.isEmpty {
-            names.append("Not installed: \(missing.joined(separator: ", ")).")
+            lines.append("Not installed: \(missing.joined(separator: ", ")).")
         }
-        let parts = [names.joined(separator: "\n")] + (changed.isEmpty ? [] : [syncReplacesNote])
-        return parts.joined(separator: "\n\n")
+        return lines
     }
 
     /// The question's confirming button: the header button's own word.

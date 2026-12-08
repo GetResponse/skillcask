@@ -207,6 +207,24 @@ import SkillcaskDomain
         }
     }
 
+    /// The scope store of the failed run when `retry()` would run Sync (plain `install`) again; nil for any other
+    /// failed run and when `retry()` would refuse. `AppStore.retry(runner:)` asks before such a Retry replaces a
+    /// skill changed on disk, as it does before a new Sync.
+    public var failedSync: ScopeStore? {
+        failedInstall(frozen: false)
+    }
+
+    /// The same for a failed "Reinstall from lock" (`install --frozen`).
+    public var failedRestore: ScopeStore? {
+        failedInstall(frozen: true)
+    }
+
+    private func failedInstall(frozen: Bool) -> ScopeStore? {
+        guard let failedRun, !failedRun.isIntegrity, failedRun.command == .install(frozen: frozen), current == nil
+        else { return nil }
+        return failedRun.store
+    }
+
     /// Previews: shows `title` as a run in flight in `scope`, with no child process behind it.
     func preloadRunning(
         title: String, in scope: Scope, from origin: Origin = .window, startedAt: Date = Date(),
@@ -249,8 +267,9 @@ import SkillcaskDomain
         case restoreFromLock
     }
 
-    /// Starts `action` from a button: the runner owns the task, the view calls one line.
-    public func start(_ action: Action, in store: ScopeStore) {
+    /// Starts `action` from a button: the runner owns the task, the view calls one line. The task ends with the run
+    /// and its refresh; only a caller that waits for it (a test) keeps it.
+    @discardableResult public func start(_ action: Action, in store: ScopeStore) -> Task<Void, Never> {
         Task {
             switch action {
             case .sync: await sync(in: store)

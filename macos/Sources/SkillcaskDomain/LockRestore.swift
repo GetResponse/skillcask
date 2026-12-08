@@ -58,6 +58,25 @@ extension SkillEntry {
         else { return nil }
         return LockRestore(skill: name, reason: reason, message: finding.message)
     }
+
+    /// The row as a plain `install` or an `update` puts it back: both re-place every locked skill whose folder does
+    /// not match skills.lock (`src/commands.rs` `materialize`), whatever package they were run for. The row's
+    /// `modified` finding (`lockRestore`), else what `status` alone says when `audit` did not list it; nil for a
+    /// row that matches the lock and for one that is not a locked skill.
+    public var syncRestore: LockRestore? {
+        if let restore = lockRestore {
+            return restore
+        }
+        guard isLocked else { return nil }
+        switch health {
+        case .notInstalled:
+            return LockRestore(skill: name, reason: .notInstalled, message: LockRestore.notInstalledMessage)
+        case .changedOnDisk:
+            return LockRestore(skill: name, reason: .changed, message: "")
+        default:
+            return nil
+        }
+    }
 }
 
 extension ScopeSnapshot {
@@ -65,6 +84,13 @@ extension ScopeSnapshot {
     /// `install --frozen` will put back in this scope.
     public var lockRestores: [LockRestore] {
         LockRestore.restores(in: entries)
+    }
+
+    /// Every locked skill a plain `install` or an `update` puts back in this scope (`SkillEntry.syncRestore`), in
+    /// list order, one per skill name: `lockRestores` and the skills `status` alone names.
+    public var syncRestores: [LockRestore] {
+        var seen: Set<String> = []
+        return entries.compactMap(\.syncRestore).filter { seen.insert($0.skill).inserted }
     }
 }
 
