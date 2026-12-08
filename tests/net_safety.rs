@@ -245,24 +245,134 @@ fn a_locked_dist_of_a_registry_admitted_by_a_prefix_stays_under_allow_sources() 
     assert!(evil.log().is_empty(), "{:?}", evil.log());
 }
 
-#[test]
-fn github_rate_limit_is_named() {
+type Headers<'a> = &'a [(&'a str, &'a str)];
+
+/// `add github:acme/x` against a GitHub API that answers the tags request with `status`.
+fn add_refused(status: u16, headers: Headers, body: &str, token: Option<&str>, code: i32) -> (String, Server) {
     let s = Server::start();
-    s.respond("/repos/acme/x/tags", 403, &[("x-ratelimit-remaining", "0")], "");
+    s.respond("/repos/acme/x/tags", status, headers, body);
+    let mut p = with_github(Project::new(&s), &s);
+    p.env.extend(token.map(|t| ("GITHUB_TOKEN".into(), t.into())));
+    p.manifest(&s, "");
+    let out = p.expect(&["add", "github:acme/x"], code);
+    assert_eq!(s.log().len(), 1, "one request, no retry: {:?}", s.log());
+    (out, s)
+}
+
+#[test]
+fn a_spent_github_rate_limit_names_its_reset_and_the_token() {
+    let reset = jiff::Timestamp::from_second(jiff::Timestamp::now().as_second() + 600).unwrap();
+    let headers = [("x-ratelimit-remaining", "0"), ("x-ratelimit-reset", &*reset.as_second().to_string())];
+    for status in [403, 429] {
+        let (out, _s) = add_refused(status, &headers, "", None, 2);
+        let said = format!("/repos/acme/x/tags?%E2%80%A6: HTTP {status}: GitHub API rate limit reached, it resets at {reset} (in 10 min)");
+        assert!(out.contains(&said) && out.contains("; set GITHUB_TOKEN for a far higher limit"), "{out}");
+        assert!(!out.contains("auth.json"), "{out}");
+    }
+    // Without the reset header the rest of the message stands.
+    let (out, _s) = add_refused(403, &[("x-ratelimit-remaining", "0")], "", None, 2);
+    assert!(out.contains("GitHub API rate limit reached; set GITHUB_TOKEN for a far higher limit"), "{out}");
+    // `Retry-After` on a spent quota is the wait to name, not a secondary limit: still exit 2 without a token.
+    for status in [403, 429] {
+        let (out, _s) = add_refused(status, &[("x-ratelimit-remaining", "0"), ("retry-after", "120")], "", None, 2);
+        assert!(out.contains("GitHub API rate limit reached, retry in 2 min; set GITHUB_TOKEN for a far higher limit"), "{out}");
+        assert!(!out.contains("secondary"), "{out}");
+    }
+    let (out, _s) = add_refused(403, &[("x-ratelimit-remaining", "0"), ("retry-after", "120")], "", Some("ghp_s3cret"), 3);
+    assert!(out.contains("GitHub API rate limit reached, retry in 2 min\n") && !out.contains("ghp_s3cret"), "{out}");
+}
+
+#[test]
+fn a_spent_github_rate_limit_with_a_token_neither_suggests_nor_prints_it() {
+    // Exit 3, not 2: another token would not help, waiting does.
+    for status in [403, 429] {
+        let (out, s) = add_refused(status, &[("x-ratelimit-remaining", "0"), ("x-ratelimit-reset", "1")], "", Some("ghp_s3cret"), 3);
+        assert_eq!(s.requests()[0].headers.get("authorization").map(String::as_str), Some("Bearer ghp_s3cret"));
+        assert!(out.contains(&format!("HTTP {status}: GitHub API rate limit reached, it resets at 1970-01-01T00:00:01Z\n")), "{out}");
+        assert!(!out.contains("GITHUB_TOKEN") && !out.contains("ghp_s3cret") && !out.contains("Bearer"), "{out}");
+    }
+}
+
+#[test]
+fn a_spent_github_rate_limit_of_an_auth_json_token_is_waited_out() {
+    let s = Server::start();
+    s.respond("/repos/acme/x/tags", 429, &[("x-ratelimit-remaining", "0"), ("x-ratelimit-reset", "1")], "");
+    let p = with_github(Project::new(&s), &s);
+    let host = s.base.trim_start_matches("https://");
+    std::fs::write(p.home().join("auth.json"), json!({ "github-oauth": { host: "gho_s3cret" } }).to_string()).unwrap();
+    p.manifest(&s, "");
+    let out = p.expect(&["add", "github:acme/x"], 3);
+    assert_eq!(s.requests()[0].headers.get("authorization").map(String::as_str), Some("Bearer gho_s3cret"));
+    assert!(out.contains("HTTP 429: GitHub API rate limit reached, it resets at 1970-01-01T00:00:01Z\n"), "{out}");
+    assert!(!out.contains("GITHUB_TOKEN") && !out.contains("gho_s3cret") && !out.contains("auth set"), "{out}");
+}
+
+#[test]
+fn a_github_secondary_rate_limit_is_not_an_authentication_failure() {
+    let named = r#"{"message":"You have exceeded a secondary rate limit. Please wait a few minutes before you try again."}"#;
+    let abuse = r#"{"message":"You have triggered an abuse detection mechanism. Please wait a few minutes before you try again."}"#;
+    // More than is read of an error body: its start still tells.
+    let long = format!("{named}{}", " ".repeat(100 * 1024));
+    let cases: [(u16, Headers, &str, &str); 7] = [
+        (403, &[("x-ratelimit-remaining", "41"), ("retry-after", "120")], "", "retry in 2 min"),
+        (429, &[("Retry-After", "3600")], "", "retry in 60 min"),
+        (403, &[("x-ratelimit-remaining", "41")], named, "retry in a minute or later"),
+        (403, &[("retry-after", "30")], named, "retry in 30s"),
+        (403, &[("retry-after", "0")], "", "retry in a minute or later"),
+        (403, &[], abuse, "retry in a minute or later"),
+        (403, &[], &long, "retry in a minute or later"),
+    ];
+    for (status, headers, body, wait) in cases {
+        for token in [None, Some("ghp_s3cret")] {
+            let (out, _s) = add_refused(status, headers, body, token, 3);
+            assert!(out.contains(&format!("HTTP {status}: GitHub API secondary rate limit reached; {wait}\n")), "{out}");
+            assert!(!out.contains("auth.json") && !out.contains("GITHUB_TOKEN") && !out.contains("ghp_s3cret"), "{out}");
+        }
+    }
+}
+
+#[test]
+fn a_github_429_is_retried_then_named_a_rate_limit() {
+    let s = Server::start();
+    s.respond("/repos/acme/x/tags", 429, &[("Retry-After", "0")], "");
     let p = with_github(Project::new(&s), &s);
     p.manifest(&s, "");
-    let out = p.expect(&["add", "github:acme/x"], 2);
-    assert!(out.contains("GitHub API rate limit reached; set GITHUB_TOKEN"), "{out}");
+    let out = p.expect(&["add", "github:acme/x"], 3);
+    assert!(out.contains("HTTP 429; retrying in 0s"), "{out}");
+    assert!(out.contains("secondary rate limit reached; retry in a minute or later\n") && !out.contains("retry in 0s"), "{out}");
+    assert_eq!(s.log().len(), 3, "{:?}", s.log());
+}
+
+#[test]
+fn a_github_refusal_without_rate_limit_signals_stays_an_authentication_failure() {
+    let said = "check auth.json / COMPOSER_AUTH for 127.0.0.1 or run `skillcask auth set 127.0.0.1` \
+                (GitHub: GITHUB_TOKEN, also for the anonymous rate limit)";
+    let quota_left: Headers = &[("x-ratelimit-remaining", "41"), ("x-ratelimit-reset", "1796700000")];
+    let cases = [(401, &[][..], r#"{"message":"Bad credentials"}"#), (403, &[][..], ""), (403, quota_left, "Forbidden")];
+    for (status, headers, body) in cases {
+        for token in [None, Some("ghp_s3cret")] {
+            let (out, _s) = add_refused(status, headers, body, token, 2);
+            assert!(out.contains(&format!("/repos/acme/x/tags?%E2%80%A6: HTTP {status}; {said}")), "{out}");
+            assert!(!out.contains("rate limit reached") && !out.contains("ghp_s3cret"), "{out}");
+        }
+    }
 }
 
 #[test]
 fn a_registry_rate_limit_is_not_called_github() {
     let s = Server::start();
-    s.respond("/packages.json", 403, &[("x-ratelimit-remaining", "0")], "");
     let p = Project::new(&s);
     p.manifest(&s, "");
-    let out = p.expect(&["add", "acme/x"], 2);
-    assert!(!out.contains("GitHub") && out.contains("check auth.json"), "{out}");
+    let named = r#"{"message":"You have exceeded a secondary rate limit."}"#;
+    let cases: [(Headers, &str); 3] = [(&[("x-ratelimit-remaining", "0")], ""), (&[("retry-after", "120")], ""), (&[], named)];
+    for (headers, body) in cases {
+        s.respond("/packages.json", 403, headers, body);
+        let out = p.expect(&["add", "acme/x"], 2);
+        assert!(
+            !out.contains("GitHub") && !out.contains("rate limit") && out.contains("packages.json: HTTP 403; check auth.json"),
+            "{out}"
+        );
+    }
 }
 
 #[test]

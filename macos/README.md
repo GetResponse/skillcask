@@ -109,6 +109,11 @@ Extra arguments go to `swift test` (`macos/test.sh --filter ProcessRunner`);
 warnings in unchanged files, so trust a count of 0 only after `swift package clean`. CI's
 `macos-app` job runs `test.sh` on a clean checkout.
 
+`test.sh` runs one test at a time (`swift test --no-parallel`). The suites that host windows hold
+the main actor for most of a parallel run, and a test's time limit includes the time it waits for
+the main actor, so in parallel a slow machine fails tests that take milliseconds alone. Plain
+`swift test`, or `macos/test.sh --parallel`, runs them in parallel: faster on a fast Mac.
+
 `smoke-app.sh` needs a logged-in GUI session. It checks the app's `--version` refusal, then starts
 the built app on the sample data, again over a saved column layout whose columns overlap (it must
 be dropped), and live (with a fresh `SKILLCASK_HOME` and a `PATH` without skillcask;
