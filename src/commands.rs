@@ -1503,6 +1503,7 @@ pub fn add(ctx: &Ctx, specs: &[String], repository: Option<String>) -> Result<()
 }
 
 fn plan_add(ctx: &Ctx, m: &Manifest, spec: &str, repository: Option<String>) -> Result<Planned> {
+    refuse_userinfo(spec)?;
     if let Some(rest) = spec.strip_prefix("github:") {
         if repository.is_some() {
             bail!(MANIFEST, "--repository does not apply to github: sources");
@@ -1646,9 +1647,30 @@ fn add_github(ctx: &Ctx, m: &Manifest, spec: &str) -> Result<Planned> {
     add_vcs(ctx, m, name, None, skill, at)
 }
 
+/// Whether `s` is a URL with a user-info part (`user:password@host`), or may be one: a `://` before
+/// its first `@` in a string that does not parse as a URL.
+fn has_userinfo(s: &str) -> bool {
+    match url::Url::parse(s) {
+        Ok(u) => !u.username().is_empty() || u.password().is_some(),
+        Err(_) => s.split_once('@').is_some_and(|(before, _)| before.contains("://")),
+    }
+}
+
+/// Refuses a spec of `add` or `info` (`github:` and `git:` ones included) that is, or whose `@`
+/// part is, a URL with a user-info part, before anything splits it at `@`: the error quotes that
+/// URL without it (`http::shown_url`), where the split would have quoted the user info.
+fn refuse_userinfo(spec: &str) -> Result<()> {
+    let spec = spec.strip_prefix("github:").or_else(|| spec.strip_prefix("git:")).unwrap_or(spec);
+    let mut parts = std::iter::once(spec).chain(spec.match_indices('@').map(|(i, _)| &spec[i + 1..]));
+    match parts.find(|p| has_userinfo(p)) {
+        Some(url) => bail!(MANIFEST, "{}: no user name or password in a URL; put tokens in auth.json", crate::http::shown_url(url)),
+        None => Ok(()),
+    }
+}
+
 /// `https://host/owner/repo[.git][@constraint-or-ref]` as (URL, `@` part, entry name `owner/repo`).
 fn git_spec(spec: &str) -> Result<(String, Option<String>, String)> {
-    // `@` cannot be userinfo: credentials in the URL are refused anyway.
+    // `@` cannot be userinfo: `refuse_userinfo` has refused credentials in the URL.
     let (url, at) = match spec.rsplit_once('@').filter(|(u, _)| u.len() > "https://".len()) {
         Some((u, a)) => (u, Some(a.to_string())),
         None => (spec, None),
@@ -2877,6 +2899,7 @@ pub fn diff_from(ctx: &Ctx, base: &Path, package: Option<&str>) -> Result<()> {
 /// A package's skills, versions and registry metadata (`vendor/name[@constraint]` or
 /// `github:owner/repo[@version-or-ref]`), or which package installs a skill (its name).
 pub fn info(ctx: &Ctx, target: &str, json: bool) -> Result<()> {
+    refuse_userinfo(target)?;
     let m = ctx.manifest_or_default()?;
     let lock = Lock::load(&ctx.s.config)?;
     let url = target.strip_prefix("git:").map(git_spec).transpose()?;
@@ -3152,6 +3175,38 @@ mod tests {
         assert_eq!(first_sentence("Upgrade React (e.g. 18 to 19). Then more."), "Upgrade React (e.g. 18 to 19).");
         assert_eq!(first_sentence("No period"), "No period");
         assert_eq!(first_sentence(&"x".repeat(150)).chars().count(), 100);
+    }
+
+    #[test]
+    fn specs_with_user_info_are_refused_without_quoting_it() {
+        for spec in [
+            "https://placeholder-user:placeholder-pass@github.com/acme/tools",
+            "https://placeholder-user:placeholder-pass@github.com/acme/tools@v1",
+            "https://placeholder-user@example.com/acme/tools",
+            "HTTPS://placeholder-user:placeholder-pass@example.com/acme/tools?x=1",
+            "https:placeholder-user:placeholder-pass@github.com/acme/tools",
+            "https://placeholder-user:placeholder/pass@example.com/acme/tools",
+            "github:https://placeholder-user:placeholder-pass@github.com/acme/tools",
+            "git:https://placeholder-user:placeholder-pass@example.com/acme/tools@v1",
+            "acme/tools@https://placeholder-user:placeholder-pass@example.com",
+        ] {
+            let e = refuse_userinfo(spec).expect_err(spec);
+            assert!(!e.msg.contains("placeholder"), "{spec}: {}", e.msg);
+            assert!(e.msg.contains("no user name or password in a URL"), "{spec}: {}", e.msg);
+        }
+        for spec in [
+            "acme/tools",
+            "acme/tools@^1.0",
+            "https://github.com/acme/tools",
+            "https://github.com/acme/tools@v1",
+            "https://github.com/acme/tools/tree/main@v1",
+            "git@github.com:acme/tools.git",
+            "github:acme/tools@main",
+            "git:https://example.com/acme/tools@v1",
+            "tools",
+        ] {
+            assert!(refuse_userinfo(spec).is_ok(), "{spec}");
+        }
     }
 
     #[test]
