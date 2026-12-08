@@ -104,6 +104,15 @@ struct ReviewUpdateSheet: View {
         .background(Color.surfaceWindow)
         .interactiveDismissDisabled(!run.canClose)
         .task(id: review.attempt) { await review.load() }
+        // The failed run's transcript is put away only when a run starts: a question that is cancelled, and the read
+        // in front of it, leave it open.
+        .onChange(of: run.isRunning) {
+            if run.isRunning {
+                showsRunDetails = false
+            }
+        }
+        // Closing the sheet while the scope is read in front of Update: nothing is asked or run afterwards.
+        .onDisappear { review.cancelUpdate() }
         .modifier(
             SyncQuestionDialog(
                 question: review.overwriteQuestion,
@@ -305,7 +314,7 @@ struct ReviewUpdateSheet: View {
     }
 
     @ViewBuilder private var primaryButton: some View {
-        switch review.primaryButton(isRunning: run.isRunning, failure: run.failure) {
+        switch review.primaryButton(isRunning: run.isRunning || review.isCheckingOverwrite, failure: run.failure) {
         case .done:
             Button(ReviewUpdateCopy.done, action: onClose)
                 .buttonStyle(.borderedProminent)
@@ -330,22 +339,15 @@ struct ReviewUpdateSheet: View {
 
     // MARK: - Actions
 
-    /// Update and the failure banner's Retry: starts the run, or asks first when it would replace edited files.
-    /// The failed run's transcript is put away only when a run starts: a question that is cancelled leaves it open.
+    /// Update and the failure banner's Retry: reads the scope again, then starts the run, or asks first when it
+    /// would replace edited files (`ReviewStore.requestUpdate`).
     private func startUpdate() {
-        let started = review.requestUpdate(with: run, in: store, runner: runner, onSuccess: { onClose() })
-        if started != nil {
-            showsRunDetails = false
-        }
+        review.requestUpdate(with: run, in: store, runner: runner, onSuccess: { onClose() })
     }
 
     /// The yes to "Update and replace edited files?", with the question the dialog showed.
     private func confirmUpdate(_ question: SyncQuestion) {
-        let started = review.confirmUpdate(
-            question, with: run, in: store, runner: runner, onSuccess: { onClose() })
-        if started != nil {
-            showsRunDetails = false
-        }
+        review.confirmUpdate(question, with: run, in: store, runner: runner, onSuccess: { onClose() })
     }
 
     /// Stops the run while one is in flight, else closes the sheet (a running `diff` is cancelled with it).

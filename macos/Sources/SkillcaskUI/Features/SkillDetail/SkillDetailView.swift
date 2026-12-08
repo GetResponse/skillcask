@@ -23,7 +23,8 @@ struct SkillDetailView: View {
             if let entry = store.selectedEntry {
                 VStack(spacing: 0) {
                     Self.header(
-                        for: entry, store: store, runner: runner, tab: tabBinding(for: entry), request: request)
+                        for: entry, store: store, runner: runner, tab: tabBinding(for: entry), app: app,
+                        request: request)
                     tabBody(for: entry)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
@@ -50,10 +51,13 @@ struct SkillDetailView: View {
     // MARK: - Subviews
 
     /// The header of `entry` over `store`: its sheets go through `request`, and its Sync and Repair start the run
-    /// the toolbar starts (`ActionRunner.start`), enabled as there. A function of its arguments, so tests build it.
+    /// the toolbar starts, enabled as there: Repair through `ActionRunner.start`, Sync through
+    /// `AppStore.sync(_:runner:confirmed:)`, which reads the scope again first and asks when a skill was edited that
+    /// the header's own question did not name (without `app`, a header drawn outside the window, Sync starts as
+    /// Repair does). A function of its arguments, so tests build it.
     static func header(
         for entry: SkillEntry, store: ScopeStore, runner: ActionRunner, tab: Binding<DetailTab>,
-        request: @escaping (AppStore.Sheet) -> Void
+        app: AppStore? = nil, request: @escaping (AppStore.Sheet) -> Void
     ) -> DetailHeader {
         DetailHeader(
             entry: entry, isOffline: store.isOffline, selectedTab: tab,
@@ -64,7 +68,13 @@ struct SkillDetailView: View {
             onAdopt: { request(.adopt(skills: [entry.id])) },
             onRemove: { request(.remove(skills: [entry.id])) },
             onReviewChanges: { request(.update(for: entry)) },
-            onRun: { runner.start($0, in: store) })
+            onRun: { action, confirmed in
+                guard action == .sync, let app else {
+                    runner.start(action, in: store)
+                    return
+                }
+                app.sync(store, runner: runner, confirmed: confirmed)
+            })
     }
 
     @ViewBuilder private func tabBody(for entry: SkillEntry) -> some View {

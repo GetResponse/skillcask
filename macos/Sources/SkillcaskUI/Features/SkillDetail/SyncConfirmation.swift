@@ -29,11 +29,29 @@ public struct SyncQuestion: Hashable, Sendable {
     /// The packages that need sync, which Sync resolves before it installs (`DetailActions.syncResolved`); empty
     /// when skills.lock is installed as it is, and for Update, which leaves them to Sync.
     public let resolved: [String]
+    /// The name of the scope the run acts on, set only when that is not the scope the window shows (the Retry of
+    /// another scope's failed run, `AppStore`): the message then says so first.
+    public let scope: String?
 
-    public init(run: Run = .skillSync, restores: [LockRestore], resolved: [String]) {
+    public init(run: Run = .skillSync, restores: [LockRestore], resolved: [String], scope: String? = nil) {
         self.run = run
         self.restores = restores
         self.resolved = resolved
+        self.scope = scope
+    }
+
+    /// The same question, saying that it runs in `scope`.
+    public func asked(in scope: String) -> SyncQuestion {
+        SyncQuestion(run: run, restores: restores, resolved: resolved, scope: scope)
+    }
+
+    /// Whether a yes to this question is also a yes to `other`: every skill `other` names as changed on disk and
+    /// every package it names as needing sync is named here too. `AppStore.sync(_:runner:confirmed:)` asks again
+    /// only when the scope, read after the yes, holds an edit this question did not show.
+    public func covers(_ other: SyncQuestion) -> Bool {
+        let edited = Set(restores.filter { $0.reason == .changed }.map(\.skill))
+        let named = other.restores.allSatisfy { $0.reason != .changed || edited.contains($0.skill) }
+        return named && Set(other.resolved).isSubset(of: resolved)
     }
 
     /// What the Sync of the whole scope asks, nil when it starts at once: it asks only when a locked skill is
@@ -73,6 +91,11 @@ public struct SyncQuestion: Hashable, Sendable {
     }
 
     public var message: String {
+        scope.map { SheetCopy.runsInScope($0) + "\n\n" + runMessage } ?? runMessage
+    }
+
+    /// What the run does and to which skills, without the scope.
+    private var runMessage: String {
         switch run {
         case .skillSync: DetailCopy.syncMessage(restores: restores, resolved: resolved)
         case .scopeSync: DetailCopy.syncMessage(restores: restores, resolved: resolved, wholeScope: true)
@@ -128,16 +151,17 @@ struct SyncConfirmation: ViewModifier {
     @Binding var gate: SecurityContent.ReinstallGate
     /// Nil while Sync would start at once: nothing is asked.
     let question: SyncQuestion?
-    let onConfirm: () -> Void
+    /// The yes, with the question that was shown.
+    let onConfirm: (SyncQuestion) -> Void
 
     func body(content: Content) -> some View {
         content
             .modifier(
                 SyncQuestionDialog(
                     question: question, isPresented: isPresented,
-                    onConfirm: { _ in
+                    onConfirm: { asked in
                         if gate.confirm() {
-                            onConfirm()
+                            onConfirm(asked)
                         }
                     }, onCancel: { gate.cancel() })
             )

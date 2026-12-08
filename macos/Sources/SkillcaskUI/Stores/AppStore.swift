@@ -221,32 +221,107 @@ import SkillcaskDomain
         return true
     }
 
-    /// Sync of `store`'s scope, as the toolbar, the Scope menu and the Overview's Health card start it. A scope
-    /// with a locked skill changed on disk is asked about first (`SyncQuestion.scopeSync`, Q15: `install` keeps no
-    /// copy of the edits): the confirmation is pinned to that scope, and `confirmSync(_:runner:)` starts the run.
-    /// Any other scope syncs at once. Returns the run's task; nil when it asked instead, or could not ask because a
-    /// sheet or an alert is up.
-    @discardableResult public func sync(_ store: ScopeStore, runner: ActionRunner) -> Task<Void, Never>? {
-        guard let question = SyncQuestion.scopeSync(in: store.snapshot) else {
-            return runner.start(.sync, in: store)
+    /// Sync of `store`'s scope, as the toolbar, the Scope menu, the Overview's Health card and the detail header
+    /// start it. `install` keeps no copy of edited files (Q15), so the scope is read again first
+    /// (`ScopeStore.refreshBeforeReplacing()`: the snapshot on screen may be older than an edit) and then:
+    /// - a locked skill is changed on disk (`SyncQuestion.scopeSync`): the confirmation goes up, pinned to that
+    ///   scope, and `confirmSync(_:runner:)` starts the run. Not asked again when `confirmed`, the question the
+    ///   detail header's Sync already got a yes to, named every such skill (`SyncQuestion.covers`);
+    /// - nothing is changed on disk: Sync starts;
+    /// - the read failed: nothing runs and the banner says so (`SheetCopy.localChangesNotChecked`). Running blind
+    ///   could replace an edit made since the last snapshot, the very case the read is for.
+    ///
+    /// Returns the task of the read and of the run it starts, if any. While one such read is in flight (this one,
+    /// or a Retry's) a second call starts nothing and returns that task, so a double click syncs once. Nil while a
+    /// run is in flight (the buttons are disabled then).
+    @discardableResult public func sync(
+        _ store: ScopeStore, runner: ActionRunner, confirmed: SyncQuestion? = nil
+    ) -> Task<Void, Never>? {
+        guard !runner.isRunning else { return nil }
+        return decide {
+            guard await store.refreshBeforeReplacing() else {
+                runner.outcome = .banner(Self.notChecked(failure: ActionCopy.couldNotSync), id: UUID())
+                return nil
+            }
+            // The scope was pinned by the click; one that left the sidebar meanwhile is not synced behind its back.
+            guard self.isCurrent(store) else { return nil }
+            if let question = SyncQuestion.scopeSync(in: store.snapshot), confirmed?.covers(question) != true {
+                self.ask(question, in: store.scope, isRetry: false)
+                return nil
+            }
+            return self.startSync(in: store, runner: runner)
         }
-        ask(question, in: store.scope, isRetry: false)
-        return nil
     }
 
-    /// The banner's Retry: a failed Sync or "Reinstall from lock" is asked about as a new one is, since a skill may
-    /// have been edited since it was started (`SyncQuestion.scopeSync`, `SyncQuestion.restore`); every other failed
-    /// run, and one that replaces no edited file, is re-run as it was (`ActionRunner.retry()`).
+    /// The banner's Retry: a failed Sync or "Reinstall from lock" is decided as a new one is, since a skill may
+    /// have been edited since it was started: the scope of the failed run is read again, then the Retry asks
+    /// (`SyncQuestion.scopeSync`, `SyncQuestion.restore`) or, with nothing changed on disk, runs. Every other
+    /// failed run is re-run as it was, at once (`ActionRunner.retry()`). When the read fails, or the failed run is
+    /// no longer the one that was read for, nothing runs and a toast says so; a toast, so the banner and its Retry
+    /// stay. Returns as `sync(_:runner:confirmed:)` does.
     @discardableResult public func retry(runner: ActionRunner) -> Task<Void, Never>? {
-        if let store = runner.failedSync, let question = SyncQuestion.scopeSync(in: store.snapshot) {
-            ask(question, in: store.scope, isRetry: true)
+        let restores = runner.failedRestore != nil
+        guard let store = runner.failedSync ?? runner.failedRestore else { return runner.retry() }
+        return decide {
+            guard await store.refreshBeforeReplacing() else {
+                Self.say(SheetCopy.localChangesNotChecked, through: runner)
+                return nil
+            }
+            guard (restores ? runner.failedRestore : runner.failedSync) === store, self.isCurrent(store) else {
+                Self.say(SheetCopy.retryNoLongerApplies, through: runner)
+                return nil
+            }
+            let question =
+                restores ? SyncQuestion.restore(in: store.snapshot) : SyncQuestion.scopeSync(in: store.snapshot)
+            guard let question else { return runner.retry() }
+            self.ask(question, in: store.scope, isRetry: true)
             return nil
         }
-        if let store = runner.failedRestore, let question = SyncQuestion.restore(in: store.snapshot) {
-            ask(question, in: store.scope, isRetry: true)
+    }
+
+    /// The read in front of a Sync or a Retry that is in flight, with the run it starts; nil once it decided.
+    @ObservationIgnored private var deciding: Task<Void, Never>?
+
+    /// Runs `decision` (a read of the scope, then a question or a run) unless one is in flight already, whose task
+    /// is returned instead: a second click during the read starts nothing. The slot is free again once the decision
+    /// is made, before the run it started ends.
+    private func decide(_ decision: @escaping @MainActor () async -> Task<Void, Never>?) -> Task<Void, Never> {
+        if let deciding {
+            return deciding
+        }
+        let task = Task {
+            let run = await decision()
+            self.deciding = nil
+            await run?.value
+        }
+        deciding = task
+        return task
+    }
+
+    /// `store` is still the store of its scope, and the scope still in the sidebar.
+    private func isCurrent(_ store: ScopeStore) -> Bool {
+        hasStore(for: store.scope) && stores[store.scope] === store
+    }
+
+    /// Starts Sync in `store`; while another run is in flight (one started during the read or the question)
+    /// nothing starts and the banner says so, as the Remove alert does.
+    private func startSync(in store: ScopeStore, runner: ActionRunner) -> Task<Void, Never>? {
+        guard !runner.isRunning else {
+            runner.outcome = .banner(SheetRun.refusal(failure: ActionCopy.couldNotSync), id: UUID())
             return nil
         }
-        return runner.retry()
+        return runner.start(.sync, in: store)
+    }
+
+    /// The banner of a run that did not start because the scope could not be read for local changes.
+    nonisolated static func notChecked(failure: String) -> UserMessage {
+        UserMessage(title: failure, reason: SheetCopy.localChangesNotChecked, severity: .neutral)
+    }
+
+    /// A warning toast beside whatever banner is up (`ActionRunner.toast`, which leaves the banner alone): a Retry
+    /// that did not run keeps the failure it was asked about, and its Retry button.
+    private static func say(_ text: String, through runner: ActionRunner) {
+        runner.toast = ToastMessage(text: text, showsDetails: false, tone: .warning)
     }
 
     /// The question last asked and not answered yet, and whether the banner's Retry asked it. Kept apart from
@@ -254,10 +329,12 @@ import SkillcaskDomain
     /// against this, so it runs whichever comes first, and once.
     @ObservationIgnored private var askedSync: (request: Presentation, isRetry: Bool)?
 
-    /// Puts the confirmation up over `scope`, unless a sheet or an alert is up.
+    /// Puts the confirmation up over `scope`, unless a sheet or an alert is up. Asked about another scope than the
+    /// selected one (the Retry of a failed run, whose banner shows in every scope), the question names its scope.
     private func ask(_ question: SyncQuestion, in scope: Scope, isRetry: Bool) {
         guard !isPresenting else { return }
-        let request = Presentation(id: UUID(), sheet: .sync(question), scope: scope)
+        let named = scope == selectedScope ? question : question.asked(in: ShellCopy.name(of: scope))
+        let request = Presentation(id: UUID(), sheet: .sync(named), scope: scope)
         presentation = request
         askedSync = (request, isRetry)
     }
@@ -265,17 +342,30 @@ import SkillcaskDomain
     /// The yes to `question`: closes the confirmation and starts the run in the scope it was asked for, Sync or,
     /// for a question the banner's Retry asked, that Retry (`ActionRunner.retry()`, which also clears the banner).
     /// Nil, and nothing runs, when `question` is not the one last asked, was answered already, or its scope has no
-    /// store any more.
+    /// store any more. Nil too when the run cannot start any more, which the user is told: another run is in flight
+    /// (the banner), or the failed run the Retry was asked about is no longer the last failure, because another
+    /// run ended while the question was open (a toast, `SheetCopy.retryNoLongerApplies`).
+    ///
+    /// The scope is not read again here: the yes answers the list that was shown. An edit made after the read
+    /// behind that list is the window this confirmation leaves open (DESIGN.md, Q15).
     @discardableResult public func confirmSync(_ question: SyncQuestion, runner: ActionRunner) -> Task<Void, Never>? {
         guard let asked = askedSync, asked.request.sheet == .sync(question) else { return nil }
         askedSync = nil
         dismiss(asked.request)
         let scope = asked.request.scope
         guard hasStore(for: scope), let store = store(for: scope) else { return nil }
-        guard asked.isRetry else { return runner.start(.sync, in: store) }
+        guard asked.isRetry else { return startSync(in: store, runner: runner) }
         // Only the failed run that was asked about is run again; anything else would not be what the user confirmed.
-        guard (runner.failedSync ?? runner.failedRestore) === store else { return nil }
+        guard (runner.failedSync ?? runner.failedRestore) === store, question.run == Self.run(failedIn: runner) else {
+            Self.say(SheetCopy.retryNoLongerApplies, through: runner)
+            return nil
+        }
         return runner.retry()
+    }
+
+    /// The question a Retry of the runner's failed run asks: Sync's, or "Reinstall from lock"'s.
+    private static func run(failedIn runner: ActionRunner) -> SyncQuestion.Run {
+        runner.failedRestore != nil ? .restore : .scopeSync
     }
 
     /// The confirmation's Cancel: nothing runs, and a yes that comes after it runs nothing either.

@@ -8,7 +8,8 @@ import Testing
 @testable import SkillcaskUI
 
 /// The detail's Sync and Repair as AppKit draws them, pressed in a window on screen: a click starts the run the
-/// toolbar and the Scope menu start (`ActionRunner.start`), with the same command and the same Activity record; a
+/// toolbar and the Scope menu start (`ActionRunner.start`; Sync through `AppStore.sync`, which reads the scope
+/// again first), with the same command and the same Activity record; a
 /// Sync that would touch more than its skill asks "Sync the whole scope?" and runs only from its yes, and a
 /// question left open is never asked again without a click; a run in flight, in any scope, leaves the click
 /// without effect; a healthy skill has no such button.
@@ -21,23 +22,36 @@ import Testing
         .install(frozen: false), .install(frozen: true), .doctor(fix: true),
     ]
 
-    /// A scope store over `snapshot` and its own fake CLI, scripted for one Sync and one Repair.
+    /// A scope store over `snapshot` and its own fake CLI, scripted for one Sync and one Repair, and, with
+    /// `reading`, for the read of the scope in front of that Sync: `status` answers `reading`, the same scope the
+    /// snapshot shows.
     func scripted(
-        _ snapshot: ScopeSnapshot, selecting skill: SkillEntry.ID?
+        _ snapshot: ScopeSnapshot, selecting skill: SkillEntry.ID?, reading: String? = nil
     ) async -> (store: ScopeStore, client: FakeCLIClient) {
         let client = FakeCLIClient()
         await client.lines(.install(frozen: false), in: scope, ["installed jira-syntax (netresearch/x 4.3.0)"])
         await client.json(.doctor(fix: true), in: scope, ScopeStoreTests.cleanDoctor)
+        if let reading {
+            await client.json(.status, in: scope, reading)
+            await client.json(.audit, in: scope, ScopeStoreTests.emptyAudit)
+            await client.json(.doctor(fix: false), in: scope, DesignFixtures.text("doctor.agents", "json"))
+        }
         let store = ScopeStore(scope: scope, client: client, capabilities: capabilities) { _ in SkillText.parse("") }
         store.preload(snapshot: snapshot, selection: skill, detail: SkillDetail(info: nil))
         return (store, client)
     }
 
     /// The detail of `store`'s selection in a borderless window, on screen without taking focus (an offscreen
-    /// window gets no click). The caller closes the window.
+    /// window gets no click). The app around it lists the store's scope and holds `store` as its store, as the
+    /// window does, so the header's Sync finds it there (`AppStore.sync`). The caller closes the window.
     func host(_ store: ScopeStore, _ runner: ActionRunner) -> (window: NSWindow, view: NSView) {
         _ = NSApplication.shared
-        let app = Boot.fixtures().app
+        let settings = SettingsStore(
+            defaults: UserDefaults(suiteName: "DetailFixHostTests-\(UUID().uuidString)") ?? .standard)
+        settings.remember(project: scope.root)
+        let app = AppStore(settings: settings, client: store.client, capabilities: capabilities)
+        app.stores[store.scope] = store
+        app.selectedScope = store.scope
         let view = NSHostingView(
             rootView: SkillDetailView(store: store).environment(runner).environment(app)
                 .frame(width: Self.size.width, height: Self.size.height))
@@ -170,7 +184,8 @@ import Testing
         skill: String, title: String, action: ActionRunner.Action, command: Invocation.Command
     ) async throws {
         let toolbar = try await toolbarRun(action, DetailFixTests.alone)
-        let (store, client) = await scripted(DetailFixTests.alone, selecting: skill)
+        let alone = DetailFixTests.statusJSON("status.agents", without: ["acme/gone"])
+        let (store, client) = await scripted(DetailFixTests.alone, selecting: skill, reading: alone)
         let runner = ActionRunner(queue: MutationQueue())
         let (window, view) = host(store, runner)
         defer { window.close() }
@@ -188,9 +203,9 @@ import Testing
     /// The header of `skill` in `snapshot` with its Sync pressed. The default is the agents fixture, which holds a
     /// package row that is not in skills.toml, so Sync would rewrite the lock.
     func asked(
-        _ snapshot: ScopeSnapshot = DesignFixtures.agents, _ skill: String = "jira-syntax"
+        _ snapshot: ScopeSnapshot = DesignFixtures.agents, _ skill: String = "jira-syntax", reading: String? = nil
     ) async throws -> (NSWindow, NSView, ActionRunner, FakeCLIClient) {
-        let (store, client) = await scripted(snapshot, selecting: skill)
+        let (store, client) = await scripted(snapshot, selecting: skill, reading: reading)
         let runner = ActionRunner(queue: MutationQueue())
         let (window, view) = host(store, runner)
         try Self.press("Sync", in: window, view)
@@ -265,7 +280,8 @@ import Testing
 
     @Test(.timeLimit(.minutes(1))) func syncAsksBeforeItTouchesMoreThanItsSkill() async throws {
         let toolbar = try await toolbarRun(.sync, DesignFixtures.agents)
-        let (window, view, runner, client) = try await asked()
+        // The yes reads the scope again: it finds what the question showed, so nothing more is asked.
+        let (window, view, runner, client) = try await asked(reading: DetailFixTests.statusJSON("status.agents"))
         defer { window.close() }
         let confirmation = try #require(Self.confirmation(of: window), "the click opened no confirmation")
         #expect(await client.commands.filter(Self.mutations.contains).isEmpty, "nothing runs before the yes")

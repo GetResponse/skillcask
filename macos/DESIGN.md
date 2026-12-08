@@ -332,25 +332,39 @@ them by number; the numbers have gaps.
   in both cases. A question still open when
   the button goes (a refresh shows the skill installed) is dropped, never asked again without a
   click. The list row's hover Update… follows the update rules alone.
-- Sync and Update never replace an edited skill without asking (Q15). Plain `install` and `update`
-  both end by putting back every locked skill of the scope whose folder differs from skills.lock,
-  also in packages an update does not touch, and keep no copy. So while `status` or `audit` names
-  a locked skill changed on disk, the Sync of the whole scope (the toolbar, Scope › Sync, the
-  Health card and its popover, and the Retry of a failed Sync) first asks "Sync and replace edited
-  files?", and Update in the Review Update sheet (one package or Update All, also its Retry) asks
-  "Update and replace edited files?". Both name the skills changed on disk and those not
-  installed, Sync also the packages that need sync; the run starts only from the yes, which is
-  the destructive button, and Cancel changes nothing. A scope with nothing changed on disk is
-  never asked: Sync and Update start as before. Sync's question is pinned to its scope like a
-  sheet and counts as one (no other sheet or alert opens over it); Update's is read from the
-  scope as it is when Update is pressed, not as it was when the sheet opened. Both list the
-  skills as they were when the question was asked: an edit made while it is open is not added to
-  it. The Retry of a failed Sync that was asked about runs as any Retry does (the banner goes
-  when it starts). The Retry of a failed "Reinstall from lock" asks the Security tab's "Reinstall
-  … from the lock?" again when a skill it puts back is changed on disk. Not covered: the
-  skills of a package that needs sync, which `status` prints as one row, so the app cannot know
-  whether one was edited (such a package alone asks nothing in the toolbar; the detail header's
-  Sync asks for it); and Add, Remove and Adopt, whose commands restore the same skills.
+- Sync and Update ask before they replace an edited skill the app can see (Q15). Plain `install`
+  and `update` both end by putting back every locked skill of the scope whose folder differs from
+  skills.lock, also in packages an update does not touch, and keep no copy. The snapshot on
+  screen can be older than an edit (live refresh follows only the selected scope, a debounce and
+  a `status` behind, and a snapshot's age says nothing about edits), so the Sync of the whole
+  scope (the toolbar, Scope › Sync, the Health card and its popover, the detail header, and the
+  Retry of a failed Sync) and Update in the Review Update sheet (one package or Update All, also
+  its Retry) first read the scope again (`status`, `audit`, `doctor`; shown as a refresh, no
+  Activity row). When that read names a locked skill changed on disk, Sync asks "Sync and replace
+  edited files?" and Update asks "Update and replace edited files?". Both name the skills changed
+  on disk and those not installed, Sync also the packages that need sync; the run starts only
+  from the yes, which is the destructive button, and Cancel changes nothing. When the read finds
+  nothing changed on disk, Sync and Update start without a question. When the read fails, nothing
+  runs and the app says that the skills could not be checked for local changes (the banner; in
+  the sheet, its failure banner; for a Retry a toast, so the banner keeps its Retry): running
+  blind could replace exactly the edit the read is for. A second click while the read is in
+  flight starts nothing. Sync's question is pinned to its scope like a sheet and counts as one
+  (no other sheet or alert opens over it); asked about another scope than the one shown (the
+  Retry of a failed run, whose banner shows in every scope) it names that scope first. The detail
+  header's own "Sync the whole scope?" is answered before the read; after its yes the scope's
+  question is asked only when the read finds an edit the header's question did not name. The
+  Retry of a failed Sync that was asked about runs as any Retry does (the banner goes when it
+  starts); when another run ended while its question was open, the yes runs nothing and a toast
+  says so. The Retry of a failed "Reinstall from lock" asks the Security tab's "Reinstall … from
+  the lock?" again when a skill it puts back is changed on disk. What stays open: the question
+  lists the skills as that one read found them, so an edit made after it (while the question is
+  open, or in the moment between the read and the CLI's own comparison) is not seen and is
+  replaced; only the CLI can close this, by refusing to replace a modified skill unless told to.
+  Not covered at all: the skills of a package that needs sync, which `status` prints as one row,
+  so the app cannot know whether one was edited (such a package alone asks nothing in the
+  toolbar; the detail header's Sync asks for it); and Add, Remove and Adopt, whose commands put
+  back the same skills and so replace their edits silently, the same loss, with no question in
+  the app: left for that CLI-side guard.
 - The Add Skill sheet stays open after an add, so several skills can be added in one visit. The
   progress covers the body during the run; then the results are back with the same query, source
   filter and scroll position, the selection and the keyboard on the added row (the field keeps the

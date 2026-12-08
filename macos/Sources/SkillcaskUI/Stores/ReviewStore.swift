@@ -112,6 +112,10 @@ import SkillcaskDomain
     /// (`closeOverwriteQuestion()`) before the yes arrives: the yes is checked against this, so it runs whichever
     /// comes first, and once.
     @ObservationIgnored private var askedOverwrite: SyncQuestion?
+    /// The scope is being read again in front of Update (`requestUpdate`): the Update button waits.
+    public private(set) var isCheckingOverwrite = false
+    /// That read, with the question or the run it ends in; nil once it decided or was cancelled.
+    @ObservationIgnored private var overwriteCheck: Task<Void, Never>?
 
     @ObservationIgnored private var serial = 0
     @ObservationIgnored private var generation = 0
@@ -718,19 +722,45 @@ import SkillcaskDomain
 
     /// The Update button, and the Retry of a failed update: `update` ends by re-placing every locked skill of the
     /// scope whose folder differs from skills.lock, also in packages it does not update (`src/commands.rs`
-    /// `materialize`), and keeps no copy (Q15). So when `store`'s snapshot, as it is now, names a skill changed on
-    /// disk, this asks first (`overwriteQuestion`, `SyncQuestion.update`) and returns nil; `confirmUpdate` starts
-    /// the run. With nothing changed on disk it starts at once, as `update(with:in:runner:onSuccess:)`.
+    /// `materialize`), and keeps no copy (Q15). So `store`'s scope is read again first
+    /// (`ScopeStore.refreshBeforeReplacing()`: the snapshot may be older than an edit), `isCheckingOverwrite`
+    /// meanwhile, and then: a skill is changed on disk, so this asks (`overwriteQuestion`, `SyncQuestion.update`)
+    /// and `confirmUpdate` starts the run; nothing is, so Update starts as `update(with:in:runner:onSuccess:)`; or
+    /// the read failed, so nothing runs and `run` shows why (`SheetCopy.localChangesNotChecked`), since an update
+    /// run blind could replace an edit made since the last snapshot.
+    ///
+    /// Returns the task of the read and of the run it starts, if any; while a read is in flight a second call
+    /// starts nothing and returns that task, so a double click updates once. Nil when there is nothing to update
+    /// or the sheet's run is in flight. `cancelUpdate()` (the sheet closing) stops a read in flight: nothing is
+    /// asked or run after it.
     @discardableResult public func requestUpdate(
         with run: SheetRun, in store: ScopeStore, runner: ActionRunner, onSuccess: @escaping @MainActor () -> Void
     ) -> Task<Void, Never>? {
         guard phase == .loaded, !packages.isEmpty, !run.isRunning else { return nil }
-        if let question = SyncQuestion.update(in: store.snapshot) {
-            overwriteQuestion = question
-            askedOverwrite = question
-            return nil
+        if let overwriteCheck {
+            return overwriteCheck
         }
-        return update(with: run, in: store, runner: runner, onSuccess: onSuccess)
+        isCheckingOverwrite = true
+        let failure = ReviewUpdateCopy.couldNotUpdate(displayName)
+        let task = Task {
+            let read = await store.refreshBeforeReplacing()
+            // Cancelled by `cancelUpdate()`, which cleared the state (and a newer read may own it by now).
+            guard !Task.isCancelled else { return }
+            self.overwriteCheck = nil
+            self.isCheckingOverwrite = false
+            guard read else {
+                run.refuse(AppStore.notChecked(failure: failure))
+                return
+            }
+            if let question = SyncQuestion.update(in: store.snapshot) {
+                self.overwriteQuestion = question
+                self.askedOverwrite = question
+                return
+            }
+            await self.update(with: run, in: store, runner: runner, onSuccess: onSuccess)?.value
+        }
+        overwriteCheck = task
+        return task
     }
 
     /// The yes to `question`: closes it and starts Update. Nil, and nothing runs, when `question` is not the one
@@ -745,8 +775,12 @@ import SkillcaskDomain
         return update(with: run, in: store, runner: runner, onSuccess: onSuccess)
     }
 
-    /// The question's Cancel: nothing runs, and a yes that comes after it runs nothing either.
+    /// The question's Cancel, and the sheet closing: nothing runs, a yes that comes after it runs nothing either,
+    /// and a read still in flight in front of Update is stopped before it asks or runs.
     public func cancelUpdate() {
+        overwriteCheck?.cancel()
+        overwriteCheck = nil
+        isCheckingOverwrite = false
         askedOverwrite = nil
         overwriteQuestion = nil
     }

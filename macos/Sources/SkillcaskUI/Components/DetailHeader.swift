@@ -34,8 +34,9 @@ public struct DetailHeader: View {
     public let onAdopt: () -> Void
     public let onRemove: () -> Void
     public let onReviewChanges: () -> Void
-    /// Starts Sync or Repair for the whole scope: the caller hands the action to `ActionRunner.start`.
-    public let onRun: (ActionRunner.Action) -> Void
+    /// Starts Sync or Repair for the whole scope: the caller hands Repair to `ActionRunner.start` and Sync to
+    /// `AppStore.sync(_:runner:confirmed:)`, with the question the user said yes to, nil when none was asked.
+    public let onRun: (ActionRunner.Action, SyncQuestion?) -> Void
 
     /// The confirmation in front of a Sync that would touch other skills.
     @State private var syncGate = SecurityContent.ReinstallGate()
@@ -46,7 +47,7 @@ public struct DetailHeader: View {
         isBusy: Bool = false, onUpdate: @escaping () -> Void = {},
         onAdopt: @escaping () -> Void = {},
         onRemove: @escaping () -> Void = {}, onReviewChanges: @escaping () -> Void = {},
-        onRun: @escaping (ActionRunner.Action) -> Void = { _ in }
+        onRun: @escaping (ActionRunner.Action, SyncQuestion?) -> Void = { _, _ in }
     ) {
         self.entry = entry
         self.isOffline = isOffline
@@ -267,8 +268,8 @@ public struct DetailHeader: View {
         /// What the button asks before it starts, when Sync would touch more than this skill
         /// (`DetailActions.syncQuestion`); nil for a Sync that starts at once and for Repair.
         let question: SyncQuestion?
-        /// Hands the toolbar's action to `onRun`: at once, or from the confirmation's yes.
-        let start: () -> Void
+        /// Hands the toolbar's action to `onRun`: at once (nil), or from the yes to the question given.
+        let start: (SyncQuestion?) -> Void
     }
 
     /// The fixing button, nil when the primary is none (`DetailActions.resolve`).
@@ -280,7 +281,7 @@ public struct DetailHeader: View {
             title: title, help: DetailCopy.fixHelp(run, resolves: resolves) ?? title,
             isEnabled: DetailActions.canRun(run, snapshot: snapshot, isBusy: isBusy),
             question: run == .sync ? DetailActions.syncQuestion(of: entry, in: snapshot) : nil,
-            start: { onRun(run) })
+            start: { onRun(run, $0) })
     }
 
     /// `fix` as a button, after the project skill's note: the Iris primary, like Update and Adopt. A Sync that
@@ -292,7 +293,7 @@ public struct DetailHeader: View {
                 if fix.question != nil {
                     syncGate.request()
                 } else {
-                    fix.start()
+                    fix.start(nil)
                 }
             } label: {
                 Text(fix.title).fontWeight(.semibold)
@@ -301,7 +302,7 @@ public struct DetailHeader: View {
             .tint(Color.accent)
             .help(fix.help)
             .disabled(!fix.isEnabled)
-            .modifier(SyncConfirmation(gate: $syncGate, question: fix.question, onConfirm: fix.start))
+            .modifier(SyncConfirmation(gate: $syncGate, question: fix.question, onConfirm: { fix.start($0) }))
             .onChange(of: entry.id) { syncGate.cancel() }
         }
     }

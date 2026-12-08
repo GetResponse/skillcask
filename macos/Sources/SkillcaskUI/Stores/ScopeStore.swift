@@ -119,6 +119,8 @@ import SkillcaskDomain
     /// The `generation` of the last refresh whose `status` answered: a snapshot newer than every refresh started
     /// before it.
     @ObservationIgnored private(set) var landedRefresh = 0
+    /// The `generation` of the last refresh whose `audit` answered too (`refreshBeforeReplacing()`).
+    @ObservationIgnored private var landedAudit = 0
     /// The trio is in flight, quiet or not (`isRefreshing` is only the one the list shows).
     @ObservationIgnored private(set) var isReading = false
     /// How many `refreshAfterMutation` are in flight, and when the last one ended: quiet refreshes wait them out.
@@ -233,6 +235,21 @@ import SkillcaskDomain
         await refresh(keeping: nil, recording: .refresh)
     }
 
+    /// The read a run that may replace edited files waits for before it decides whether to ask (Q15): the offline
+    /// trio, now, whatever the snapshot's age. `freshness` only says when the snapshot was read, not that nothing
+    /// was edited since, and live refresh follows the selected scope alone, a debounce and a `status` behind; so no
+    /// snapshot is fresh enough to skip this read. Shown like a refresh the user started (the list fades and says
+    /// "Checking…"), but nobody asked for it, so Activity gets no row.
+    ///
+    /// True when the snapshot is now one whose `status` and `audit` were both read after this call began (`audit`
+    /// alone names some edits). False when either failed, or when a later refresh replaced this one and has not
+    /// landed: the caller then knows nothing about edits made since the last snapshot and must not run.
+    public func refreshBeforeReplacing() async -> Bool {
+        let asked = generation + 1
+        await refresh(keeping: nil, recording: nil)
+        return landedRefresh >= asked && landedAudit >= asked
+    }
+
     /// `refresh()`, with the Repair document `repair` shown in place of `doctor` when this refresh lands, and the
     /// Activity row of `read` (none for a mutation's refresh).
     /// `quiet` (live refresh) leaves `isRefreshing` alone, so the list neither fades nor says "Checking…".
@@ -285,6 +302,7 @@ import SkillcaskDomain
             switch auditResult {
             case .success(let audit):
                 documents.audit = audit
+                landedAudit = mine
             case .failure(let error):
                 if error != .cancelled {
                     failed.append(.audit)
