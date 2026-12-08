@@ -342,7 +342,9 @@ them by number; the numbers have gaps.
   the Review Update sheet (one package or Update All, also its Retry) first read the scope again
   (`status`, `audit`, `doctor`; shown as a refresh, no Activity row of its own, the last Repair's
   result stays in the Health popover). A refresh already in flight does not answer for that
-  read; one that replaces it (⌘R) does, and is waited for. When that read names a locked skill changed on disk, Sync asks "Sync and replace
+  read; one that replaces it (⌘R) does, and is waited for, and when that one is cancelled before
+  it read anything the read runs again. A Repair's result whose own refresh the read replaces is
+  kept as well. When that read names a locked skill changed on disk, Sync asks "Sync and replace
   edited files?" and Update asks "Update and replace edited files?". Both name the skills changed
   on disk and those not installed, Sync also the packages that need sync; the run starts only
   from the yes, which is the destructive button, and Cancel changes nothing. When the read finds
@@ -359,8 +361,9 @@ them by number; the numbers have gaps.
   counts as one (no other sheet or alert opens over it); asked about another scope than the one
   shown (the Retry of a failed run, whose banner shows in every scope, or a Sync whose scope the
   sidebar left during the read) it names that scope first. "Reinstall from lock" is read for
-  after the yes to the tab's own question, and asked about once more only for an edit that
-  question did not name. The detail
+  after the yes to the tab's own question, which names the same skills the read looks at (those
+  `audit` reports and those `status` alone calls changed), and asked about once more only for an
+  edit that question did not name. The detail
   header's own "Sync the whole scope?" is answered before the read; after its yes the scope's
   question is asked only when the read finds an edit the header's question did not name. The
   Retry of a failed Sync that was asked about runs as any Retry does (the banner goes when it
@@ -375,7 +378,8 @@ them by number; the numbers have gaps.
   toolbar; the detail header's Sync asks for it); and Add, Remove and Adopt, whose commands put
   back the same skills and so replace their edits silently, the same loss, with no question in
   the app: left for that CLI-side guard. Also not covered: the read cannot be cancelled (it ends
-  with its commands or their time limit); a question that cannot be asked because the app-update
+  with its commands or their time limit, also when the Review Update sheet is closed meanwhile,
+  after which nothing is asked or run); a question that cannot be asked because the app-update
   or the onboarding sheet came up during the read runs nothing and says so in a toast; and a
   scope whose store went away during the read is dropped without a word, nothing of it being on
   screen.

@@ -37,7 +37,9 @@ struct SidebarView: View {
                         .tag(item.scope)
                         .modifier(Locating(isLocating: !app.isReady))
                         .contextMenu {
+                            // Not while a sheet is pinned to the scope or a run's read is reading it.
                             Button(ShellCopy.removeFromSidebar) { app.removeFromSidebar(item.scope) }
+                                .disabled(!app.canRemoveFromSidebar(item.scope))
                         }
                     }
                 }

@@ -279,6 +279,28 @@ import Testing
         #expect(runner.activity.map(\.headline) == [ActivityCopy.refreshed(ShellCopy.name(of: scope))])
     }
 
+    /// A change reported while a Sync or an Update reads the scope (`refreshBeforeReplacing`) does not replace
+    /// that read: it waits for it and gets one refresh of its own afterwards.
+    @Test(.timeLimit(.minutes(1))) func aChangeDuringTheReadInFrontOfARunFollowsIt() async throws {
+        let gate = Gate()
+        await client.json(.status, in: scope, ScopeStoreTests.status([("pdf", "1.2.0")]), gate: gate)
+        await client.json(.audit, in: scope, ScopeStoreTests.emptyAudit)
+        await client.json(.doctor(fix: false), in: scope, ScopeStoreTests.cleanDoctor)
+        let (app, runner) = app()
+        let store = try #require(app.selectedStore)
+        let read = Task { await store.refreshBeforeReplacing() }
+        await gate.arrived()
+        watcher.emit([reported("skills.lock")])
+        await app.liveRefresh.settled()
+        #expect(await statusRuns() == 1, "the read in flight is not superseded")
+        await scriptTrio()
+        await gate.open()
+        #expect(await read.value, "the read did not answer")
+        await app.liveRefresh.settled()
+        #expect(await statusRuns() == 2, "the change held back got no refresh")
+        #expect(runner.activity.isEmpty, "neither the read nor the live refresh is the user's")
+    }
+
     @Test(.timeLimit(.minutes(1))) func aLiveRefreshIsQuietButCommandRStillFades() async throws {
         let gate = Gate()
         await client.json(.status, in: scope, ScopeStoreTests.status([("pdf", "1.2.0")]), gate: gate)

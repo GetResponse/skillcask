@@ -733,8 +733,9 @@ import SkillcaskDomain
     ///
     /// Returns the task of the read and of the run it starts, if any; while a read is in flight a second call
     /// starts nothing and returns that task, so a double click updates once. Nil when there is nothing to update,
-    /// the sheet's run is in flight, or another run is (then `run` shows `SheetRun.refusal`). `cancelUpdate()` (the sheet closing) stops a read in flight: nothing is
-    /// asked or run after it.
+    /// the sheet's run is in flight, or another run is (then `run` shows `SheetRun.refusal`).
+    /// After `cancelUpdate()` (the sheet closing) nothing is asked or run; the read itself is not cancelled and
+    /// ends as any refresh of the scope does.
     @discardableResult public func requestUpdate(
         with run: SheetRun, in store: ScopeStore, runner: ActionRunner, onSuccess: @escaping @MainActor () -> Void
     ) -> Task<Void, Never>? {
@@ -752,7 +753,10 @@ import SkillcaskDomain
         overwriteReading = (runner, reading)
         isCheckingOverwrite = true
         let task = Task {
-            let read = await store.refreshBeforeReplacing()
+            // In a task of its own, which does not inherit this one's cancellation: `cancelUpdate()` drops the
+            // decision and the hold, but the scope's read ends as any refresh does (it lands, and records the
+            // Activity row of a refresh it replaced).
+            let read = await Task { await store.refreshBeforeReplacing() }.value
             // Cancelled by `cancelUpdate()`, which cleared the state (and a newer read may own it by now).
             guard !Task.isCancelled else { return }
             runner.endReading(reading)
@@ -787,7 +791,8 @@ import SkillcaskDomain
     }
 
     /// The question's Cancel, and the sheet closing: nothing runs, a yes that comes after it runs nothing either,
-    /// and a read still in flight in front of Update is stopped before it asks or runs.
+    /// and a read still in flight in front of Update no longer asks or runs when it ends (the read goes on; the
+    /// runner's hold is released at once).
     public func cancelUpdate() {
         overwriteCheck?.cancel()
         overwriteCheck = nil

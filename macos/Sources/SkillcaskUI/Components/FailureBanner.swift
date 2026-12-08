@@ -42,8 +42,9 @@ public struct FailureBanner: View {
     ///   - onDismiss: Removes the banner; nil hides the button.
     ///   - onRetry: Runs again; shown only for `remedy == .retry`.
     ///   - onSignIn: Opens Settings at the token field; shown only for `remedy == .signIn`.
-    ///   - isRetrying: Retry was pressed and has not started its run yet (the scope is read first): Retry is
-    ///     disabled and a spinner beside it shows the wait, wherever the banner is drawn.
+    ///   - isRetrying: This banner's Retry was pressed and has not started its run yet (the scope is read first,
+    ///     `AppStore.isRetrying`): Retry is disabled and a spinner beside it shows the wait, wherever the banner
+    ///     is drawn. False during any other read or run.
     public init(
         _ message: UserMessage, onDetails: (() -> Void)? = nil, onDismiss: (() -> Void)? = nil,
         onRetry: (() -> Void)? = nil, onSignIn: (() -> Void)? = nil, isRetrying: Bool = false

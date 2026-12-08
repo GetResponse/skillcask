@@ -733,10 +733,17 @@ import Testing
     }
 
     /// The sheet closes while the scope is read (`cancelUpdate`, from its `onDisappear`): nothing is asked and
-    /// nothing runs once the read ends.
+    /// nothing runs once the read ends. The read itself is not cancelled: it lands like any refresh, and the
+    /// refresh it replaced (a ⌘R still in flight) keeps its Activity row.
     @Test(.timeLimit(.minutes(1))) func closingTheSheetDuringTheReadRunsNothing() async throws {
         let store = scopeStore(DesignFixtures.api)
         let review = review(all: false, store: store)
+        var rows: [ActionRunner.ActivityEntry] = []
+        store.recordActivity = { rows.append($0) }
+        let early = Gate()
+        await scriptScope(edited: false, gate: early)
+        let refresh = Task { await store.refresh() }
+        await early.arrived()
         let held = Gate()
         await scriptScope(edited: true, gate: held)
         let runner = ActionRunner(queue: MutationQueue())
@@ -749,6 +756,11 @@ import Testing
         await started?.value
         #expect(review.overwriteQuestion == nil && run.failure == nil && !run.isRunning)
         #expect(await mutations().isEmpty)
+        #expect(SyncQuestion.update(in: store.snapshot) != nil, "the read was cancelled with the sheet")
+        #expect(rows.count == 1, "the refresh the read replaced lost its Activity row")
+        await early.open()
+        await refresh.value
+        #expect(rows.count == 1)
     }
 
     // MARK: - Busy while the scope is read
@@ -1036,5 +1048,155 @@ import Testing
         #expect(yes == nil)
         #expect(runner.toast?.text == SheetCopy.anotherRunInFlight && runner.toast?.tone == .warning)
         #expect(await count(of: Self.sync) == 1)
+    }
+
+    // MARK: - Refreshes around the read
+
+    /// A Repair has ended and its own refresh is still in flight when Sync is clicked (the buttons are enabled
+    /// again by then): the read replaces that refresh and carries the Repair's result on, so the Health popover
+    /// shows it also when the question is cancelled.
+    @Test(.timeLimit(.minutes(1))) func aReadThatReplacesARepairsRefreshKeepsItsResult() async throws {
+        let repaired = #"{"ok":true,"passed":[],"problems":[],"fixed":["links: relinked pdf"],"warnings":[]}"#
+        await client.json(.doctor(fix: true), in: scope, repaired)
+        let held = Gate()
+        await scriptScope(edited: true, gate: held)
+        let app = app()
+        let store = try store(of: app, DesignFixtures.api)
+        let runner = ActionRunner(queue: app.queue)
+        let repair = Task { await runner.repair(in: store) }
+        await held.arrived()
+        #expect(!runner.isRunning, "the Repair's refresh still holds the runner")
+
+        await scriptScope(edited: true)
+        await app.sync(store, runner: runner)?.value
+        #expect(app.syncQuestion != nil)
+        app.cancelSync()
+        let expected = ScopeSnapshot(
+            status: DesignFixtures.decode(StatusDocument.self, json: DetailFixTests.statusJSON("status.api")),
+            audit: nil, doctor: DesignFixtures.decode(DoctorDocument.self, json: repaired), outdated: nil
+        )
+        .doctor
+        #expect(expected != nil && store.snapshot?.doctor == expected, "the Repair's result was lost to the read")
+        await held.open()
+        await repair.value
+        #expect(store.snapshot?.doctor == expected)
+        #expect(await mutations() == [.doctor(fix: true)])
+    }
+
+    /// A refresh replaces the read and is then cancelled (the list's task of a scope that was selected and left
+    /// again): nothing failed, so the read is run again and Sync decides from it.
+    @Test(.timeLimit(.minutes(1))) func aReplacingRefreshThatIsCancelledIsReadAgain() async throws {
+        let (ours, replacing) = (Gate(), Gate())
+        await scriptScope(edited: false, gate: ours)
+        let app = app()
+        let store = try store(of: app, DesignFixtures.api)
+        let runner = ActionRunner(queue: app.queue)
+        let started: Task<Void, Never>? = app.sync(store, runner: runner)
+        await ours.arrived()
+        await scriptScope(edited: false, gate: replacing)
+        let left = Task { await store.refresh() }
+        await replacing.arrived()
+        left.cancel()
+        await scriptScope(edited: true)
+        await ours.open()
+        await replacing.open()
+        await left.value
+        await started?.value
+        #expect(runner.banner == nil && runner.toast == nil, "a cancelled refresh was reported as a failed read")
+        #expect(app.syncQuestion == SyncQuestion.scopeSync(in: Self.edited))
+        #expect(await count(of: .status) == 3, "the read, the refresh that replaced it, the read again")
+        #expect(await mutations().isEmpty)
+        app.cancelSync()
+    }
+
+    /// Two refreshes replace the read, one after the other: Sync waits for the last and decides from that one.
+    @Test(.timeLimit(.minutes(1))) func aChainOfReplacingRefreshesEndsInTheLast() async throws {
+        let (ours, second, third) = (Gate(), Gate(), Gate())
+        await scriptScope(edited: false, gate: ours)
+        let app = app()
+        let store = try store(of: app, DesignFixtures.api)
+        let runner = ActionRunner(queue: app.queue)
+        let started: Task<Void, Never>? = app.sync(store, runner: runner)
+        await ours.arrived()
+        await scriptScope(edited: false, gate: second)
+        let first = Task { await store.refresh() }
+        await second.arrived()
+        await scriptScope(edited: true, gate: third)
+        let last = Task { await store.refresh() }
+        await third.arrived()
+        await ours.open()
+        await second.open()
+        await first.value
+        #expect(app.isDeciding && app.syncQuestion == nil && runner.banner == nil, "decided before the last one")
+        await third.open()
+        await last.value
+        await started?.value
+        #expect(runner.banner == nil && runner.toast == nil)
+        #expect(app.syncQuestion == SyncQuestion.scopeSync(in: Self.edited))
+        #expect(await count(of: .status) == 3)
+        app.cancelSync()
+    }
+
+    /// While a Sync reads its scope, the Review Update sheet's Update is refused as during a run: it reads nothing
+    /// and says that another command is running.
+    @Test(.timeLimit(.minutes(1))) func updateIsRefusedWhileAnotherReadHoldsTheRunner() async throws {
+        let held = Gate()
+        await scriptScope(edited: true, gate: held)
+        let app = app()
+        let store = try store(of: app, DesignFixtures.api)
+        let runner = ActionRunner(queue: app.queue)
+        let started: Task<Void, Never>? = app.sync(store, runner: runner)
+        await held.arrived()
+        let review = review(all: false, store: store)
+        let run = SheetRun()
+        let update: Task<Void, Never>? = review.requestUpdate(with: run, in: store, runner: runner) {}
+        #expect(update == nil && !review.isCheckingOverwrite && review.overwriteQuestion == nil)
+        #expect(run.failure?.title == "Couldn’t update pdf.")
+        #expect(run.failure?.reason == SheetCopy.anotherRunInFlight)
+        #expect(await count(of: .status) == 1, "the refused Update read the scope")
+        await held.open()
+        await started?.value
+        #expect(await mutations().isEmpty)
+        app.cancelSync()
+    }
+
+    /// The Security tab's question and the one asked after the read name the same skills, also one `status` calls
+    /// changed on disk while `audit` does not: the yes to the tab's question is not asked about again.
+    @Test(.timeLimit(.minutes(1))) func theSecurityTabsYesCoversWhatTheReadFinds() async throws {
+        let restore = Invocation.Command.install(frozen: true)
+        // pdf is the tab's skill (`audit` calls it modified); notes is changed on disk for `status` alone.
+        let status =
+            #"{"ok":false,"entries":["#
+            + #"{"package":"acme/pdf","skill":"pdf","version":"1.2.0","state":"ok","ok":true},"#
+            + #"{"package":"acme/notes","skill":"notes","version":"1.0.0","state":"modified","ok":false}],"#
+            + #""policy":{},"repositories":[]}"#
+        let audit =
+            #"{"ok":false,"skills":[{"skill":"pdf","kind":"package","path":".agents/skills/pdf","#
+            + #""package":"acme/pdf","version":"1.2.0","findings":[{"rule":"modified","#
+            + #""path":".agents/skills/pdf","line":null,"message":"modified after skillcask installed it"}],"#
+            + #""commands":[],"network":[],"paths":[],"env":[],"scripts":[]}]}"#
+        let snapshot = ScopeSnapshot(
+            status: DesignFixtures.decode(StatusDocument.self, json: status),
+            audit: DesignFixtures.decode(AuditDocument.self, json: audit), doctor: nil, outdated: nil)
+        #expect(snapshot.lockRestores.map(\.skill) == ["pdf"], "audit names one skill")
+        #expect(Set(snapshot.syncRestores.map(\.skill)) == ["pdf", "notes"], "status adds the other")
+        let content = SecurityContent(entry: DesignFixtures.entry("pdf", in: snapshot), snapshot: snapshot)
+        #expect(content.restores.map(\.skill) == ["pdf", "notes"], "the tab's own skill first, then the others")
+        let confirmed = SyncQuestion(run: .restore, restores: content.restores, resolved: [])
+        let afterTheRead = try #require(SyncQuestion.restore(in: snapshot))
+        #expect(confirmed.covers(afterTheRead))
+        #expect(Set(confirmed.restores) == Set(afterTheRead.restores))
+
+        await client.lines(restore, in: scope, [])
+        await client.json(.status, in: scope, status)
+        await client.json(.audit, in: scope, audit)
+        await client.json(.doctor(fix: false), in: scope, ScopeStoreTests.cleanDoctor)
+        await scriptRefresh()
+        let app = app()
+        let store = try store(of: app, snapshot)
+        let runner = ActionRunner(queue: app.queue)
+        await app.restore(store, runner: runner, confirmed: confirmed)?.value
+        #expect(app.presentation == nil, "the same edit was asked about twice")
+        #expect(await count(of: restore) == 1)
     }
 }

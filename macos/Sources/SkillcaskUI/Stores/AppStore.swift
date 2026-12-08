@@ -195,7 +195,25 @@ import SkillcaskDomain
     /// (`decide(_:in:runner:then:)`). The runner counts that read as a run in flight (`ActionRunner.reading`), so
     /// every button a run disables is disabled; this adds the sheets and alerts (`isPresenting`), the binary
     /// (`canChangeBinary`) and the scope's sidebar row (`canRemoveFromSidebar`).
-    public private(set) var isDeciding = false
+    public var isDeciding: Bool {
+        deciding != nil
+    }
+
+    /// The read in flight in front of a Sync, a "Reinstall from lock" or a Retry, as the views see it: the scope
+    /// it reads, and whether the banner's Retry started it. Observed, unlike `decision`, so the controls it
+    /// disables are drawn disabled.
+    public struct Deciding: Hashable, Sendable {
+        public let scope: Scope
+        public let isRetry: Bool
+    }
+
+    /// Nil while no such read is in flight.
+    public private(set) var deciding: Deciding?
+
+    /// The banner's Retry is reading its scope: the banner shows the wait on that button (`FailureBanner`).
+    public var isRetrying: Bool {
+        deciding?.isRetry == true
+    }
 
     /// The presentation when it is a sheet, for `.sheet(item:)`.
     public var presentedSheet: Presentation? {
@@ -322,7 +340,7 @@ import SkillcaskDomain
         let task: Task<Void, Never>
     }
 
-    /// The decision in flight; nil once the scope was read (`isDeciding` is its observed shadow).
+    /// The decision in flight; nil once the scope was read (`deciding` is its observed shadow).
     @ObservationIgnored private var decision: Decision?
 
     /// Reads `store`'s scope (`ScopeStore.refreshBeforeReplacing()`), then calls `act` with whether the read
@@ -349,12 +367,12 @@ import SkillcaskDomain
             Self.say(SheetCopy.anotherRunInFlight, through: runner)
             return nil
         }
-        isDeciding = true
+        deciding = Deciding(scope: store.scope, isRetry: kind == .retry)
         let task = Task {
             let read = await store.refreshBeforeReplacing()
             runner.endReading(reading)
             self.decision = nil
-            self.isDeciding = false
+            self.deciding = nil
             guard self.isCurrent(store) else { return }
             await act(read)?.value
         }
@@ -973,7 +991,7 @@ import SkillcaskDomain
 
     /// No presentation is pinned to `scope`, and no read in front of a run is reading it.
     public func canRemoveFromSidebar(_ scope: Scope) -> Bool {
-        presentation?.scope != scope && decision?.scope != scope
+        presentation?.scope != scope && deciding?.scope != scope
     }
 
     /// `projects --json -- <root>`: the folders under `root` with a skills.toml, for the Find Projects sheet.

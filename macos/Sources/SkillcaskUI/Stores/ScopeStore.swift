@@ -47,6 +47,11 @@ import SkillcaskDomain
     /// The Activity row the refresh in flight owes (`Read`), nil when it owes none: a read that replaces it
     /// (`refreshBeforeReplacing()`) records the row in its place.
     @ObservationIgnored private var owedRead: Read?
+    /// The Repair document the refresh in flight shows when it lands (`refreshAfterMutation(repair:)`): a read
+    /// that replaces it hands the document on, or the Repair's result would never be stored.
+    @ObservationIgnored private var owedRepair: DoctorDocument?
+    /// The `generation` of the last refresh that ended cancelled, having read nothing.
+    @ObservationIgnored private var cancelledRefresh = 0
     /// Called when a refresh of a project finds no skills.toml in its folder (the CLI's or `GuardedClient`'s
     /// `skills.toml not found`), so `AppStore` checks the sidebar's set-up state again; nil in tests that need none.
     @ObservationIgnored public var onManifestMissing: (@MainActor () -> Void)?
@@ -254,17 +259,33 @@ import SkillcaskDomain
     /// True when the snapshot is now one whose `status` and `audit` were both read after this call began (`audit`
     /// alone names some edits). A refresh already in flight when this is called does not count (it may have read
     /// the files before the edit) and is replaced. A later refresh that replaces this one (⌘R, a mutation's) does
-    /// count: it started after the call, so this waits for the latest refresh to end and judges that one. False
-    /// only when the refresh that ended last did not read `status` and `audit`: the caller then knows nothing
-    /// about edits made since the last snapshot and must not run.
+    /// count: it started after the call, so this waits for the latest refresh to end and judges that one. When
+    /// that one ended cancelled (the list's task of a scope the user selected and left again), nothing failed and
+    /// nothing was read: the read is started again, at most `Self.rereads` times. False only when the refresh
+    /// that ended last did not read `status` and `audit`: the caller then knows nothing about edits made since
+    /// the last snapshot and must not run.
+    ///
+    /// The Repair document kept is the one on screen, or, when a Repair's own refresh is still in flight and is
+    /// replaced here, the one that refresh was about to show.
     public func refreshBeforeReplacing() async -> Bool {
         let asked = generation + 1
-        await refresh(keeping: documents.repair, recording: isReading ? owedRead : nil)
-        while isReading {
-            await withCheckedContinuation { refreshWaiters.append($0) }
+        for _ in 0...Self.rereads {
+            await refresh(
+                keeping: isReading ? owedRepair : documents.repair, recording: isReading ? owedRead : nil)
+            while isReading {
+                await withCheckedContinuation { refreshWaiters.append($0) }
+            }
+            if landedRefresh >= asked, landedAudit >= asked {
+                return true
+            }
+            // Our own task cancelled is not a replaced read: there is nobody left to read for.
+            guard cancelledRefresh == generation, !Task.isCancelled else { return false }
         }
-        return landedRefresh >= asked && landedAudit >= asked
+        return false
     }
+
+    /// How often `refreshBeforeReplacing()` reads again after a refresh that replaced its read was cancelled.
+    static let rereads = 2
 
     /// `refresh()`, with the Repair document `repair` shown in place of `doctor` when this refresh lands, and the
     /// Activity row of `read` (none for a mutation's refresh).
@@ -276,11 +297,13 @@ import SkillcaskDomain
         isReading = true
         isRefreshing = !quiet
         owedRead = read
+        owedRepair = repair
         defer {
             if mine == generation {
                 isReading = false
                 isRefreshing = false
                 owedRead = nil
+                owedRepair = nil
                 let waiters = refreshWaiters
                 refreshWaiters = []
                 for waiter in waiters {
@@ -303,7 +326,12 @@ import SkillcaskDomain
         let ((auditResult, auditTrace), (doctorResult, doctorTrace)) = await (audit, doctor)
         // A read superseded or cancelled (switching scopes cancels the list's `.task(id:)`) is not the user's
         // outcome: only a read that ended is recorded, with the first failure among the three.
-        guard mine == generation, !Task.isCancelled else { return }
+        guard mine == generation, !Task.isCancelled else {
+            if mine == generation {
+                cancelledRefresh = mine
+            }
+            return
+        }
         if let read {
             let failures = [
                 (Self.failure(of: statusResult), statusTrace), (Self.failure(of: auditResult), auditTrace),
@@ -353,6 +381,7 @@ import SkillcaskDomain
             checkedAt = snapshot?.checkedAt
         case .failure(.cancelled):
             documents.repair = nil
+            cancelledRefresh = mine
         case .failure(let error):
             documents.repair = nil
             refreshError = error

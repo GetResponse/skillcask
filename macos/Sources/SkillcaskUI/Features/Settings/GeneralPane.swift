@@ -86,7 +86,8 @@ struct GeneralPane: View {
                     }
                 }
             }
-            if !app.canChangeBinary {
+            // Only a sheet is the user's to close: the read in front of a run ends by itself, so it has no caption.
+            if !app.canChangeBinary, !app.isDeciding {
                 SettingsCaption(SettingsCopy.closeSheetFirst)
             }
             if let chooseFailure {
@@ -111,7 +112,7 @@ struct GeneralPane: View {
             }
             Button(SettingsCopy.clearRecent, action: clearRecent)
                 .controlSize(.small)
-                .disabled(app.projects.isEmpty || app.presentation != nil)
+                .disabled(app.projects.isEmpty || app.presentation != nil || app.isDeciding)
                 .padding(.top, Spacing.xs)
         }
     }

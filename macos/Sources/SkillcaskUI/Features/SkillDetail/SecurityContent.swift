@@ -90,7 +90,9 @@ struct SecurityContent: Hashable {
     /// lock" shows only then.
     let restore: LockRestore?
     /// Every skill the restore puts back: `install --frozen` is scope-wide, so the confirmation names them all.
-    /// This row first, then the snapshot's others in list order; empty when `restore` is nil.
+    /// This row first, then the snapshot's others in list order (`ScopeSnapshot.syncRestores`: what `audit` names
+    /// and what `status` alone does, the same list `SyncQuestion.restore` asks about after the read); empty when
+    /// `restore` is nil.
     let restores: [LockRestore]
 
     /// `snapshot` is the scope's, for the restores of the other skills; nil restores this row alone.
@@ -103,7 +105,7 @@ struct SecurityContent: Hashable {
         self.reach = reach ?? []
         let restore = entry.lockRestore
         self.restore = restore
-        restores = restore.map { own in [own] + (snapshot?.lockRestores ?? []).filter { $0.skill != own.skill } } ?? []
+        restores = restore.map { own in [own] + (snapshot?.syncRestores ?? []).filter { $0.skill != own.skill } } ?? []
         groups = Self.groups(entry.findings, folder: entry.path)
         hasTextFindings = groups.contains { $0.kind.isTextFinding }
         if !entry.findings.isEmpty {
