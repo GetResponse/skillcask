@@ -44,6 +44,8 @@ extension ActionRunner {
             case findings
             /// A non-zero exit without a document.
             case failed(ExitCode)
+            /// Exit 3 or 2 on GitHub's rate limit (`GitHubRateLimit`, D75): not a network failure.
+            case rateLimited
             /// Exit 1 because the project's policy refused the source (AddSkill-States, drawn amber).
             case refused
             /// Cancel terminated the child.
@@ -114,6 +116,9 @@ extension ActionRunner {
             }
             switch error {
             case .failed(let code, _, _, _):
+                if GitHubRateLimit(error) != nil {
+                    return .rateLimited
+                }
                 // The banner's own test for a policy refusal: the one `.problem` it draws amber.
                 return code == .problem && ErrorCopy.message(for: error).severity == .warning ? .refused : .failed(code)
             case .cancelled:

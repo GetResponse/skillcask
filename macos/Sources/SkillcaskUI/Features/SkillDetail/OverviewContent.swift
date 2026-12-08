@@ -10,6 +10,9 @@ struct OverviewContent: Hashable {
     enum Banner: Hashable {
         /// Detail-States "Info unavailable — offline": `info` did not answer, the status-known rows stay.
         case offline
+        /// Invented: `info` met GitHub's rate limit (D75), which exits as a network failure; the rows are the
+        /// offline ones, the strip says when to try again.
+        case rateLimited(GitHubRateLimit)
         /// Detail-States "Abandoned package": `info.abandoned`, with its replacement when it names one.
         case abandoned(replacement: String?)
         /// Detail-States "Dependency": who requires the skill.
@@ -110,7 +113,13 @@ struct OverviewContent: Hashable {
         let offline = entry.package != nil && info == nil && (isOffline || Self.isNetworkFailure(detail?.infoError))
         let state = Self.state(of: entry, info: info, offline: offline)
         self.state = state
-        banners = Self.banners(entry: entry, info: info, snapshot: snapshot, offline: offline)
+        let unavailable: Banner? =
+            switch (offline, Self.rateLimit(detail?.infoError)) {
+            case (false, _): nil
+            case (true, let limit?): .rateLimited(limit)
+            case (true, nil): .offline
+            }
+        banners = Self.banners(entry: entry, info: info, snapshot: snapshot, unavailable: unavailable)
         let rows = Self.fields(for: state)
             .compactMap { field in
                 Self.row(
@@ -141,11 +150,11 @@ struct OverviewContent: Hashable {
     // MARK: - Banners
 
     private static func banners(
-        entry: SkillEntry, info: InfoDocument?, snapshot: ScopeSnapshot?, offline: Bool
+        entry: SkillEntry, info: InfoDocument?, snapshot: ScopeSnapshot?, unavailable: Banner?
     ) -> [Banner] {
         var banners: [Banner] = []
-        if offline {
-            banners.append(.offline)
+        if let unavailable {
+            banners.append(unavailable)
         }
         switch info?.abandoned {
         case nil: break
@@ -260,5 +269,10 @@ struct OverviewContent: Hashable {
 
     private static func isNetworkFailure(_ error: CLIError?) -> Bool {
         if case .failed(.network, _, _, _) = error { true } else { false }
+    }
+
+    /// GitHub's rate limit behind a network exit of `info`: the offline rows, but not the offline strip.
+    private static func rateLimit(_ error: CLIError?) -> GitHubRateLimit? {
+        isNetworkFailure(error) ? GitHubRateLimit(error) : nil
     }
 }

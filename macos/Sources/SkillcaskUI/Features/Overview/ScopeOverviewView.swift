@@ -134,7 +134,7 @@ struct ScopeOverviewView: View {
             }
             // Offline already has the list's strip.
             if let error = store.checkError, store.snapshot != nil, !store.isOffline, isSetUp {
-                PartialRefreshStrip(StripCopy.checkFailed, error: error)
+                PartialRefreshStrip(StripCopy.checkFailure(error), error: error)
             }
         }
         .padding(.top, Self.headerTopPadding)

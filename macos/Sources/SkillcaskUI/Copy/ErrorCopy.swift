@@ -37,6 +37,8 @@ public struct UserMessage: Hashable, Sendable {
     public var isTimeout = false
     /// The CLI exited with its network code: the banner draws the network mark.
     public var isNetwork = false
+    /// GitHub's rate limit (`GitHubRateLimit`), not a network failure: the banner draws the hourglass. Invented.
+    public var isRateLimit = false
 
     public init(
         title: String, reason: String? = nil, action: String? = nil, details: String? = nil,
@@ -102,6 +104,29 @@ public enum ErrorCopy {
     public static let networkAction = "Check your connection and try again."
     /// The integrity action when the CLI gave no hint (Components board).
     public static let integrityAction = "This can mean the source was tampered with."
+    /// Invented (no board shows it): GitHub's rate limit (D75), in place of the CLI's sentence. Exit 3, which
+    /// reads as a network failure, is not one here.
+    public static let rateLimitTitle = "GitHub’s rate limit was reached."
+    /// Invented, with `rateLimitTitle` when no token would lift the limit: `Try again after 16:23.`, `Try again in
+    /// 2 minutes.`, `Try again later.`; Retry is offered, Open Settings is not.
+    public static func rateLimitAction(_ limit: GitHubRateLimit, timeZone: TimeZone = .current) -> String {
+        "Try again \(rateLimitWait(limit, timeZone: timeZone) ?? "later")."
+    }
+    /// Invented, with `rateLimitTitle` when a token would lift it (the request carried none, exit 2).
+    public static func rateLimitSignInAction(_ limit: GitHubRateLimit, timeZone: TimeZone = .current) -> String {
+        "Add a GitHub token in Settings for a far higher limit, or try again "
+            + "\(rateLimitWait(limit, timeZone: timeZone) ?? "later")."
+    }
+    /// When to try again after `limit`: the wait the CLI named first (GitHub asks to honour `Retry-After` before
+    /// the reset), else the reset on the Mac's clock (`after 16:23`); nil when it named neither.
+    public static func rateLimitWait(_ limit: GitHubRateLimit, timeZone: TimeZone = .current) -> String? {
+        switch limit.retryIn {
+        case .seconds(let n): return n == 1 ? "in 1 second" : "in \(n) seconds"
+        case .minutes(let n): return n == 1 ? "in 1 minute" : "in \(n) minutes"
+        case .aMinuteOrLater: return "in a minute or later"
+        case nil: return limit.resetsAt.map { "after \(ActivityCopy.clock($0, timeZone: timeZone))" }
+        }
+    }
     public static let cancelled = "Cancelled."
     /// S13, CLI missing (Onboarding board, short form).
     public static let binaryMissingTitle = "Skillcask needs its command-line tool."
@@ -276,6 +301,10 @@ public enum ErrorCopy {
         let title = sentence(message)
         let hintAction = action(forHint: hint)
         let transcript = details(stderr)
+        // Exit 3 or 2 that names GitHub's rate limit (D75): not offline, and a token helps only with exit 2.
+        if code == .network || code == .signIn, let limit = GitHubRateLimit(message: message) {
+            return rateLimited(limit, tokenHelps: code == .signIn, details: transcript ?? details(message))
+        }
         switch code {
         case .integrity:
             let said = message.localizedCaseInsensitiveContains("nothing was changed")
@@ -297,6 +326,16 @@ public enum ErrorCopy {
         case .file, .other:
             return UserMessage(title: title, action: hintAction, details: transcript)
         }
+    }
+
+    /// GitHub's rate limit in the app's words (the CLI's sentence stays in Details): Open Settings when a token
+    /// would lift it, else Retry; never the network mark.
+    private static func rateLimited(_ limit: GitHubRateLimit, tokenHelps: Bool, details: String?) -> UserMessage {
+        var message = UserMessage(
+            title: rateLimitTitle, action: tokenHelps ? rateLimitSignInAction(limit) : rateLimitAction(limit),
+            details: details, remedy: tokenHelps ? .signIn : .retry)
+        message.isRateLimit = true
+        return message
     }
 
     /// A refusal by the project's policy (AddSkill-States draws it amber: the fix is a conversation, not a repair).

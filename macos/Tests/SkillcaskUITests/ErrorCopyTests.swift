@@ -86,6 +86,70 @@ import Testing
         #expect(ErrorCopy.message(for: .killed(signal: 9)).details == "Signal 9")
     }
 
+    // MARK: - GitHub's rate limit (D75)
+
+    static let secondaryLimit = CLIError.failed(
+        code: .network,
+        message: "https://api.github.com/x: HTTP 403: GitHub API secondary rate limit reached; retry in 2 min",
+        hint: nil,
+        stderr: "error: https://api.github.com/x: HTTP 403: GitHub API secondary rate limit reached; retry in 2 min")
+
+    /// Exit 3 on GitHub's rate limit is not offline: its own sentence, Retry, the hourglass, no Open Settings.
+    @Test(.timeLimit(.minutes(1))) func aRateLimitNoTokenLiftsIsNotANetworkFailure() {
+        let message = ErrorCopy.message(for: Self.secondaryLimit)
+        #expect(message.title == "GitHub’s rate limit was reached.")
+        #expect(message.action == "Try again in 2 minutes.")
+        #expect(message.remedy == .retry && message.isRateLimit && !message.isNetwork)
+        #expect(!FailureBanner.showsSignIn(message) && FailureBanner.showsRetry(message))
+        #expect(FailureBanner.symbol(for: message) == "hourglass")
+        #expect(message.details?.contains("secondary rate limit reached") == true, "the CLI's words stay in Details")
+        let titled = ErrorCopy.message(for: Self.secondaryLimit, title: "Couldn’t check for updates.")
+        #expect(titled.reason == "GitHub’s rate limit was reached." && titled.action == "Try again in 2 minutes.")
+        let network = ErrorCopy.message(for: .failed(code: .network, message: "down", hint: nil, stderr: ""))
+        #expect(network.isNetwork && !network.isRateLimit)
+    }
+
+    /// Exit 2 on a spent quota without a token: a token lifts it, so Open Settings stays.
+    @Test(.timeLimit(.minutes(1))) func aRateLimitATokenLiftsOffersSettings() {
+        let error = CLIError.failed(
+            code: .signIn,
+            message:
+                "https://api.github.com/x: HTTP 403: GitHub API rate limit reached; set GITHUB_TOKEN for a far higher limit",
+            hint: nil, stderr: "")
+        let message = ErrorCopy.message(for: error)
+        #expect(message.title == "GitHub’s rate limit was reached.")
+        #expect(message.action == "Add a GitHub token in Settings for a far higher limit, or try again later.")
+        #expect(message.remedy == .signIn && message.isRateLimit && !message.isNetwork)
+        #expect(message.details?.hasSuffix("for a far higher limit") == true)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theWaitIsTheRetryAfterThenTheResetOnTheMacsClock() {
+        let utc = TimeZone(identifier: "UTC")!
+        let reset = Date(timeIntervalSince1970: 1_796_743_380)
+        #expect(ErrorCopy.rateLimitAction(GitHubRateLimit(resetsAt: reset), timeZone: utc) == "Try again after 15:23.")
+        #expect(
+            ErrorCopy.rateLimitAction(GitHubRateLimit(retryIn: .seconds(30), resetsAt: reset), timeZone: utc)
+                == "Try again in 30 seconds.")
+        #expect(ErrorCopy.rateLimitAction(GitHubRateLimit(retryIn: .minutes(1))) == "Try again in 1 minute.")
+        #expect(
+            ErrorCopy.rateLimitAction(GitHubRateLimit(isSecondary: true, retryIn: .aMinuteOrLater))
+                == "Try again in a minute or later.")
+        #expect(ErrorCopy.rateLimitAction(GitHubRateLimit()) == "Try again later.")
+        #expect(
+            ErrorCopy.rateLimitSignInAction(GitHubRateLimit(resetsAt: reset), timeZone: utc)
+                == "Add a GitHub token in Settings for a far higher limit, or try again after 15:23.")
+        #expect(
+            StripCopy.detailsRateLimited(GitHubRateLimit(resetsAt: reset), timeZone: utc)
+                == "GitHub’s rate limit was reached. Description, license, versions and dependencies will load when "
+                + "you try again after 15:23.")
+        #expect(
+            StripCopy.checkFailure(Self.secondaryLimit)
+                == "GitHub’s rate limit was reached: updates are from the last check.")
+        #expect(
+            StripCopy.checkFailure(.failed(code: .problem, message: "x", hint: nil, stderr: ""))
+                == StripCopy.checkFailed)
+    }
+
     // MARK: - Hints
 
     @Test func hintPassesThroughUnlessTheTableRewordsIt() {

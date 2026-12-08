@@ -1,3 +1,4 @@
+import Foundation
 import SkillcaskCore
 
 /// The words of the one-line message strips (`MessageStrip`): the offline line in the list header (List-States),
@@ -40,6 +41,13 @@ public enum StripCopy {
     public static let refreshFailed = "Couldn’t refresh: this is what the last refresh read."
     /// The same strip when `outdated` failed other than offline (`ScopeStore.checkError`). Invented.
     public static let checkFailed = "Couldn’t check for updates: updates are from the last check."
+    /// The same strip when `outdated` met GitHub's rate limit (D75): not offline, so the list has no strip. Invented.
+    public static let checkRateLimited = "GitHub’s rate limit was reached: updates are from the last check."
+
+    /// The check-failed strip's sentence for `error`.
+    public static func checkFailure(_ error: CLIError) -> String {
+        GitHubRateLimit(error) == nil ? checkFailed : checkRateLimited
+    }
 
     /// The partial-refresh strip's link once its details show. Invented (its other state is `OutcomeCopy.details`).
     public static let hideDetails = "Hide details"
@@ -96,6 +104,13 @@ public enum StripCopy {
     /// `Add acme/lint2…`: the abandoned strip's button; no button without a replacement.
     public static func addReplacement(_ replacement: String) -> String {
         "Add \(replacement)…"
+    }
+
+    /// The Overview tab's info strip when `info` met GitHub's rate limit (D75) instead of the network; its button
+    /// is `OutcomeCopy.retry`. Invented: `… will load when you try again after 16:23.`
+    public static func detailsRateLimited(_ limit: GitHubRateLimit, timeZone: TimeZone = .current) -> String {
+        "GitHub’s rate limit was reached. Description, license, versions and dependencies will load when you try "
+            + "again \(ErrorCopy.rateLimitWait(limit, timeZone: timeZone) ?? "later")."
     }
 
     /// The Overview tab's info strip while offline; its button is `OutcomeCopy.retry`.

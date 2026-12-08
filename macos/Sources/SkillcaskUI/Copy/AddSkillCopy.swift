@@ -274,6 +274,7 @@ public enum AddSkillCopy {
                 severity: .warning, remedy: .retry)
         message.isNetwork = cause?.isNetwork ?? false
         message.isTimeout = cause?.isTimeout ?? false
+        message.isRateLimit = cause?.isRateLimit ?? false
         return message
     }
     /// Invented: in the refusal's place while the skills.toml entries of selected GitHub results are read.

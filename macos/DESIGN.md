@@ -203,12 +203,12 @@ Code comments cite these by number.
   once no batch wants it, so the next read starts at once. An entry is read again when a snapshot
   names a new one or shows skills.toml changed, also when that happens while its read is in flight
   (the answer is dropped). A failed read is refused as not read, with Retry, which reads only the
-  entries whose read failed; its symbol follows the failure (the network's, the time limit's, else
-  the warning's triangle). An entry not read yet, while a reload of the results hides the batch's
-  sources, keeps Add waiting and is not called a failure. A custom repository's result of a named
-  package is refused (`--repository` may move it) unless this sheet added it from that repository,
-  and this sheet's own adds count with the kind of source they came from (a registry name without
-  `--repository` keeps the entry's).
+  entries whose read failed; its symbol follows the failure (the network's, the time limit's,
+  GitHub's rate limit's, else the warning's triangle). An entry not read yet, while a reload of the
+  results hides the batch's sources, keeps Add waiting and is not called a failure. A custom
+  repository's result of a named package is refused (`--repository` may move it) unless this sheet
+  added it from that repository, and this sheet's own adds count with the kind of source they came
+  from (a registry name without `--repository` keeps the entry's).
   Each spec counts as one add; once a refresh started after the add lands, a result counts the
   skills of its package (not its package rows) that the package did not have before the add nor got
   from an earlier add of the sheet; one that named no skill counts all such skills, one that named a
@@ -306,6 +306,15 @@ them by number; the numbers have gaps.
   sheet. The outcome is a toast at the bottom of the list column; a failure is a banner with the
   CLI's hint. Exit 4 (integrity) has its own variant and is never retried automatically. The text
   of a banner or message strip is selectable, so it can be copied; its buttons and links are not.
+- A failure's kind follows the exit code: exit 2 offers Open Settings (a token), exit 3 is a
+  network failure with Retry and the crossed wifi, and an `outdated` that exits 3 makes the scope
+  offline (the list's Offline strip, Updates dimmed) until a check answers. GitHub's rate limit is
+  told apart by the CLI's wording (`GitHubRateLimit`; the CLI prints no kind for it, D75): "GitHub’s
+  rate limit was reached." with when to try again (the wait the CLI names, else the reset on the
+  Mac's clock), the hourglass, and "rate limited" in Activity. Exit 3 there (no token lifts it)
+  offers Retry, never Open Settings, and is never Offline: a check names it in the Overview header
+  and leaves the scope online, and a skill's details say it in place of the offline strip. Exit 2
+  there (no token was sent) keeps Open Settings and says a token lifts the limit.
 - Activity (⌥⌘L) is a drawer in the list column with one row per run this session: title, command,
   exit word, duration and the full transcript. It opens by itself only from a failure's Details.
 - The skill detail's primary action is what fixes the skill (no board draws it); the first of

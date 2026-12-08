@@ -256,6 +256,18 @@ import Testing
         #expect(run.map { ActivityCopy.word(for: $0.ending) } == "network error")
     }
 
+    @Test(.timeLimit(.minutes(1))) func aRateLimitIsNotCalledANetworkError() async {
+        await client.script(.status, in: scope, .error(ErrorCopyTests.secondaryLimit))
+        await client.json(.audit, in: scope, ScopeStoreTests.emptyAudit)
+        await client.json(.doctor(fix: false), in: scope, ScopeStoreTests.cleanDoctor)
+        let runner = ActionRunner(queue: MutationQueue())
+        await recordingStore(into: runner).refresh()
+        let run = runner.activity.first
+        #expect(run?.ending == .rateLimited)
+        #expect(run.map { ActivityCopy.word(for: $0.ending) } == "rate limited")
+        #expect(run.map { ActivityCopy.severity(for: $0.ending) } == .error)
+    }
+
     @Test(.timeLimit(.minutes(1))) func switchingScopesMidReadRecordsNothing() async {
         let gate = Gate()
         await client.json(.status, in: scope, ScopeStoreTests.status([("pdf", "1.4.0")]), gate: gate)

@@ -84,7 +84,7 @@ import SkillcaskDomain
     /// Why the last `outdated` failed. Cleared by one that answers.
     public private(set) var checkError: CLIError?
     /// The last `outdated` failed on the network: the list stays offline through local refreshes until a check
-    /// answers.
+    /// answers, or fails on GitHub's rate limit, which shows the network is back.
     private var checkFailedOffline = false
     /// The last refresh read `status` but `audit` or `doctor` failed: the findings or Health on screen are the
     /// previous ones (or missing on a first load), and the Overview header says so. Cleared by a refresh in which
@@ -376,10 +376,13 @@ import SkillcaskDomain
         case .failure(let error):
             checkError = error
             if case .failed(.network, _, _, _) = error {
-                checkFailedOffline = true
+                // GitHub's rate limit (D75) exits 3 too, but GitHub answered: the Overview header names it instead.
+                checkFailedOffline = GitHubRateLimit(error) == nil
             }
             if snapshot != nil, checkFailedOffline {
                 presentation = .offline
+            } else if snapshot != nil, presentation == .offline {
+                presentation = .ready
             } else if snapshot == nil {
                 presentation = Presentation.forFailedLoad(error)
             }

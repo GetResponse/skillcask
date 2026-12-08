@@ -80,6 +80,8 @@ public struct MessageStrip: View {
     public nonisolated static let abandonedSymbol = "archivebox"
     /// The hourglass of the Versions cooldown callout.
     public nonisolated static let cooldownSymbol = "hourglass"
+    /// The hourglass of GitHub's rate limit (D75), as the failure banner draws it.
+    nonisolated static let rateLimitSymbol = FailureBanner.rateLimitSymbol
     /// The crossed-out tag of the Versions-States tag-moved callout.
     public nonisolated static let tagMovedSymbol = "tag.slash"
 

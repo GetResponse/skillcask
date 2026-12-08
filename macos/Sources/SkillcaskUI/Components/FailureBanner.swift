@@ -4,9 +4,10 @@ import SwiftUI
 
 /// The failure banner of a run (S11; Running, Components and AddSkill-States boards): a status-tinted callout
 /// with a 16 pt symbol, the bold title, the reason and the action as 12 pt sentences, then the buttons the
-/// failure allows: Open Settings (sign-in), Retry (a network failure, a time limit, or a read to try again),
-/// Details, and Dismiss at the trailing end. The integrity variant adds the red border and "Not retried
-/// automatically" and never offers Retry. The caller places it at the top of the list column or inside a sheet.
+/// failure allows: Open Settings (sign-in), Retry (a network failure, a time limit, GitHub's rate limit, or a read
+/// to try again), Details, and Dismiss at the trailing end. The integrity variant adds the red border and "Not
+/// retried automatically" and never offers Retry. The caller places it at the top of the list column or inside a
+/// sheet.
 ///
 /// Two layouts, decided by `layout(for:hasRetry:hasDetails:)`: the Running board stacks title, body and an
 /// action row (sign-in, integrity, anything with Details); AddSkill-States draws a failure with Retry on one
@@ -27,6 +28,8 @@ public struct FailureBanner: View {
     nonisolated static let networkSymbol = "wifi.slash"
     /// A read the app stopped at its time limit. Invented (no board draws it).
     nonisolated static let timeoutSymbol = "clock.badge.exclamationmark"
+    /// GitHub's rate limit: waiting is the remedy. Invented (no board draws it).
+    nonisolated static let rateLimitSymbol = "hourglass"
     nonisolated static let infoSymbol = "info.circle"
 
     private let message: UserMessage
@@ -52,12 +55,13 @@ public struct FailureBanner: View {
         self.onSignIn = onSignIn
     }
 
-    /// The symbol a message draws by its cause: the shield for integrity, the clock for a time limit, the crossed
-    /// wifi for a network failure; otherwise by severity: the cross for an error, the triangle for a warning, the
-    /// circle for anything quieter.
+    /// The symbol a message draws by its cause: the shield for integrity, the clock for a time limit, the hourglass
+    /// for GitHub's rate limit, the crossed wifi for a network failure; otherwise by severity: the cross for an
+    /// error, the triangle for a warning, the circle for anything quieter.
     nonisolated static func symbol(for message: UserMessage) -> String {
         if message.isIntegrity { return integritySymbol }
         if message.isTimeout { return timeoutSymbol }
+        if message.isRateLimit { return rateLimitSymbol }
         if message.isNetwork { return networkSymbol }
         switch message.severity {
         case .error: return errorSymbol
