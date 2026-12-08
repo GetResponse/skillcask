@@ -20,7 +20,12 @@ swift format lint --strict --recursive --parallel Sources Tests Package.swift
 log=$(mktemp -t skillcask-test)
 trap 'rm -f "$log"' EXIT
 swift build -Xswiftc -warnings-as-errors 2>&1 | tee "$log"
-swift test -Xswiftc -warnings-as-errors "$@" 2>&1 | tee -a "$log"
+# One test at a time. A test's time limit counts from its start, waits for the main actor included, and the suites
+# that host windows hold the main actor in synchronous run-loop turns, layout and text recognition for most of a
+# parallel run: a test that needs hundreds of main-actor turns then ends only when they do, so on a slow machine
+# tests that take milliseconds exceeded their minute. Run in turn, the limit measures the test alone and still
+# catches a hang. `--parallel` after the script's name restores the default.
+swift test --no-parallel -Xswiftc -warnings-as-errors "$@" 2>&1 | tee -a "$log"
 warnings=$(sed $'s/\e\\[[0-9;]*m//g' "$log" | grep -cE ':[0-9]+:[0-9]+: warning:' || true)
 if [ "$warnings" -gt 0 ]; then
     echo "test.sh: $warnings compiler warning(s) above; the gate allows none." >&2

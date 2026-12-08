@@ -33,7 +33,8 @@ pub struct Ctx {
     pub read_only: bool,
     /// `add --adopt`: replace an unmanaged global skill of the same name (D38).
     pub adopt: bool,
-    http: OnceCell<Http>,
+    /// One per run: it holds the HTTP client and what the registries answered.
+    registry: OnceCell<Registry>,
 }
 
 /// A downloaded, verified and unpacked dist, kept so `add`/`update` do not download twice.
@@ -74,15 +75,19 @@ impl Fetched {
 
 impl Ctx {
     pub fn new(s: Scope, verbose: bool, limits: Limits, interactive: bool) -> Ctx {
-        Ctx { s, verbose, limits, interactive, read_only: false, adopt: false, http: OnceCell::new() }
+        Ctx { s, verbose, limits, interactive, read_only: false, adopt: false, registry: OnceCell::new() }
+    }
+
+    fn registry(&self) -> Result<&Registry> {
+        if let Some(r) = self.registry.get() {
+            return Ok(r);
+        }
+        let h = Http::new(&self.s.config, self.verbose)?;
+        Ok(self.registry.get_or_init(|| Registry::new(h)))
     }
 
     fn http(&self) -> Result<&Http> {
-        if let Some(h) = self.http.get() {
-            return Ok(h);
-        }
-        let h = Http::new(&self.s.config, self.verbose)?;
-        Ok(self.http.get_or_init(|| h))
+        Ok(self.registry()?.http())
     }
 
     fn manifest_or_default(&self) -> Result<Manifest> {
@@ -151,7 +156,7 @@ impl Ctx {
             let c = github::resolve(self.http()?, req, m.min_release_age(&repo), Timestamp::now())?;
             return Ok((repo, c));
         }
-        let (repo, cands) = find(&Registry::new(self.http()?), m, req, locked)?;
+        let (repo, cands) = find(self.registry()?, m, req, locked)?;
         let c = registry::select(&cands, &req.name, &req.constraint, m.min_release_age(&repo), Timestamp::now())?;
         Ok((repo, c))
     }
@@ -164,7 +169,7 @@ impl Ctx {
             let r = SkillReq { constraint: v.to_string(), github: Some(mode), ..req.clone() };
             return Ok((github::repository_of(req), github::resolve(self.http()?, &r, SignedDuration::ZERO, Timestamp::now())?));
         }
-        let (repo, cands) = find(&Registry::new(self.http()?), m, req, locked)?;
+        let (repo, cands) = find(self.registry()?, m, req, locked)?;
         let c = registry::select(&cands, &req.name, v, SignedDuration::ZERO, Timestamp::now())?;
         Ok((repo, c))
     }
@@ -252,8 +257,7 @@ impl Ctx {
             }
             None => {
                 let Some(repo) = locked_repository(m, req, Some(p)).filter(|_| fits()) else { return Ok(None) };
-                let found =
-                    Registry::new(self.http()?).versions(repo, &req.name)?.and_then(|cs| cs.into_iter().find(|c| c.version == p.version));
+                let found = self.registry()?.versions(repo, &req.name)?.and_then(|cs| cs.into_iter().find(|c| c.version == p.version));
                 let Some(c) = found else { return Ok(None) };
                 Candidate { dist: p.dist.clone(), time: p.released, dist_shasum: None, ..c }
             }
@@ -1554,7 +1558,7 @@ fn plan_add(ctx: &Ctx, m: &Manifest, spec: &str, repository: Option<String>) -> 
 
     let lock = Lock::load(&ctx.s.config)?;
     let probe = SkillReq { name: name.clone(), repository: repository.clone(), ..Default::default() };
-    let (repo, cands) = find(&Registry::new(ctx.http()?), m, &probe, lock.get(&name)).map_err(|e| {
+    let (repo, cands) = find(ctx.registry()?, m, &probe, lock.get(&name)).map_err(|e| {
         // A name that is not in any registry may be a GitHub repository; its form says nothing more.
         // Not for an entry of skills.toml: the hinted command would turn it into a GitHub one.
         let missing = repository.is_none()
@@ -1974,7 +1978,7 @@ pub fn outdated(ctx: &Ctx, strict: bool, json: bool) -> Result<()> {
     let lock = Lock::load(&ctx.s.config)?;
     // Only --strict needs what `update` resolves, and fails as `update` would on a conflict.
     let w = if strict { deps::wanted(&m, &lock)?.reqs } else { Vec::new() };
-    let reg = Registry::new(ctx.http()?);
+    let reg = ctx.registry()?;
     let now = Timestamp::now();
     /// Release times of a row's versions, and when a `within` still in its cooldown becomes eligible.
     #[derive(Default)]
@@ -2016,7 +2020,7 @@ pub fn outdated(ctx: &Ctx, strict: bool, json: bool) -> Result<()> {
             }
             continue;
         }
-        let (repo, cands) = find(&reg, &m, req, p)?;
+        let (repo, cands) = find(reg, &m, req, p)?;
         let age = m.min_release_age(&repo);
         if let Some(p) = p.filter(|_| strict)
             && let Ok(c) = registry::select(&cands, &req.name, &eff.constraint, age, now)
@@ -2550,8 +2554,7 @@ struct AdvisoryCheck {
 }
 
 fn advisory_findings(ctx: &Ctx, m: &Manifest, lock: &Lock) -> Result<AdvisoryCheck> {
-    let http = ctx.http()?;
-    let reg = Registry::new(http);
+    let (http, reg) = (ctx.http()?, ctx.registry()?);
     let repos = m.allowed_repositories();
     let github_repos = format!("{}/repos/", github::api());
     let mut out = AdvisoryCheck::default();
@@ -2678,7 +2681,7 @@ pub fn search(ctx: &Ctx, query: Option<&str>, json: bool, skills_sh: Option<bool
             setting = Some(on);
         }
     }
-    let results = Registry::new(ctx.http()?).search(&m.allowed_repositories(), query, &m.policy.deny_packages)?;
+    let results = ctx.registry()?.search(&m.allowed_repositories(), query, &m.policy.deny_packages)?;
     let mut found = Vec::new();
     if skills_sh.or(setting).unwrap_or(false) {
         if !m.github_allowed() {
@@ -2921,7 +2924,7 @@ pub fn info(ctx: &Ctx, target: &str, json: bool) -> Result<()> {
         (repo, c, versions, released.into_iter().collect(), None)
     } else {
         let probe = existing.cloned().unwrap_or_else(|| SkillReq { name: name.clone(), ..Default::default() });
-        let (repo, cands) = find(&Registry::new(ctx.http()?), &m, &probe, locked)?;
+        let (repo, cands) = find(ctx.registry()?, &m, &probe, locked)?;
         let now = Timestamp::now();
         let c = match (at, locked) {
             (Some(a), _) => registry::select(&cands, &name, a, SignedDuration::ZERO, now)?,

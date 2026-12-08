@@ -1432,3 +1432,20 @@ fn global_adopt_puts_the_copy_back_when_add_fails() {
     assert!(out.contains("github-requires = true"), "{out}");
     assert_eq!(std::fs::read_to_string(h.join(".agents/skills/two/SKILL.md")).unwrap(), "old");
 }
+
+#[test]
+fn a_run_reads_a_registry_root_once() {
+    let s = Server::start();
+    s.simple("acme/one", "1.0.0", "one");
+    s.simple("acme/two", "1.0.0", "two");
+    let p = Project::new(&s);
+    p.manifest(&s, "");
+    let roots = |from: usize| s.log()[from..].iter().filter(|l| l.starts_with("/packages.json")).count();
+    p.ok(&["add", "acme/one", "acme/two"]);
+    assert_eq!(roots(0), 1, "add: {:?}", s.log());
+    for command in [&["update"][..], &["info", "acme/one"], &["outdated"]] {
+        let before = s.log().len();
+        p.ok(command);
+        assert_eq!(roots(before), 1, "{command:?}: {:?}", &s.log()[before..]);
+    }
+}
