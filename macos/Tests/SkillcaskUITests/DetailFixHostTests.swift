@@ -10,8 +10,8 @@ import Testing
 /// The detail's Sync and Repair as AppKit draws them, pressed in a window on screen: a click starts the run the
 /// toolbar and the Scope menu start (`ActionRunner.start`; Sync through `AppStore.sync`, which reads the scope
 /// again first), with the same command and the same Activity record; a
-/// Sync that would touch more than its skill asks "Sync the whole scope?" and runs only from its yes, and a
-/// question left open is never asked again without a click; a run in flight, in any scope, leaves the click
+/// Sync that would touch more than its skill asks "Sync the whole scope?" once, after that read, in the window's
+/// own dialog (`SyncQuestionHost`), and runs only from its yes; a run in flight, in any scope, leaves the click
 /// without effect; a healthy skill has no such button.
 @Suite(.serialized) @MainActor struct DetailFixHostTests {
     let scope = Scope.project(URL(fileURLWithPath: "/tmp/detail-fix"))
@@ -23,17 +23,18 @@ import Testing
     ]
 
     /// A scope store over `snapshot` and its own fake CLI, scripted for one Sync and one Repair, and, with
-    /// `reading`, for the read of the scope in front of that Sync: `status` answers `reading`, the same scope the
-    /// snapshot shows.
+    /// `reading`, for the read of the scope in front of that Sync: `status` answers `reading` and `audit` answers
+    /// `audit`, the same scope the snapshot shows.
     func scripted(
-        _ snapshot: ScopeSnapshot, selecting skill: SkillEntry.ID?, reading: String? = nil
+        _ snapshot: ScopeSnapshot, selecting skill: SkillEntry.ID?, reading: String? = nil,
+        audit: String = ScopeStoreTests.emptyAudit
     ) async -> (store: ScopeStore, client: FakeCLIClient) {
         let client = FakeCLIClient()
         await client.lines(.install(frozen: false), in: scope, ["installed jira-syntax (netresearch/x 4.3.0)"])
         await client.json(.doctor(fix: true), in: scope, ScopeStoreTests.cleanDoctor)
         if let reading {
             await client.json(.status, in: scope, reading)
-            await client.json(.audit, in: scope, ScopeStoreTests.emptyAudit)
+            await client.json(.audit, in: scope, audit)
             await client.json(.doctor(fix: false), in: scope, DesignFixtures.text("doctor.agents", "json"))
         }
         let store = ScopeStore(scope: scope, client: client, capabilities: capabilities) { _ in SkillText.parse("") }
@@ -43,12 +44,15 @@ import Testing
 
     /// The detail of `store`'s selection in a borderless window, on screen without taking focus (an offscreen
     /// window gets no click). The app around it lists the store's scope and holds `store` as its store, as the
-    /// window does, so the header's Sync finds it there (`AppStore.sync`). The caller closes the window.
+    /// window does, so the header's Sync finds it there (`AppStore.sync`), and the window's own dialog for Sync's
+    /// question is around the detail (`SyncQuestionHost`). The caller closes the window.
     func host(_ store: ScopeStore, _ runner: ActionRunner) -> (window: NSWindow, view: NSView) {
         _ = NSApplication.shared
         let app = app(around: store)
         let view = NSHostingView(
-            rootView: SkillDetailView(store: store).environment(runner).environment(app)
+            rootView: SkillDetailView(store: store)
+                .modifier(SyncQuestionHost(app: app, runner: runner))
+                .environment(runner).environment(app)
                 .frame(width: Self.size.width, height: Self.size.height))
         view.frame = NSRect(origin: .zero, size: Self.size)
         let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -206,16 +210,21 @@ import Testing
 
     // MARK: - A click asks
 
-    /// The header of `skill` in `snapshot` with its Sync pressed. The default is the agents fixture, which holds a
-    /// package row that is not in skills.toml, so Sync would rewrite the lock.
+    /// The header of `skill` in `snapshot` with its Sync pressed, and the scope read: `status` answered `reading`
+    /// and `audit` answered `audit`. The default is the agents fixture, which holds a package row that is not in
+    /// skills.toml, so Sync would rewrite the lock.
     func asked(
-        _ snapshot: ScopeSnapshot = DesignFixtures.agents, _ skill: String = "jira-syntax", reading: String? = nil
+        _ snapshot: ScopeSnapshot = DesignFixtures.agents, _ skill: String = "jira-syntax",
+        reading: String = DetailFixTests.statusJSON("status.agents"), audit: String = ScopeStoreTests.emptyAudit
     ) async throws -> (NSWindow, NSView, ActionRunner, FakeCLIClient) {
-        let (store, client) = await scripted(snapshot, selecting: skill, reading: reading)
+        let (store, client) = await scripted(snapshot, selecting: skill, reading: reading, audit: audit)
         let runner = ActionRunner(queue: MutationQueue())
         let (window, view) = host(store, runner)
         try Self.press("Sync", in: window, view)
-        await Self.idle(window, view)
+        // The read and the dialog's presentation take some turns.
+        for _ in 0..<100 where window.attachedSheet == nil {
+            await Self.idle(window, view)
+        }
         return (window, view, runner, client)
     }
 
@@ -225,14 +234,28 @@ import Testing
     /// package that needs sync.
     @Test(.timeLimit(.minutes(1)), arguments: ["restore only", "edits replaced", "re-resolve only", "both"])
     func theQuestionSaysWhatSyncTouches(_ name: String) async throws {
+        let api = DesignFixtures.text("audit.api", "json")
         let cases = [
-            "restore only": (DesignFixtures.api, "sql-review", DetailFixTests.restoreOnlyMessage, false),
-            "edits replaced": (DetailFixTests.edited, "sql-review", DetailFixTests.editedMessage, true),
-            "re-resolve only": (DesignFixtures.agents, "jira-syntax", DetailFixTests.resolveOnlyMessage, true),
-            "both": (DetailFixTests.both, "sql-review", DetailFixTests.bothMessage, true),
+            "restore only": (
+                DesignFixtures.api, "sql-review", DetailFixTests.restoreOnlyMessage, false,
+                DetailFixTests.statusJSON("status.api"), api
+            ),
+            "edits replaced": (
+                DetailFixTests.edited, "sql-review", DetailFixTests.editedMessage, true,
+                DetailFixTests.statusJSON("status.api", states: ["commit-message": "modified"]), api
+            ),
+            "re-resolve only": (
+                DesignFixtures.agents, "jira-syntax", DetailFixTests.resolveOnlyMessage, true,
+                DetailFixTests.statusJSON("status.agents"), ScopeStoreTests.emptyAudit
+            ),
+            "both": (
+                DetailFixTests.both, "sql-review", DetailFixTests.bothMessage, true,
+                DetailFixTests.statusJSON(
+                    "status.api", drifted: ["commit-message": "constraint changed from ^3.0 to ^3.1"]), api
+            ),
         ]
-        let (snapshot, skill, message, destructive) = try #require(cases[name])
-        let (window, _, runner, client) = try await asked(snapshot, skill)
+        let (snapshot, skill, message, destructive, reading, audit) = try #require(cases[name])
+        let (window, _, runner, client) = try await asked(snapshot, skill, reading: reading, audit: audit)
         defer { window.close() }
         let confirmation = try #require(Self.confirmation(of: window), "the click opened no confirmation")
         #expect(confirmation.texts.contains("Sync the whole scope?"), "\(confirmation.texts)")
@@ -246,50 +269,10 @@ import Testing
         #expect(runner.activity.isEmpty && !runner.isRunning)
     }
 
-    /// A question left open when its button goes (a refresh shows the skill installed) or stops asking (nothing
-    /// else is left to touch) is dropped: the Sync that comes back asks only after a click, and nothing ran.
-    @Test(.timeLimit(.minutes(1)), arguments: ["the button goes", "the button stops asking"])
-    func aQuestionLeftOpenIsNotAskedAgainWithoutAClick(_ name: String) async throws {
-        let between = name == "the button goes" ? DetailFixTests.installed : DetailFixTests.alone
-        let (store, client) = await scripted(DesignFixtures.agents, selecting: "jira-syntax")
-        let runner = ActionRunner(queue: MutationQueue())
-        let (window, view) = host(store, runner)
-        defer { window.close() }
-        let app = app(around: store)
-        func question() throws -> SyncQuestion? {
-            let entry = try #require(store.selectedEntry)
-            let header = SkillDetailView.header(
-                for: entry, store: store, runner: runner, tab: .constant(.overview), app: app
-            ) { _ in }
-            return header.fix?.question
-        }
-        try Self.press("Sync", in: window, view)
-        await Self.idle(window, view)
-        #expect(Self.confirmation(of: window) != nil, "the click opened no confirmation")
-
-        store.preload(snapshot: between, selection: "jira-syntax", detail: SkillDetail(info: nil))
-        await Self.idle(window, view)
-        #expect(try question() == nil, "this refresh leaves nothing to ask")
-        #expect(window.attachedSheet == nil, "the question outlived its button")
-
-        store.preload(snapshot: DesignFixtures.agents, selection: "jira-syntax", detail: SkillDetail(info: nil))
-        await Self.idle(window, view)
-        #expect(try question() != nil, "Sync is back and would ask")
-        #expect(window.attachedSheet == nil, "the question came back without a click")
-        #expect(await client.commands.filter(Self.mutations.contains).isEmpty)
-        #expect(runner.activity.isEmpty && !runner.isRunning)
-
-        // A click still asks.
-        try Self.press("Sync", in: window, view)
-        await Self.idle(window, view)
-        #expect(Self.confirmation(of: window) != nil, "the click opened no confirmation")
-        #expect(await client.commands.filter(Self.mutations.contains).isEmpty)
-    }
-
     @Test(.timeLimit(.minutes(1))) func syncAsksBeforeItTouchesMoreThanItsSkill() async throws {
         let toolbar = try await toolbarRun(.sync, DesignFixtures.agents)
-        // The yes reads the scope again: it finds what the question showed, so nothing more is asked.
-        let (window, view, runner, client) = try await asked(reading: DetailFixTests.statusJSON("status.agents"))
+        // The click reads the scope, then asks once; the yes runs.
+        let (window, view, runner, client) = try await asked()
         defer { window.close() }
         let confirmation = try #require(Self.confirmation(of: window), "the click opened no confirmation")
         #expect(await client.commands.filter(Self.mutations.contains).isEmpty, "nothing runs before the yes")
@@ -359,8 +342,8 @@ import Testing
 
     // MARK: - What the header hands the button
 
-    /// The help (a tooltip, which these tests do not read back from the window) and the question, as the header
-    /// built by `SkillDetailView` holds them.
+    /// The help (a tooltip, which these tests do not read back from the window), as the header built by
+    /// `SkillDetailView` holds it.
     @Test func theHeaderSaysItsScope() async throws {
         let runner = ActionRunner(queue: MutationQueue())
         func fix(_ snapshot: ScopeSnapshot, _ skill: String) async throws -> DetailHeader.Fix {
@@ -372,19 +355,14 @@ import Testing
             return try #require(header.fix)
         }
         let alone = try await fix(DetailFixTests.alone, "jira-syntax")
-        #expect(alone.isEnabled && alone.question == nil)
+        #expect(alone.isEnabled)
         #expect(alone.help == DetailCopy.fixHelp(.sync, resolves: false))
 
         let resolving = try await fix(DesignFixtures.agents, "jira-syntax")
-        #expect(resolving.question?.restores.map(\.skill) == ["jira-syntax"])
-        #expect(resolving.question?.resolved == ["acme/gone"])
         #expect(resolving.help == DetailCopy.fixHelp(.sync, resolves: true))
 
-        let api = try await fix(DesignFixtures.api, "sql-review")
-        #expect(api.question?.restores.map(\.skill) == ["sql-review", "jira-syntax"] && api.question?.resolved == [])
-
         let repair = try await fix(DesignFixtures.agents, "notes")
-        #expect(repair.title == "Repair" && repair.question == nil)
+        #expect(repair.title == "Repair")
         #expect(repair.help == DetailCopy.fixHelp(.repair, resolves: true))
     }
 }

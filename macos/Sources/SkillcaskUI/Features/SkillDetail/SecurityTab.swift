@@ -19,12 +19,10 @@ struct SecurityTab: View {
     var isBusy = false
     /// Opens the Contents tab scrolled to a SKILL.md line.
     var onShowInFile: (Int) -> Void = { _ in }
-    /// Runs `install --frozen`; called only after the confirmation's yes.
+    /// The restore button: the caller reads the scope again, asks (`SyncQuestion.reinstall`) and runs
+    /// `install --frozen` only from the yes (`AppStore.restore`).
     var onReinstall: () -> Void = {}
     var onEmptyClick: () -> Void = {}
-
-    /// The confirmation in front of the restore.
-    @State private var reinstallGate = SecurityContent.ReinstallGate()
 
     /// The Security board's `.grp .l` label column (`width: 160px`).
     static let reachLabelWidth: CGFloat = 160
@@ -147,11 +145,12 @@ struct SecurityTab: View {
         }
     }
 
-    /// The restore button under the `modified` group, the edit warning when files are replaced, and the
-    /// confirmation naming every skill the scope-wide `install --frozen` restores (`RestoreConfirmation`).
+    /// The restore button under the `modified` group and the edit warning when files are replaced. The button
+    /// asks nothing here: the window asks, after the scope was read again, naming every skill the scope-wide
+    /// `install --frozen` restores.
     private func restoreActions(_ restore: LockRestore) -> some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
-            Button(SecurityCopy.restoreButton(restore.reason)) { reinstallGate.request() }
+            Button(SecurityCopy.restoreButton(restore.reason), action: onReinstall)
                 .buttonStyle(.bordered)
                 .disabled(isBusy)
             if restore.reason == .changed {
@@ -159,7 +158,6 @@ struct SecurityTab: View {
             }
         }
         .padding(.top, Spacing.xs)
-        .modifier(RestoreConfirmation(gate: $reinstallGate, restores: content.restores, onConfirm: onReinstall))
     }
 
     /// The reach card: heading, the quiet "not a judgement", then one `ChipGroup` per list with items.

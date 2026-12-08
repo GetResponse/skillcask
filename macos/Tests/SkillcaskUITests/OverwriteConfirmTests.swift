@@ -413,33 +413,48 @@ import Testing
         #expect(runner.banner == nil && runner.toast == nil && !runner.isRunning && !app.isDeciding)
     }
 
-    /// The detail header's Sync goes the same way, with the question its yes answered: when that question named
-    /// every skill changed on disk the run starts, and when the scope, read after the yes, holds an edit it did not
-    /// show, the whole scope's question is asked.
-    @Test(.timeLimit(.minutes(1))) func theHeadersYesIsAskedAgainOnlyForAnEditItDidNotShow() async throws {
+    /// The detail header's Sync asks nothing before the read and once after it, with its own question built from
+    /// what the read found: an edit made since the snapshot on screen is named in it, the yes runs Sync, and no
+    /// second question follows. A row the read finds installed goes by the whole scope's rule.
+    @Test(.timeLimit(.minutes(1))) func theHeadersSyncAsksOnceAfterTheRead() async throws {
         let app = app()
         let runner = ActionRunner(queue: app.queue)
-        let clean = DesignFixtures.api
-        let stale = try #require(
-            DetailActions.syncQuestion(of: DesignFixtures.entry("sql-review", in: clean), in: clean))
-        let shown = try #require(
-            DetailActions.syncQuestion(of: DesignFixtures.entry("sql-review", in: Self.edited), in: Self.edited))
-        let scopeQuestion = try #require(SyncQuestion.scopeSync(in: Self.edited))
-        #expect(!stale.covers(scopeQuestion) && shown.covers(scopeQuestion))
+        let store = try store(of: app, DesignFixtures.api)
+        let skill = DesignFixtures.entry("sql-review", in: DesignFixtures.api).id
 
         await scriptScope(edited: true)
-        let store = try store(of: app, DesignFixtures.api)
-        await app.sync(store, runner: runner, confirmed: stale)?.value
-        #expect(app.syncQuestion == scopeQuestion, "an edit the header's question did not show was replaced unasked")
-        #expect(await mutations().isEmpty)
-        app.cancelSync()
+        await app.sync(store, runner: runner, of: skill)?.value
+        let question = try #require(app.syncQuestion, "the header's Sync ran without its question")
+        #expect(question.run == .skillSync && question.title == "Sync the whole scope?")
+        #expect(question.message == DetailFixTests.editedMessage, "the edit the read found is not in the question")
+        #expect(question.isDestructive)
+        #expect(await mutations().isEmpty, "Sync ran before the yes")
 
         await client.lines(Self.sync, in: scope, [])
-        await scriptScope(edited: true)
         await scriptRefresh()
-        await app.sync(store, runner: runner, confirmed: shown)?.value
-        #expect(app.presentation == nil, "the same edit was asked about twice")
+        let yes: Task<Void, Never>? = app.confirmSync(question, runner: runner)
+        let task = try #require(yes, "the yes started no run")
+        await task.value
+        #expect(app.presentation == nil, "a second question followed the first")
         #expect(await count(of: Self.sync) == 1)
+
+        // The read finds the header's skill installed and nothing edited: nothing to ask.
+        store.preload(snapshot: DesignFixtures.api)
+        await client.lines(Self.sync, in: scope, [])
+        await scriptScope(edited: false)
+        await scriptRefresh()
+        let installed = DesignFixtures.entry("commit-message", in: DesignFixtures.api).id
+        await app.sync(store, runner: runner, of: installed)?.value
+        #expect(app.presentation == nil)
+        #expect(await count(of: Self.sync) == 2)
+
+        // A row the read no longer lists, and another skill edited: the whole scope's question.
+        store.preload(snapshot: DesignFixtures.api)
+        await scriptScope(edited: true)
+        await app.sync(store, runner: runner, of: "no-such-skill")?.value
+        #expect(app.syncQuestion == SyncQuestion.scopeSync(in: Self.edited))
+        #expect(await count(of: Self.sync) == 2)
+        app.cancelSync()
     }
 
     // MARK: - Retry
@@ -962,51 +977,116 @@ import Testing
 
     // MARK: - Reinstall from lock
 
-    /// The Security tab's "Reinstall from lock" runs after the yes to its own question, and reads the scope first
-    /// as Sync does: an edit that question named is not asked about twice, one it did not name is asked about
-    /// before `install --frozen` runs, and a read that fails runs nothing.
-    @Test(.timeLimit(.minutes(1))) func reinstallFromLockReadsTheScopeFirst() async throws {
+    /// The `status --json` of a scope with two locked skills: pdf, and notes in `notes`.
+    static func twoSkills(notes: String) -> String {
+        #"{"ok":false,"entries":["#
+            + #"{"package":"acme/pdf","skill":"pdf","version":"1.2.0","state":"ok","ok":true},"#
+            + #"{"package":"acme/notes","skill":"notes","version":"1.0.0","state":"\#(notes)","ok":\#(notes == "ok")}],"#
+            + #""policy":{},"repositories":[]}"#
+    }
+
+    /// Its `audit --json`: pdf was modified after it was installed, which is what the Security tab's restore
+    /// button stands on. notes is never named here: `status` alone says when it is changed on disk.
+    static let pdfModified =
+        #"{"ok":false,"skills":[{"skill":"pdf","kind":"package","path":".agents/skills/pdf","#
+        + #""package":"acme/pdf","version":"1.2.0","findings":[{"rule":"modified","#
+        + #""path":".agents/skills/pdf","line":null,"message":"modified after skillcask installed it"}],"#
+        + #""commands":[],"network":[],"paths":[],"env":[],"scripts":[]}]}"#
+
+    static func twoSkillsSnapshot(notes: String, audit: String = pdfModified) -> ScopeSnapshot {
+        ScopeSnapshot(
+            status: DesignFixtures.decode(StatusDocument.self, json: twoSkills(notes: notes)),
+            audit: DesignFixtures.decode(AuditDocument.self, json: audit), doctor: nil, outdated: nil)
+    }
+
+    func scriptTwoSkills(notes: String, audit: String = pdfModified) async {
+        await client.json(.status, in: scope, Self.twoSkills(notes: notes))
+        await client.json(.audit, in: scope, audit)
+        await client.json(.doctor(fix: false), in: scope, ScopeStoreTests.cleanDoctor)
+    }
+
+    /// The Security tab's "Reinstall from lock" asks nothing before the read and once after it: the question names
+    /// the tab's own skill first and every other skill the read found, so a skill edited after the tab was drawn
+    /// (one only `status` calls changed, here) is shown before the yes, and nothing is asked twice.
+    @Test(.timeLimit(.minutes(1))) func reinstallFromLockAsksOnceAfterTheRead() async throws {
         let restore = Invocation.Command.install(frozen: true)
+        let shown = Self.twoSkillsSnapshot(notes: "ok")
+        let read = Self.twoSkillsSnapshot(notes: "modified")
+        #expect(SecurityContent(entry: DesignFixtures.entry("pdf", in: shown), snapshot: shown).restores.count == 1)
+        #expect(read.lockRestores.map(\.skill) == ["pdf"], "audit names one skill")
         let app = app()
         let runner = ActionRunner(queue: app.queue)
-        let store = try store(of: app, DesignFixtures.api)
-        let stale = SyncQuestion(run: .restore, restores: DesignFixtures.api.lockRestores, resolved: [])
-        let shown = SyncQuestion(run: .restore, restores: Self.edited.syncRestores, resolved: [])
+        let store = try store(of: app, shown)
+        let skill = DesignFixtures.entry("pdf", in: shown).id
 
         // The read fails.
-        await app.restore(store, runner: runner, confirmed: shown)?.value
+        await app.restore(store, runner: runner, of: skill)?.value
         #expect(await mutations().isEmpty, "Reinstall ran without knowing whether a skill was edited")
         #expect(runner.banner?.title == ActionCopy.couldNotRestore)
         #expect(runner.banner?.reason == SheetCopy.localChangesNotChecked)
+        #expect(app.presentation == nil)
         runner.dismissBanner()
 
-        // The read finds an edit the tab's question did not name.
-        await scriptScope(edited: true)
-        await app.restore(store, runner: runner, confirmed: stale)?.value
-        let question = try #require(app.syncQuestion, "an edit the question did not name was replaced unasked")
-        #expect(question == SyncQuestion.restore(in: Self.edited) && question.run == .restore)
-        #expect(await mutations().isEmpty)
+        // The read finds notes edited since the tab was drawn.
+        await scriptTwoSkills(notes: "modified")
+        await app.restore(store, runner: runner, of: skill)?.value
+        let question = try #require(app.syncQuestion, "Reinstall ran without its question")
+        #expect(question.run == .reinstall)
+        #expect(question.restores.map(\.skill) == ["pdf", "notes"], "the tab's own skill first, then the others")
+        #expect(question.restores.map(\.reason) == [.changed, .changed])
+        #expect(question.title == "Reinstall 2 skills from the lock?" && question.confirm == "Reinstall")
+        #expect(question.message == SecurityCopy.restoreMessage(question.restores) && question.isDestructive)
+        #expect(await mutations().isEmpty, "Reinstall ran before the yes")
+
         await client.lines(restore, in: scope, [])
         await scriptRefresh()
         let yes: Task<Void, Never>? = app.confirmSync(question, runner: runner)
         let task = try #require(yes, "the yes started no run")
         await task.value
+        #expect(app.presentation == nil, "a second question followed the first")
         #expect(await count(of: restore) == 1)
         #expect(await count(of: Self.sync) == 0, "the yes ran a plain Sync")
+    }
 
-        // The read finds what the tab's question named: no second question.
+    /// The tab's question is asked also when no edit is lost and for one skill alone, as it always was; a row the
+    /// read finds with nothing left to restore asks only when another skill is changed on disk.
+    @Test(.timeLimit(.minutes(1))) func reinstallFromLockAsksAlsoWithoutOtherEdits() async throws {
+        let restore = Invocation.Command.install(frozen: true)
+        let shown = Self.twoSkillsSnapshot(notes: "ok")
+        let app = app()
+        let runner = ActionRunner(queue: app.queue)
+        let store = try store(of: app, shown)
+        let skill = DesignFixtures.entry("pdf", in: shown).id
+
+        await scriptTwoSkills(notes: "ok")
+        await app.restore(store, runner: runner, of: skill)?.value
+        let alone = try #require(app.syncQuestion, "Reinstall ran without its question")
+        #expect(alone.run == .reinstall && alone.restores.map(\.skill) == ["pdf"])
+        #expect(alone.title == "Reinstall pdf from the lock?" && alone.message == SecurityCopy.reinstallNote)
+        #expect(await mutations().isEmpty)
+        app.cancelSync()
+        #expect(await mutations().isEmpty, "Cancel ran the restore")
+
+        // The read finds pdf as the lock has it, and notes edited: the Retry's words, which name no "this one".
+        await scriptTwoSkills(notes: "modified", audit: ScopeStoreTests.emptyAudit)
+        await app.restore(store, runner: runner, of: skill)?.value
+        let other = try #require(app.syncQuestion, "an edit was replaced unasked")
+        #expect(other.run == .restore && other.restores.map(\.skill) == ["notes"])
+        app.cancelSync()
+
+        // The read finds nothing that differs from the lock: nothing to ask, and nothing is replaced.
         await client.lines(restore, in: scope, [])
-        await scriptScope(edited: true)
+        await scriptTwoSkills(notes: "ok", audit: ScopeStoreTests.emptyAudit)
         await scriptRefresh()
-        await app.restore(store, runner: runner, confirmed: shown)?.value
-        #expect(app.presentation == nil, "the same edit was asked about twice")
-        #expect(await count(of: restore) == 2)
+        await app.restore(store, runner: runner, of: skill)?.value
+        #expect(app.presentation == nil)
+        #expect(await count(of: restore) == 1)
     }
 
     // MARK: - The detail header
 
-    /// The header's Sync of a skill that is all Sync would touch asks nothing itself; pressed, it reads the scope,
-    /// and an edit made since the snapshot is asked about with the whole scope's question.
+    /// The header's Sync of a skill that is all Sync would touch, as the snapshot on screen has it: pressed, it
+    /// reads the scope, and an edit made since that snapshot makes it ask, naming the edited skill.
     @Test(.timeLimit(.minutes(1))) func theHeadersSyncWithoutAQuestionReadsTheScopeToo() async throws {
         let shown = DetailFixTests.snapshot("status.api", audit: "audit.api", without: ["jira-syntax"])
         let app = app()
@@ -1017,18 +1097,18 @@ import Testing
             for: entry, store: store, runner: runner, tab: .constant(.overview), app: app
         ) { _ in }
         let fix = try #require(header.fix)
-        #expect(fix.question == nil && fix.isEnabled, "the header asks before any read")
+        #expect(fix.isEnabled)
 
         let status = DetailFixTests.statusJSON(
             "status.api", without: ["jira-syntax"], states: ["commit-message": "modified"])
         await client.json(.status, in: scope, status)
         await client.json(.audit, in: scope, DesignFixtures.text("audit.api", "json"))
         await client.json(.doctor(fix: false), in: scope, ScopeStoreTests.cleanDoctor)
-        fix.start(nil)
+        fix.start()
         // The press is a Sync in flight: the same request again is that one.
         await app.sync(store, runner: runner)?.value
         let question = try #require(app.syncQuestion, "the header's Sync replaced an edit unasked")
-        #expect(question.run == .scopeSync)
+        #expect(question.run == .skillSync && question.restores.first?.skill == "sql-review")
         #expect(question.restores.contains { $0.skill == "commit-message" && $0.reason == .changed })
         #expect(await mutations().isEmpty)
         app.cancelSync()
@@ -1160,43 +1240,60 @@ import Testing
         app.cancelSync()
     }
 
-    /// The Security tab's question and the one asked after the read name the same skills, also one `status` calls
-    /// changed on disk while `audit` does not: the yes to the tab's question is not asked about again.
-    @Test(.timeLimit(.minutes(1))) func theSecurityTabsYesCoversWhatTheReadFinds() async throws {
-        let restore = Invocation.Command.install(frozen: true)
-        // pdf is the tab's skill (`audit` calls it modified); notes is changed on disk for `status` alone.
-        let status =
-            #"{"ok":false,"entries":["#
-            + #"{"package":"acme/pdf","skill":"pdf","version":"1.2.0","state":"ok","ok":true},"#
-            + #"{"package":"acme/notes","skill":"notes","version":"1.0.0","state":"modified","ok":false}],"#
-            + #""policy":{},"repositories":[]}"#
-        let audit =
-            #"{"ok":false,"skills":[{"skill":"pdf","kind":"package","path":".agents/skills/pdf","#
-            + #""package":"acme/pdf","version":"1.2.0","findings":[{"rule":"modified","#
-            + #""path":".agents/skills/pdf","line":null,"message":"modified after skillcask installed it"}],"#
-            + #""commands":[],"network":[],"paths":[],"env":[],"scripts":[]}]}"#
-        let snapshot = ScopeSnapshot(
-            status: DesignFixtures.decode(StatusDocument.self, json: status),
-            audit: DesignFixtures.decode(AuditDocument.self, json: audit), doctor: nil, outdated: nil)
-        #expect(snapshot.lockRestores.map(\.skill) == ["pdf"], "audit names one skill")
-        #expect(Set(snapshot.syncRestores.map(\.skill)) == ["pdf", "notes"], "status adds the other")
-        let content = SecurityContent(entry: DesignFixtures.entry("pdf", in: snapshot), snapshot: snapshot)
-        #expect(content.restores.map(\.skill) == ["pdf", "notes"], "the tab's own skill first, then the others")
-        let confirmed = SyncQuestion(run: .restore, restores: content.restores, resolved: [])
-        let afterTheRead = try #require(SyncQuestion.restore(in: snapshot))
-        #expect(confirmed.covers(afterTheRead))
-        #expect(Set(confirmed.restores) == Set(afterTheRead.restores))
+    // MARK: - What the read counts as an answer
 
-        await client.lines(restore, in: scope, [])
-        await client.json(.status, in: scope, status)
-        await client.json(.audit, in: scope, audit)
-        await client.json(.doctor(fix: false), in: scope, ScopeStoreTests.cleanDoctor)
-        await scriptRefresh()
+    /// `status` answers and `audit` fails: the read knows nothing of the edits only `audit` names, so it does not
+    /// count and Sync runs nothing.
+    @Test(.timeLimit(.minutes(1))) func aReadWhoseAuditFailsRunsNothing() async throws {
+        let failure = CLIError.failed(code: .network, message: "audit failed", hint: nil, stderr: "")
+        func scriptFailingAudit() async {
+            await client.json(.status, in: scope, DetailFixTests.statusJSON("status.api"))
+            await client.script(.audit, in: scope, .error(failure))
+            await client.json(.doctor(fix: false), in: scope, ScopeStoreTests.cleanDoctor)
+        }
         let app = app()
-        let store = try store(of: app, snapshot)
+        let store = try store(of: app, DesignFixtures.api)
         let runner = ActionRunner(queue: app.queue)
-        await app.restore(store, runner: runner, confirmed: confirmed)?.value
-        #expect(app.presentation == nil, "the same edit was asked about twice")
-        #expect(await count(of: restore) == 1)
+        await scriptFailingAudit()
+        let read: Bool = await store.refreshBeforeReplacing()
+        #expect(!read, "a read without audit counted as an answer")
+        #expect(await count(of: .status) == 1)
+        #expect(await count(of: .audit) == 1)
+
+        await scriptFailingAudit()
+        await app.sync(store, runner: runner)?.value
+        #expect(runner.banner?.title == ActionCopy.couldNotSync)
+        #expect(runner.banner?.reason == SheetCopy.localChangesNotChecked)
+        #expect(app.presentation == nil)
+        #expect(await mutations().isEmpty, "Sync ran without audit's answer")
+    }
+
+    /// Every read is replaced by a refresh that is then cancelled: after `ScopeStore.rereads` more reads the read
+    /// gives up and says that nothing was checked, instead of reading for ever.
+    @Test(.timeLimit(.minutes(1))) func theReadGivesUpWhenEveryRereadIsReplacedAndCancelled() async throws {
+        let app = app()
+        let store = try store(of: app, DesignFixtures.api)
+        let rounds = ScopeStore.rereads + 1
+        var gates: [(read: Gate, replacing: Gate)] = []
+        for _ in 0..<rounds {
+            let pair = (read: Gate(), replacing: Gate())
+            gates.append(pair)
+            await scriptScope(edited: false, gate: pair.read)
+            await scriptScope(edited: false, gate: pair.replacing)
+        }
+        let read = Task { await store.refreshBeforeReplacing() }
+        for pair in gates {
+            await pair.read.arrived()
+            let replacing = Task { await store.refresh() }
+            await pair.replacing.arrived()
+            replacing.cancel()
+            await pair.read.open()
+            await pair.replacing.open()
+            await replacing.value
+        }
+        let answered: Bool = await read.value
+        #expect(!answered, "a read that never landed counted as an answer")
+        #expect(await count(of: .status) == 2 * rounds, "the read went on after its last reread")
+        #expect(await mutations().isEmpty)
     }
 }

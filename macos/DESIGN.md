@@ -329,9 +329,8 @@ them by number; the numbers have gaps.
   (`status` prints it as one row) and dependencies that resolving adds or drops. Edits (Q15): a
   restored skill changed on disk is named and warned about; for a package that needs sync the
   message says only that edits inside its skills may be replaced. Sync is the destructive button
-  in both cases. A question still open when
-  the button goes (a refresh shows the skill installed) is dropped, never asked again without a
-  click. The list row's hover Update… follows the update rules alone.
+  in both cases. The question is asked by the window, once, after the scope was read again (next
+  point), so it stays up like the toolbar's until it is answered. The list row's hover Update… follows the update rules alone.
 - Sync and Update ask before they replace an edited skill the app can see (Q15). Plain `install`
   and `update` both end by putting back every locked skill of the scope whose folder differs from
   skills.lock, also in packages an update does not touch, and keep no copy. The snapshot on
@@ -360,12 +359,15 @@ them by number; the numbers have gaps.
   says that another command is running. Sync's question is pinned to its scope like a sheet and
   counts as one (no other sheet or alert opens over it); asked about another scope than the one
   shown (the Retry of a failed run, whose banner shows in every scope, or a Sync whose scope the
-  sidebar left during the read) it names that scope first. "Reinstall from lock" is read for
-  after the yes to the tab's own question, which names the same skills the read looks at (those
-  `audit` reports and those `status` alone calls changed), and asked about once more only for an
-  edit that question did not name. The detail
-  header's own "Sync the whole scope?" is answered before the read; after its yes the scope's
-  question is asked only when the read finds an edit the header's question did not name. The
+  sidebar left during the read) it names that scope first. Each run asks one question at most, in
+  the window's own dialog and after the read, so the yes answers exactly the list that was shown
+  and no dialog follows another. The Security tab's "Reinstall from lock" asks its "Reinstall …
+  from the lock?" there, always (also when no edit is lost), with its own skill first and every
+  other skill the read found (those `audit` reports and those `status` alone calls changed). The
+  detail header's Sync asks its "Sync the whole scope?" there when the read shows that it touches
+  more than its skill, with every edited skill named in it. A row the read finds with nothing
+  left to do (installed, or as the lock has it) goes by the whole scope's rule: asked only when
+  another skill is changed on disk. The
   Retry of a failed Sync that was asked about runs as any Retry does (the banner goes when it
   starts); when another run ended while its question was open, the yes runs nothing and a toast
   says so (or that a command is running, when one is). The Retry of a failed "Reinstall from lock" asks the Security tab's "Reinstall … from

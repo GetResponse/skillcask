@@ -52,8 +52,8 @@ struct SkillDetailView: View {
 
     /// The header of `entry` over `store`: its sheets go through `request`, and its Sync and Repair start the run
     /// the toolbar starts, enabled as there: Repair through `ActionRunner.start`, Sync through
-    /// `AppStore.sync(_:runner:confirmed:)`, which reads the scope again first and asks when a skill was edited that
-    /// the header's own question did not name. A function of its arguments, so tests build it.
+    /// `AppStore.sync(_:runner:of:)`, which reads the scope again first and then asks the header's question, with
+    /// every edited skill named in it. A function of its arguments, so tests build it.
     static func header(
         for entry: SkillEntry, store: ScopeStore, runner: ActionRunner, tab: Binding<DetailTab>,
         app: AppStore, request: @escaping (AppStore.Sheet) -> Void
@@ -67,12 +67,12 @@ struct SkillDetailView: View {
             onAdopt: { request(.adopt(skills: [entry.id])) },
             onRemove: { request(.remove(skills: [entry.id])) },
             onReviewChanges: { request(.update(for: entry)) },
-            onRun: { action, confirmed in
+            onRun: { action in
                 guard action == .sync else {
                     runner.start(action, in: store)
                     return
                 }
-                app.sync(store, runner: runner, confirmed: confirmed)
+                app.sync(store, runner: runner, of: entry.id)
             })
     }
 
@@ -107,13 +107,8 @@ struct SkillDetailView: View {
                     contentsTarget = next.contentsTarget
                     tab = next.tab
                 },
-                // The yes to the tab's question, which named `content.restores`: the scope is read again, and the
-                // question asked once more only for an edit it did not name (`AppStore.restore`).
-                onReinstall: {
-                    app.restore(
-                        store, runner: runner,
-                        confirmed: SyncQuestion(run: .restore, restores: content.restores, resolved: []))
-                },
+                // The scope is read again, then the window asks once, about what that read found.
+                onReinstall: { app.restore(store, runner: runner, of: entry.id) },
                 onEmptyClick: { store.clearSelection() })
         case .versions:
             VersionsTab(

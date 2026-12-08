@@ -89,10 +89,7 @@ struct SecurityContent: Hashable {
     /// This row's own restore (its `modified` finding on a locked skill): "Reinstall from lock" or "Install from
     /// lock" shows only then.
     let restore: LockRestore?
-    /// Every skill the restore puts back: `install --frozen` is scope-wide, so the confirmation names them all.
-    /// This row first, then the snapshot's others in list order (`ScopeSnapshot.syncRestores`: what `audit` names
-    /// and what `status` alone does, the same list `SyncQuestion.restore` asks about after the read); empty when
-    /// `restore` is nil.
+    /// Every skill the restore puts back (`restores(of:in:)`); empty when `restore` is nil.
     let restores: [LockRestore]
 
     /// `snapshot` is the scope's, for the restores of the other skills; nil restores this row alone.
@@ -105,7 +102,7 @@ struct SecurityContent: Hashable {
         self.reach = reach ?? []
         let restore = entry.lockRestore
         self.restore = restore
-        restores = restore.map { own in [own] + (snapshot?.syncRestores ?? []).filter { $0.skill != own.skill } } ?? []
+        restores = Self.restores(of: entry, in: snapshot)
         groups = Self.groups(entry.findings, folder: entry.path)
         hasTextFindings = groups.contains { $0.kind.isTextFinding }
         if !entry.findings.isEmpty {
@@ -123,10 +120,19 @@ struct SecurityContent: Hashable {
         }
     }
 
+    /// Every skill the restore of `entry` puts back: `install --frozen` is scope-wide, so the confirmation
+    /// (`SyncQuestion.reinstall`) names them all. This row first, then the snapshot's others in list order
+    /// (`ScopeSnapshot.syncRestores`: what `audit` names and what `status` alone does); empty when the row has
+    /// nothing to restore.
+    static func restores(of entry: SkillEntry, in snapshot: ScopeSnapshot?) -> [LockRestore] {
+        guard let own = entry.lockRestore else { return [] }
+        return [own] + (snapshot?.syncRestores ?? []).filter { $0.skill != own.skill }
+    }
+
     /// The restore replaces edited files of at least one skill (its confirmation is destructive); when every
     /// restored skill is only missing, no edit is lost.
     var restoreReplacesFiles: Bool {
-        RestoreConfirmation.replacesFiles(restores)
+        SyncQuestion.replacesFiles(restores)
     }
 
     /// Whether a group is about the folder differing from the lock (rule `modified`).
@@ -144,29 +150,6 @@ struct SecurityContent: Hashable {
     /// What "Show in file" does to the detail: switch to the Contents tab, scrolled to `line`.
     static func showInFile(_ line: Int) -> (tab: DetailTab, contentsTarget: Int) {
         (.contents, line)
-    }
-
-    /// The confirmation in front of the restore: `install` keeps no copy of edited files, so the run starts only
-    /// after an explicit yes to a question that was asked.
-    struct ReinstallGate: Hashable {
-        /// Whether the confirmation is on screen.
-        var isAsking = false
-
-        /// The restore button was clicked: ask.
-        mutating func request() {
-            isAsking = true
-        }
-
-        /// The destructive button: true (run `install`) only when the question was asked; closes it either way.
-        mutating func confirm() -> Bool {
-            defer { isAsking = false }
-            return isAsking
-        }
-
-        /// Cancel or dismissal: nothing runs.
-        mutating func cancel() {
-            isAsking = false
-        }
     }
 
     // MARK: - Grouping

@@ -249,25 +249,36 @@ import SkillcaskDomain
 
     /// Sync of `store`'s scope, as the toolbar, the Scope menu, the Overview's Health card and the detail header
     /// start it. `install` keeps no copy of edited files (Q15), so the scope is read again first
-    /// (`decide(_:in:runner:then:)`: the snapshot on screen may be older than an edit) and then:
-    /// - a locked skill is changed on disk (`SyncQuestion.scopeSync`): the confirmation goes up, pinned to that
-    ///   scope, and `confirmSync(_:runner:)` starts the run. Not asked again when `confirmed`, the question the
-    ///   detail header's Sync already got a yes to, named every such skill (`SyncQuestion.covers`);
-    /// - nothing is changed on disk: Sync starts;
+    /// (`decide(_:in:runner:then:)`: the snapshot on screen may be older than an edit) and then one question is
+    /// asked, built from that read, or none:
+    /// - from the detail header of `skill`, while Sync touches more than that skill: the header's "Sync the whole
+    ///   scope?", naming every skill it puts back, the edited ones among them (`SyncQuestion.skillSync`);
+    /// - a locked skill is changed on disk: "Sync and replace edited files?" (`SyncQuestion.scopeSync`);
+    /// - otherwise Sync starts;
     /// - the read failed: nothing runs and the user is told (`SheetCopy.localChangesNotChecked`). Running blind
     ///   could replace an edit made since the last snapshot, the very case the read is for.
+    ///
+    /// The question goes up pinned to the scope and `confirmSync(_:runner:)` starts the run. Nothing was asked
+    /// before the read, so the yes answers the list that was shown and no dialog follows another.
     ///
     /// Returns the task of the read and of the run it starts, if any; nil when nothing was started
     /// (`decide(_:in:runner:then:)`).
     @discardableResult public func sync(
-        _ store: ScopeStore, runner: ActionRunner, confirmed: SyncQuestion? = nil
+        _ store: ScopeStore, runner: ActionRunner, of skill: SkillEntry.ID? = nil
     ) -> Task<Void, Never>? {
         decide(.sync, in: store, runner: runner) { read in
             guard read else {
                 Self.notify(Self.notChecked(failure: ActionCopy.couldNotSync), through: runner)
                 return nil
             }
-            if let question = SyncQuestion.scopeSync(in: store.snapshot), confirmed?.covers(question) != true {
+            let snapshot = store.snapshot
+            let question =
+                if let skill {
+                    SyncQuestion.skillSync(of: Self.entry(skill, in: snapshot), in: snapshot)
+                } else {
+                    SyncQuestion.scopeSync(in: snapshot)
+                }
+            if let question {
                 self.ask(question, in: store.scope, as: .sync, runner: runner)
                 return nil
             }
@@ -275,19 +286,20 @@ import SkillcaskDomain
         }
     }
 
-    /// The Security tab's "Reinstall from lock" and "Install from lock" (`install --frozen`), after the yes to its
-    /// own question, `confirmed`. As Sync, it reads the scope again first; the question is asked once more
-    /// (`SyncQuestion.restore`) only when that read names a skill changed on disk that `confirmed` did not.
-    /// Returns as `sync(_:runner:confirmed:)` does.
+    /// The Security tab's "Reinstall from lock" and "Install from lock" of `skill` (`install --frozen`). As Sync,
+    /// it reads the scope again first and then asks once, from that read: the tab's "Reinstall … from the lock?"
+    /// naming every skill the run puts back (`SyncQuestion.reinstall`), which is asked also when nothing is
+    /// changed on disk. Returns as `sync(_:runner:of:)` does.
     @discardableResult public func restore(
-        _ store: ScopeStore, runner: ActionRunner, confirmed: SyncQuestion
+        _ store: ScopeStore, runner: ActionRunner, of skill: SkillEntry.ID
     ) -> Task<Void, Never>? {
         decide(.restore, in: store, runner: runner) { read in
             guard read else {
                 Self.notify(Self.notChecked(failure: ActionCopy.couldNotRestore), through: runner)
                 return nil
             }
-            if let question = SyncQuestion.restore(in: store.snapshot), !confirmed.covers(question) {
+            let snapshot = store.snapshot
+            if let question = SyncQuestion.reinstall(of: Self.entry(skill, in: snapshot), in: snapshot) {
                 self.ask(question, in: store.scope, as: .restore, runner: runner)
                 return nil
             }
@@ -295,12 +307,17 @@ import SkillcaskDomain
         }
     }
 
+    /// The row `skill` as `snapshot` holds it, nil when the read no longer lists it.
+    private static func entry(_ skill: SkillEntry.ID, in snapshot: ScopeSnapshot?) -> SkillEntry? {
+        snapshot?.entries.first { $0.id == skill }
+    }
+
     /// The banner's Retry: a failed Sync or "Reinstall from lock" is decided as a new one is, since a skill may
     /// have been edited since it was started: the scope of the failed run is read again, then the Retry asks
     /// (`SyncQuestion.scopeSync`, `SyncQuestion.restore`) or, with nothing changed on disk, runs. Every other
     /// failed run is re-run as it was, at once (`ActionRunner.retry()`). When the Retry cannot run after the read,
     /// a toast says why, so the banner and its Retry stay: the read failed, another run is in flight, or the failed
-    /// run is no longer the last failure. Returns as `sync(_:runner:confirmed:)` does.
+    /// run is no longer the last failure. Returns as `sync(_:runner:of:)` does.
     @discardableResult public func retry(runner: ActionRunner) -> Task<Void, Never>? {
         let restores = runner.failedRestore != nil
         guard let store = runner.failedSync ?? runner.failedRestore else { return runner.retry() }
