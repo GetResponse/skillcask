@@ -12,6 +12,9 @@ public enum SheetCopy {
     /// The toast when the banner's Retry was confirmed but the failed run it was asked about is no longer the last
     /// failure (another run ended meanwhile). Invented.
     public static let retryNoLongerApplies = "Nothing was run: the failed run was replaced by a newer one."
+    /// The toast when a question could not be asked because another sheet came up while the scope was read (the
+    /// onboarding or the app-update sheet). Invented.
+    public static let couldNotAsk = "Nothing was run: another sheet is open. Close it and try again."
     /// The first line of a question asked about another scope than the one the window shows (the Retry of a failed
     /// run whose banner shows in every scope). Invented.
     public static func runsInScope(_ scope: String) -> String {

@@ -86,7 +86,7 @@ import Testing
     /// A Set Up that fails in a project without skills.toml says so in the empty list column, not only in Activity.
     @Test(.timeLimit(.minutes(1))) func aFailedRunShowsItsBannerInTheEmptyListColumn() async throws {
         let stores = Self.infra(missing: false)
-        let column = NotSetUpColumn().environment(stores.runner)
+        let column = NotSetUpColumn().environment(stores.runner).environment(stores.app)
         let size = CGSize(width: Size.listWidth, height: 300)
         #expect(Self.words(column, size: size).isEmpty)
 

@@ -116,6 +116,8 @@ import SkillcaskDomain
     public private(set) var isCheckingOverwrite = false
     /// That read, with the question or the run it ends in; nil once it decided or was cancelled.
     @ObservationIgnored private var overwriteCheck: Task<Void, Never>?
+    /// The runner's hold for that read (`ActionRunner.reading`), so `cancelUpdate()` can end it.
+    @ObservationIgnored private var overwriteReading: (runner: ActionRunner, reading: ActionRunner.Reading)?
 
     @ObservationIgnored private var serial = 0
     @ObservationIgnored private var generation = 0
@@ -730,8 +732,8 @@ import SkillcaskDomain
     /// run blind could replace an edit made since the last snapshot.
     ///
     /// Returns the task of the read and of the run it starts, if any; while a read is in flight a second call
-    /// starts nothing and returns that task, so a double click updates once. Nil when there is nothing to update
-    /// or the sheet's run is in flight. `cancelUpdate()` (the sheet closing) stops a read in flight: nothing is
+    /// starts nothing and returns that task, so a double click updates once. Nil when there is nothing to update,
+    /// the sheet's run is in flight, or another run is (then `run` shows `SheetRun.refusal`). `cancelUpdate()` (the sheet closing) stops a read in flight: nothing is
     /// asked or run after it.
     @discardableResult public func requestUpdate(
         with run: SheetRun, in store: ScopeStore, runner: ActionRunner, onSuccess: @escaping @MainActor () -> Void
@@ -740,12 +742,21 @@ import SkillcaskDomain
         if let overwriteCheck {
             return overwriteCheck
         }
-        isCheckingOverwrite = true
         let failure = ReviewUpdateCopy.couldNotUpdate(displayName)
+        // The read counts as a run in flight, so nothing else starts under the sheet meanwhile; with one in
+        // flight already, Update is refused as `SheetRun.start` would refuse it.
+        guard let reading = runner.beginReading(in: store.scope) else {
+            run.refuse(SheetRun.refusal(failure: failure))
+            return nil
+        }
+        overwriteReading = (runner, reading)
+        isCheckingOverwrite = true
         let task = Task {
             let read = await store.refreshBeforeReplacing()
             // Cancelled by `cancelUpdate()`, which cleared the state (and a newer read may own it by now).
             guard !Task.isCancelled else { return }
+            runner.endReading(reading)
+            self.overwriteReading = nil
             self.overwriteCheck = nil
             self.isCheckingOverwrite = false
             guard read else {
@@ -780,6 +791,10 @@ import SkillcaskDomain
     public func cancelUpdate() {
         overwriteCheck?.cancel()
         overwriteCheck = nil
+        if let held = overwriteReading {
+            held.runner.endReading(held.reading)
+        }
+        overwriteReading = nil
         isCheckingOverwrite = false
         askedOverwrite = nil
         overwriteQuestion = nil

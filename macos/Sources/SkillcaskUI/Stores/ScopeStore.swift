@@ -42,6 +42,11 @@ import SkillcaskDomain
     /// Called when the latest refresh ends, however it ended (`isReading` turned false): live refresh runs a
     /// change it held back while this one was in flight.
     @ObservationIgnored public var onRefreshEnded: (@MainActor () -> Void)?
+    /// Whoever waits for the refresh in flight to end (`refreshBeforeReplacing()`), resumed with `onRefreshEnded`.
+    @ObservationIgnored private var refreshWaiters: [CheckedContinuation<Void, Never>] = []
+    /// The Activity row the refresh in flight owes (`Read`), nil when it owes none: a read that replaces it
+    /// (`refreshBeforeReplacing()`) records the row in its place.
+    @ObservationIgnored private var owedRead: Read?
     /// Called when a refresh of a project finds no skills.toml in its folder (the CLI's or `GuardedClient`'s
     /// `skills.toml not found`), so `AppStore` checks the sidebar's set-up state again; nil in tests that need none.
     @ObservationIgnored public var onManifestMissing: (@MainActor () -> Void)?
@@ -141,7 +146,10 @@ import SkillcaskDomain
         /// The last Repair's `doctor --fix --json`: what it fixed and what it left. Only the refresh the Repair
         /// itself starts (`refreshAfterMutation(repair:)`) sets it, when that refresh lands; any other refresh that
         /// lands, and that one failing, clears it. So the Health popover says what was repaired (S12 "After
-        /// Repair") until the next Check, ⌘R or re-open, and a ⌘R racing the Repair's refresh wins.
+        /// Repair") until the next Check, ⌘R or re-open, and a ⌘R racing the Repair's refresh wins. The one
+        /// exception is the read in front of a Sync or an Update (`refreshBeforeReplacing()`), which nobody asked
+        /// for as a refresh: it hands the document on, so a Sync that is cancelled at its question leaves the
+        /// popover as it was (that read failing clears it like any other).
         var repair: DoctorDocument?
     }
 
@@ -239,14 +247,22 @@ import SkillcaskDomain
     /// trio, now, whatever the snapshot's age. `freshness` only says when the snapshot was read, not that nothing
     /// was edited since, and live refresh follows the selected scope alone, a debounce and a `status` behind; so no
     /// snapshot is fresh enough to skip this read. Shown like a refresh the user started (the list fades and says
-    /// "Checking…"), but nobody asked for it, so Activity gets no row.
+    /// "Checking…"), but nobody asked for it, so Activity gets no row of its own, and it leaves the last Repair's
+    /// document in place. A refresh the user started that is still in flight is replaced by this one, which then
+    /// records that refresh's Activity row in its place.
     ///
     /// True when the snapshot is now one whose `status` and `audit` were both read after this call began (`audit`
-    /// alone names some edits). False when either failed, or when a later refresh replaced this one and has not
-    /// landed: the caller then knows nothing about edits made since the last snapshot and must not run.
+    /// alone names some edits). A refresh already in flight when this is called does not count (it may have read
+    /// the files before the edit) and is replaced. A later refresh that replaces this one (⌘R, a mutation's) does
+    /// count: it started after the call, so this waits for the latest refresh to end and judges that one. False
+    /// only when the refresh that ended last did not read `status` and `audit`: the caller then knows nothing
+    /// about edits made since the last snapshot and must not run.
     public func refreshBeforeReplacing() async -> Bool {
         let asked = generation + 1
-        await refresh(keeping: nil, recording: nil)
+        await refresh(keeping: documents.repair, recording: isReading ? owedRead : nil)
+        while isReading {
+            await withCheckedContinuation { refreshWaiters.append($0) }
+        }
         return landedRefresh >= asked && landedAudit >= asked
     }
 
@@ -259,10 +275,17 @@ import SkillcaskDomain
         let mine = generation
         isReading = true
         isRefreshing = !quiet
+        owedRead = read
         defer {
             if mine == generation {
                 isReading = false
                 isRefreshing = false
+                owedRead = nil
+                let waiters = refreshWaiters
+                refreshWaiters = []
+                for waiter in waiters {
+                    waiter.resume()
+                }
                 onRefreshEnded?()
             }
         }

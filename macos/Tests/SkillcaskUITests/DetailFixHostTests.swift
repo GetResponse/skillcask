@@ -46,12 +46,7 @@ import Testing
     /// window does, so the header's Sync finds it there (`AppStore.sync`). The caller closes the window.
     func host(_ store: ScopeStore, _ runner: ActionRunner) -> (window: NSWindow, view: NSView) {
         _ = NSApplication.shared
-        let settings = SettingsStore(
-            defaults: UserDefaults(suiteName: "DetailFixHostTests-\(UUID().uuidString)") ?? .standard)
-        settings.remember(project: scope.root)
-        let app = AppStore(settings: settings, client: store.client, capabilities: capabilities)
-        app.stores[store.scope] = store
-        app.selectedScope = store.scope
+        let app = app(around: store)
         let view = NSHostingView(
             rootView: SkillDetailView(store: store).environment(runner).environment(app)
                 .frame(width: Self.size.width, height: Self.size.height))
@@ -63,6 +58,17 @@ import Testing
         window.orderFrontRegardless()
         ActivityDrawerHostTests.settle(window, view)
         return (window, view)
+    }
+
+    /// An app that lists `store`'s scope and holds `store` as that scope's store, selected.
+    func app(around store: ScopeStore) -> AppStore {
+        let settings = SettingsStore(
+            defaults: UserDefaults(suiteName: "DetailFixHostTests-\(UUID().uuidString)") ?? .standard)
+        settings.remember(project: scope.root)
+        let app = AppStore(settings: settings, client: store.client, capabilities: capabilities)
+        app.stores[store.scope] = store
+        app.selectedScope = store.scope
+        return app
     }
 
     /// The middle of the header button titled `title`, in window coordinates, read back from the pixels. Only the
@@ -249,11 +255,13 @@ import Testing
         let runner = ActionRunner(queue: MutationQueue())
         let (window, view) = host(store, runner)
         defer { window.close() }
+        let app = app(around: store)
         func question() throws -> SyncQuestion? {
             let entry = try #require(store.selectedEntry)
-            return SkillDetailView.header(for: entry, store: store, runner: runner, tab: .constant(.overview)) { _ in }
-                .fix?
-                .question
+            let header = SkillDetailView.header(
+                for: entry, store: store, runner: runner, tab: .constant(.overview), app: app
+            ) { _ in }
+            return header.fix?.question
         }
         try Self.press("Sync", in: window, view)
         await Self.idle(window, view)
@@ -318,8 +326,9 @@ import Testing
         let runner = ActionRunner(queue: MutationQueue())
         runner.preloadRunning(title: ActionCopy.checking, in: other)
         let entry = try #require(store.selectedEntry)
-        let header = SkillDetailView.header(for: entry, store: store, runner: runner, tab: .constant(.overview)) { _ in
-        }
+        let header = SkillDetailView.header(
+            for: entry, store: store, runner: runner, tab: .constant(.overview), app: app(around: store)
+        ) { _ in }
         let fix = try #require(header.fix)
         #expect(!fix.isEnabled)
 
@@ -358,7 +367,7 @@ import Testing
             let (store, _) = await scripted(snapshot, selecting: skill)
             let entry = try #require(store.selectedEntry)
             let header = SkillDetailView.header(
-                for: entry, store: store, runner: runner, tab: .constant(.overview)
+                for: entry, store: store, runner: runner, tab: .constant(.overview), app: app(around: store)
             ) { _ in }
             return try #require(header.fix)
         }

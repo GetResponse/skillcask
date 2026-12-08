@@ -236,12 +236,15 @@ import Testing
         #expect(!app.request(.updateAll), "nothing opens over the question")
         #expect(await mutations().isEmpty, "Sync started without asking")
 
-        // A second Sync while the question is up neither runs nor replaces it.
+        // A second Sync while the question is up (nothing in the window can start one) neither runs nor replaces
+        // it, and says that it could not ask.
         await scriptScope(edited: true)
         let asked = app.presentation
         await app.sync(store, runner: runner)?.value
         #expect(app.presentation == asked)
         #expect(await mutations().isEmpty)
+        #expect(runner.toast?.text == SheetCopy.couldNotAsk)
+        runner.toast = nil
 
         app.cancelSync()
         #expect(app.presentation == nil && app.syncQuestion == nil)
@@ -379,7 +382,7 @@ import Testing
         let runner = ActionRunner(queue: app.queue)
         let first: Task<Void, Never>? = app.sync(store, runner: runner)
         await held.arrived()
-        #expect(store.isRefreshing && !runner.isRunning)
+        #expect(store.isRefreshing && runner.isRunning && runner.current == nil, "the read is busy, and no run")
         let second: Task<Void, Never>? = app.sync(store, runner: runner)
         let retried: Task<Void, Never>? = app.retry(runner: runner)
         #expect(first != nil && second == first, "the second click started a read of its own")
@@ -391,8 +394,9 @@ import Testing
         #expect(runner.activity.count == 1)
     }
 
-    /// The scope leaves the sidebar while it is read: the Sync that was clicked for it does not run behind it.
-    @Test(.timeLimit(.minutes(1))) func aScopeRemovedDuringTheReadIsNotSynced() async throws {
+    /// The scope cannot leave the sidebar while it is read; should its store go all the same (the stores are
+    /// rebuilt), the Sync that was clicked for it does not run behind it.
+    @Test(.timeLimit(.minutes(1))) func aScopeThatLostItsStoreDuringTheReadIsNotSynced() async throws {
         let held = Gate()
         await scriptScope(edited: false, gate: held)
         let app = app()
@@ -400,11 +404,13 @@ import Testing
         let runner = ActionRunner(queue: app.queue)
         let started: Task<Void, Never>? = app.sync(store, runner: runner)
         await held.arrived()
-        #expect(app.removeFromSidebar(scope))
+        #expect(!app.removeFromSidebar(scope), "the scope left the sidebar while it was read")
+        app.stores.removeValue(forKey: scope)
         await held.open()
         await started?.value
         #expect(await mutations().isEmpty)
         #expect(app.presentation == nil && runner.activity.isEmpty)
+        #expect(runner.banner == nil && runner.toast == nil && !runner.isRunning && !app.isDeciding)
     }
 
     /// The detail header's Sync goes the same way, with the question its yes answered: when that question named
@@ -716,6 +722,7 @@ import Testing
         let first: Task<Void, Never>? = review.requestUpdate(with: run, in: store, runner: runner) {}
         await held.arrived()
         #expect(review.isCheckingOverwrite && !run.isRunning)
+        #expect(runner.isRunning && runner.reading?.scope == scope, "nothing else may start under the sheet")
         let second: Task<Void, Never>? = review.requestUpdate(with: run, in: store, runner: runner) {}
         #expect(first != nil && second == first, "the second click started a read of its own")
         await held.open()
@@ -737,10 +744,297 @@ import Testing
         let started: Task<Void, Never>? = review.requestUpdate(with: run, in: store, runner: runner) {}
         await held.arrived()
         review.cancelUpdate()
-        #expect(!review.isCheckingOverwrite)
+        #expect(!review.isCheckingOverwrite && !runner.isRunning, "the closed sheet still holds the runner")
         await held.open()
         await started?.value
         #expect(review.overwriteQuestion == nil && run.failure == nil && !run.isRunning)
         #expect(await mutations().isEmpty)
+    }
+
+    // MARK: - Busy while the scope is read
+
+    /// While the scope is read nothing else opens or starts: every sheet and alert is refused, a sheet's command is
+    /// refused as during a run, the binary and the scope's sidebar row stay. All of it ends with the read.
+    @Test(.timeLimit(.minutes(1))) func nothingOpensOrRunsDuringTheRead() async throws {
+        let held = Gate()
+        await scriptScope(edited: true, gate: held)
+        let app = app()
+        let store = try store(of: app, DesignFixtures.api)
+        let runner = ActionRunner(queue: app.queue)
+        let started: Task<Void, Never>? = app.sync(store, runner: runner)
+        await held.arrived()
+        #expect(app.isDeciding && app.isPresenting && runner.isRunning && runner.current == nil)
+        #expect(runner.reading?.scope == scope)
+        #expect(!app.request(.addSkill(query: nil)), "Add Skill opened during the read")
+        #expect(!app.request(.updateAll), "Review Update opened during the read")
+        #expect(!app.request(.remove(skills: ["pdf"])), "the Remove alert opened during the read")
+        #expect(app.presentation == nil && !app.canChangeBinary && !app.canRemoveFromSidebar(scope))
+        let sheetRun = SheetRun()
+        let other: Task<Void, Never>? = sheetRun.start(
+            .update(packages: ["anthropics/skills"]), title: "Updating…", outcome: { _ in "" }, in: store,
+            runner: runner, onSuccess: {})
+        #expect(other == nil && sheetRun.failure?.reason == SheetCopy.anotherRunInFlight)
+        await runner.check(in: store)
+        #expect(runner.activity.isEmpty, "Check ran during the read")
+
+        await held.open()
+        await started?.value
+        #expect(!app.isDeciding && runner.reading == nil && !runner.isRunning)
+        #expect(app.syncQuestion == SyncQuestion.scopeSync(in: Self.edited), "the question did not come up")
+        #expect(await mutations().isEmpty)
+        app.cancelSync()
+        #expect(app.canChangeBinary && app.canRemoveFromSidebar(scope))
+        #expect(app.request(.addSkill(query: nil)), "sheets stayed refused after the read")
+    }
+
+    /// The one sheet that can still come up during the read is not the window's to refuse (the app-update sheet):
+    /// the question cannot be asked over it, so nothing runs and a toast says so.
+    @Test(.timeLimit(.minutes(1))) func aQuestionThatCannotBeAskedSaysSo() async throws {
+        let held = Gate()
+        await scriptScope(edited: true, gate: held)
+        let app = app()
+        let store = try store(of: app, DesignFixtures.api)
+        let runner = ActionRunner(queue: app.queue)
+        let started: Task<Void, Never>? = app.sync(store, runner: runner)
+        await held.arrived()
+        app.isAppUpdatePresenting = true
+        await held.open()
+        await started?.value
+        #expect(app.presentation == nil && app.syncQuestion == nil)
+        #expect(runner.toast?.text == SheetCopy.couldNotAsk && runner.toast?.tone == .warning)
+        #expect(await mutations().isEmpty)
+    }
+
+    /// Only the same request is the same click. During a Sync's read, a Sync of another scope and the banner's
+    /// Retry start nothing, read nothing, and say that another command is running; they are not handed the first
+    /// Sync's task as if they had been done.
+    @Test(.timeLimit(.minutes(1))) func anotherRequestDuringTheReadIsRefusedAloud() async throws {
+        let other = Scope.project(URL(fileURLWithPath: "/tmp/overwrite-confirm-other"))
+        let app = app()
+        app.settings.remember(project: other.root)
+        let runner = ActionRunner(queue: app.queue)
+        let store = try await failedSync(in: app, runner: runner)
+        let second = try #require(app.store(for: other))
+        second.preload(snapshot: DesignFixtures.api)
+        let banner = runner.banner
+
+        let held = Gate()
+        await scriptScope(edited: false, gate: held)
+        await client.lines(Self.sync, in: scope, [])
+        await scriptRefresh()
+        let first: Task<Void, Never>? = app.sync(store, runner: runner)
+        await held.arrived()
+        let same: Task<Void, Never>? = app.sync(store, runner: runner)
+        #expect(first != nil && same == first && runner.toast == nil)
+
+        let elsewhere: Task<Void, Never>? = app.sync(second, runner: runner)
+        #expect(elsewhere == nil, "another scope's Sync was taken for this one")
+        #expect(runner.toast?.text == SheetCopy.anotherRunInFlight && runner.toast?.tone == .warning)
+        runner.toast = nil
+        let retried: Task<Void, Never>? = app.retry(runner: runner)
+        #expect(retried == nil, "the Retry was taken for the Sync")
+        #expect(runner.toast?.text == SheetCopy.anotherRunInFlight)
+        #expect(runner.banner == banner, "the failure's banner went")
+
+        await held.open()
+        await first?.value
+        #expect(await count(of: Self.sync) == 2, "the failed Sync, then this one, once")
+        let invocations: [Invocation] = await client.invocations
+        #expect(invocations.filter { $0.scope == other }.isEmpty, "the other scope was read or synced")
+    }
+
+    /// A Sync whose scope the sidebar left during the read asks about a scope that is not shown any more, and says
+    /// which.
+    @Test(.timeLimit(.minutes(1))) func aSyncWhoseScopeIsNoLongerShownNamesIt() async throws {
+        let held = Gate()
+        await scriptScope(edited: true, gate: held)
+        let app = app()
+        let store = try store(of: app, DesignFixtures.api)
+        let runner = ActionRunner(queue: app.queue)
+        let started: Task<Void, Never>? = app.sync(store, runner: runner)
+        await held.arrived()
+        app.selectedScope = .personal
+        await held.open()
+        await started?.value
+        let question = try #require(app.syncQuestion)
+        #expect(question.scope == "overwrite-confirm-tests" && app.syncRequest?.scope == scope)
+        #expect(question.message.hasPrefix("This runs in overwrite-confirm-tests, not in the scope shown.\n\n"))
+        app.cancelSync()
+    }
+
+    /// The failed read's notice never takes a banner's place: the failure that is up keeps its banner and its
+    /// Retry (and an integrity failure stays until dismissed), and a toast carries the reason.
+    @Test(.timeLimit(.minutes(1))) func aFailedReadLeavesTheBannerThatIsUp() async throws {
+        let app = app()
+        let runner = ActionRunner(queue: app.queue)
+        let store = try await failedSync(in: app, runner: runner)
+        let banner = runner.banner
+        await app.sync(store, runner: runner)?.value
+        #expect(runner.banner == banner && runner.failedSync === store, "the failure and its Retry went")
+        #expect(runner.toast?.text == SheetCopy.localChangesNotChecked && runner.toast?.tone == .warning)
+        #expect(await count(of: Self.sync) == 1)
+    }
+
+    // MARK: - Which read counts
+
+    /// A refresh already in flight when Sync is clicked does not answer for it (it may have read the files before
+    /// the edit): Sync reads again, and asks about what that read finds.
+    @Test(.timeLimit(.minutes(1))) func aRefreshInFlightBeforeTheClickDoesNotCount() async throws {
+        let early = Gate()
+        await scriptScope(edited: false, gate: early)
+        let app = app()
+        let store = try store(of: app, DesignFixtures.api)
+        let runner = ActionRunner(queue: app.queue)
+        let refresh = Task { await store.refresh() }
+        await early.arrived()
+        await scriptScope(edited: true)
+        await app.sync(store, runner: runner)?.value
+        #expect(app.syncQuestion == SyncQuestion.scopeSync(in: Self.edited), "the earlier read answered for Sync")
+        #expect(await mutations().isEmpty)
+        await early.open()
+        await refresh.value
+        #expect(SyncQuestion.scopeSync(in: store.snapshot) != nil, "the earlier read landed over the later one")
+        app.cancelSync()
+    }
+
+    /// A refresh that starts after the click and replaces Sync's read (⌘R) does count: Sync waits for it to end
+    /// and decides from it, instead of saying that the skills could not be checked.
+    @Test(.timeLimit(.minutes(1))) func aRefreshThatReplacesTheReadAnswersForIt() async throws {
+        let (ours, later) = (Gate(), Gate())
+        await scriptScope(edited: false, gate: ours)
+        let app = app()
+        let store = try store(of: app, DesignFixtures.api)
+        let runner = ActionRunner(queue: app.queue)
+        let started: Task<Void, Never>? = app.sync(store, runner: runner)
+        await ours.arrived()
+        await scriptScope(edited: true, gate: later)
+        let refresh = Task { await store.refresh() }
+        await later.arrived()
+        // Sync's own read ends first, replaced: nothing is decided until the later one has ended.
+        await ours.open()
+        #expect(app.isDeciding && app.syncQuestion == nil && runner.banner == nil)
+        await later.open()
+        await refresh.value
+        await started?.value
+        #expect(runner.banner == nil && runner.toast == nil, "a replaced read was reported as a failed one")
+        #expect(app.syncQuestion == SyncQuestion.scopeSync(in: Self.edited))
+        #expect(await mutations().isEmpty)
+        app.cancelSync()
+    }
+
+    /// The read is not a refresh anybody asked for: it leaves the last Repair's result in the Health popover, and
+    /// when it replaces a refresh the user started, that refresh still gets its Activity row.
+    @Test(.timeLimit(.minutes(1))) func theReadKeepsWhatARefreshOwes() async throws {
+        let store = scopeStore(DesignFixtures.api)
+        let repaired = #"{"ok":true,"passed":[],"problems":[],"fixed":["links: relinked pdf"],"warnings":[]}"#
+        await scriptScope(edited: false)
+        await store.refreshAfterMutation(repair: DesignFixtures.decode(DoctorDocument.self, json: repaired))
+        let shown = try #require(store.snapshot?.doctor)
+        await scriptScope(edited: false)
+        #expect(await store.refreshBeforeReplacing())
+        #expect(store.snapshot?.doctor == shown, "the read dropped the Repair's result")
+
+        var rows: [ActionRunner.ActivityEntry] = []
+        store.recordActivity = { rows.append($0) }
+        let early = Gate()
+        await scriptScope(edited: false, gate: early)
+        let refresh = Task { await store.refresh() }
+        await early.arrived()
+        await scriptScope(edited: false)
+        #expect(await store.refreshBeforeReplacing())
+        #expect(rows.count == 1, "the refresh the user started lost its Activity row")
+        await early.open()
+        await refresh.value
+        #expect(rows.count == 1)
+    }
+
+    // MARK: - Reinstall from lock
+
+    /// The Security tab's "Reinstall from lock" runs after the yes to its own question, and reads the scope first
+    /// as Sync does: an edit that question named is not asked about twice, one it did not name is asked about
+    /// before `install --frozen` runs, and a read that fails runs nothing.
+    @Test(.timeLimit(.minutes(1))) func reinstallFromLockReadsTheScopeFirst() async throws {
+        let restore = Invocation.Command.install(frozen: true)
+        let app = app()
+        let runner = ActionRunner(queue: app.queue)
+        let store = try store(of: app, DesignFixtures.api)
+        let stale = SyncQuestion(run: .restore, restores: DesignFixtures.api.lockRestores, resolved: [])
+        let shown = SyncQuestion(run: .restore, restores: Self.edited.syncRestores, resolved: [])
+
+        // The read fails.
+        await app.restore(store, runner: runner, confirmed: shown)?.value
+        #expect(await mutations().isEmpty, "Reinstall ran without knowing whether a skill was edited")
+        #expect(runner.banner?.title == ActionCopy.couldNotRestore)
+        #expect(runner.banner?.reason == SheetCopy.localChangesNotChecked)
+        runner.dismissBanner()
+
+        // The read finds an edit the tab's question did not name.
+        await scriptScope(edited: true)
+        await app.restore(store, runner: runner, confirmed: stale)?.value
+        let question = try #require(app.syncQuestion, "an edit the question did not name was replaced unasked")
+        #expect(question == SyncQuestion.restore(in: Self.edited) && question.run == .restore)
+        #expect(await mutations().isEmpty)
+        await client.lines(restore, in: scope, [])
+        await scriptRefresh()
+        let yes: Task<Void, Never>? = app.confirmSync(question, runner: runner)
+        let task = try #require(yes, "the yes started no run")
+        await task.value
+        #expect(await count(of: restore) == 1)
+        #expect(await count(of: Self.sync) == 0, "the yes ran a plain Sync")
+
+        // The read finds what the tab's question named: no second question.
+        await client.lines(restore, in: scope, [])
+        await scriptScope(edited: true)
+        await scriptRefresh()
+        await app.restore(store, runner: runner, confirmed: shown)?.value
+        #expect(app.presentation == nil, "the same edit was asked about twice")
+        #expect(await count(of: restore) == 2)
+    }
+
+    // MARK: - The detail header
+
+    /// The header's Sync of a skill that is all Sync would touch asks nothing itself; pressed, it reads the scope,
+    /// and an edit made since the snapshot is asked about with the whole scope's question.
+    @Test(.timeLimit(.minutes(1))) func theHeadersSyncWithoutAQuestionReadsTheScopeToo() async throws {
+        let shown = DetailFixTests.snapshot("status.api", audit: "audit.api", without: ["jira-syntax"])
+        let app = app()
+        let runner = ActionRunner(queue: app.queue)
+        let store = try store(of: app, shown)
+        let entry = DesignFixtures.entry("sql-review", in: shown)
+        let header = SkillDetailView.header(
+            for: entry, store: store, runner: runner, tab: .constant(.overview), app: app
+        ) { _ in }
+        let fix = try #require(header.fix)
+        #expect(fix.question == nil && fix.isEnabled, "the header asks before any read")
+
+        let status = DetailFixTests.statusJSON(
+            "status.api", without: ["jira-syntax"], states: ["commit-message": "modified"])
+        await client.json(.status, in: scope, status)
+        await client.json(.audit, in: scope, DesignFixtures.text("audit.api", "json"))
+        await client.json(.doctor(fix: false), in: scope, ScopeStoreTests.cleanDoctor)
+        fix.start(nil)
+        // The press is a Sync in flight: the same request again is that one.
+        await app.sync(store, runner: runner)?.value
+        let question = try #require(app.syncQuestion, "the header's Sync replaced an edit unasked")
+        #expect(question.run == .scopeSync)
+        #expect(question.restores.contains { $0.skill == "commit-message" && $0.reason == .changed })
+        #expect(await mutations().isEmpty)
+        app.cancelSync()
+    }
+
+    /// The Retry's question is open and another run is in flight when the yes comes: nothing runs, and the toast
+    /// says that a command is running, not that the failed run was replaced.
+    @Test(.timeLimit(.minutes(1))) func aYesToARetryDuringARunSaysThatACommandIsRunning() async throws {
+        let app = app()
+        let runner = ActionRunner(queue: app.queue)
+        _ = try await failedSync(in: app, runner: runner)
+        await scriptScope(edited: true)
+        await app.retry(runner: runner)?.value
+        let question = try #require(app.syncQuestion)
+        runner.preloadRunning(title: ActionCopy.checking, in: scope)
+        let yes: Task<Void, Never>? = app.confirmSync(question, runner: runner)
+        #expect(yes == nil)
+        #expect(runner.toast?.text == SheetCopy.anotherRunInFlight && runner.toast?.tone == .warning)
+        #expect(await count(of: Self.sync) == 1)
     }
 }

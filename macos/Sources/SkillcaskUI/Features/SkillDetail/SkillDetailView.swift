@@ -53,11 +53,10 @@ struct SkillDetailView: View {
     /// The header of `entry` over `store`: its sheets go through `request`, and its Sync and Repair start the run
     /// the toolbar starts, enabled as there: Repair through `ActionRunner.start`, Sync through
     /// `AppStore.sync(_:runner:confirmed:)`, which reads the scope again first and asks when a skill was edited that
-    /// the header's own question did not name (without `app`, a header drawn outside the window, Sync starts as
-    /// Repair does). A function of its arguments, so tests build it.
+    /// the header's own question did not name. A function of its arguments, so tests build it.
     static func header(
         for entry: SkillEntry, store: ScopeStore, runner: ActionRunner, tab: Binding<DetailTab>,
-        app: AppStore? = nil, request: @escaping (AppStore.Sheet) -> Void
+        app: AppStore, request: @escaping (AppStore.Sheet) -> Void
     ) -> DetailHeader {
         DetailHeader(
             entry: entry, isOffline: store.isOffline, selectedTab: tab,
@@ -69,7 +68,7 @@ struct SkillDetailView: View {
             onRemove: { request(.remove(skills: [entry.id])) },
             onReviewChanges: { request(.update(for: entry)) },
             onRun: { action, confirmed in
-                guard action == .sync, let app else {
+                guard action == .sync else {
                     runner.start(action, in: store)
                     return
                 }
@@ -99,15 +98,22 @@ struct SkillDetailView: View {
                 onCheck: { Task { await store.loadDetail() } },
                 targetLine: contentsTarget, onTargetShown: { contentsTarget = nil })
         case .security:
+            let content = SecurityContent(entry: entry, snapshot: store.snapshot)
             SecurityTab(
-                content: SecurityContent(entry: entry, snapshot: store.snapshot), checkedAt: store.snapshot?.checkedAt,
+                content: content, checkedAt: store.snapshot?.checkedAt,
                 isBusy: runner.isRunning,
                 onShowInFile: { line in
                     let next = SecurityContent.showInFile(line)
                     contentsTarget = next.contentsTarget
                     tab = next.tab
                 },
-                onReinstall: { runner.start(.restoreFromLock, in: store) },
+                // The yes to the tab's question, which named `content.restores`: the scope is read again, and the
+                // question asked once more only for an edit it did not name (`AppStore.restore`).
+                onReinstall: {
+                    app.restore(
+                        store, runner: runner,
+                        confirmed: SyncQuestion(run: .restore, restores: content.restores, resolved: []))
+                },
                 onEmptyClick: { store.clearSelection() })
         case .versions:
             VersionsTab(

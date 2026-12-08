@@ -338,24 +338,34 @@ them by number; the numbers have gaps.
   screen can be older than an edit (live refresh follows only the selected scope, a debounce and
   a `status` behind, and a snapshot's age says nothing about edits), so the Sync of the whole
   scope (the toolbar, Scope › Sync, the Health card and its popover, the detail header, and the
-  Retry of a failed Sync) and Update in the Review Update sheet (one package or Update All, also
-  its Retry) first read the scope again (`status`, `audit`, `doctor`; shown as a refresh, no
-  Activity row). When that read names a locked skill changed on disk, Sync asks "Sync and replace
+  Retry of a failed Sync), the Security tab's "Reinstall from lock" with its Retry, and Update in
+  the Review Update sheet (one package or Update All, also its Retry) first read the scope again
+  (`status`, `audit`, `doctor`; shown as a refresh, no Activity row of its own, the last Repair's
+  result stays in the Health popover). A refresh already in flight does not answer for that
+  read; one that replaces it (⌘R) does, and is waited for. When that read names a locked skill changed on disk, Sync asks "Sync and replace
   edited files?" and Update asks "Update and replace edited files?". Both name the skills changed
   on disk and those not installed, Sync also the packages that need sync; the run starts only
   from the yes, which is the destructive button, and Cancel changes nothing. When the read finds
   nothing changed on disk, Sync and Update start without a question. When the read fails, nothing
   runs and the app says that the skills could not be checked for local changes (the banner; in
   the sheet, its failure banner; for a Retry a toast, so the banner keeps its Retry): running
-  blind could replace exactly the edit the read is for. A second click while the read is in
-  flight starts nothing. Sync's question is pinned to its scope like a sheet and counts as one
-  (no other sheet or alert opens over it); asked about another scope than the one shown (the
-  Retry of a failed run, whose banner shows in every scope) it names that scope first. The detail
+  blind could replace exactly the edit the read is for; a banner that is already up (another
+  failure, an integrity failure) is never replaced by that notice, which is then a toast. The
+  read counts as a run in flight: every button a run disables is disabled (in every scope, the
+  banner's Retry too, which shows a spinner), no sheet or alert opens, and a sheet's command is
+  refused as during a run. The same click again (same action, same scope) starts nothing; should
+  another action or another scope's Sync get through all the same, it starts nothing and a toast
+  says that another command is running. Sync's question is pinned to its scope like a sheet and
+  counts as one (no other sheet or alert opens over it); asked about another scope than the one
+  shown (the Retry of a failed run, whose banner shows in every scope, or a Sync whose scope the
+  sidebar left during the read) it names that scope first. "Reinstall from lock" is read for
+  after the yes to the tab's own question, and asked about once more only for an edit that
+  question did not name. The detail
   header's own "Sync the whole scope?" is answered before the read; after its yes the scope's
   question is asked only when the read finds an edit the header's question did not name. The
   Retry of a failed Sync that was asked about runs as any Retry does (the banner goes when it
   starts); when another run ended while its question was open, the yes runs nothing and a toast
-  says so. The Retry of a failed "Reinstall from lock" asks the Security tab's "Reinstall … from
+  says so (or that a command is running, when one is). The Retry of a failed "Reinstall from lock" asks the Security tab's "Reinstall … from
   the lock?" again when a skill it puts back is changed on disk. What stays open: the question
   lists the skills as that one read found them, so an edit made after it (while the question is
   open, or in the moment between the read and the CLI's own comparison) is not seen and is
@@ -364,7 +374,11 @@ them by number; the numbers have gaps.
   so the app cannot know whether one was edited (such a package alone asks nothing in the
   toolbar; the detail header's Sync asks for it); and Add, Remove and Adopt, whose commands put
   back the same skills and so replace their edits silently, the same loss, with no question in
-  the app: left for that CLI-side guard.
+  the app: left for that CLI-side guard. Also not covered: the read cannot be cancelled (it ends
+  with its commands or their time limit); a question that cannot be asked because the app-update
+  or the onboarding sheet came up during the read runs nothing and says so in a toast; and a
+  scope whose store went away during the read is dropped without a word, nothing of it being on
+  screen.
 - The Add Skill sheet stays open after an add, so several skills can be added in one visit. The
   progress covers the body during the run; then the results are back with the same query, source
   filter and scroll position, the selection and the keyboard on the added row (the field keeps the
