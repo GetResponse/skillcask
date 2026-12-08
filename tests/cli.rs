@@ -624,6 +624,80 @@ fn add_takes_several_specs_at_once() {
 }
 
 #[test]
+fn add_names_the_github_spec_for_a_pasted_repository() {
+    let s = Server::start();
+    s.simple("acme/simple", "1.0.0", "simple");
+    let p = with_github(Project::new(&s), &s);
+    p.manifest(&s, "");
+    let before = p.read("skills.toml");
+    for (spec, want) in [
+        ("https://github.com/acme/tools", "github:acme/tools"),
+        ("https://github.com/acme/tools/", "github:acme/tools"),
+        ("https://github.com/acme/tools.git", "github:acme/tools"),
+        ("https://www.github.com/acme/tools", "github:acme/tools"),
+        ("http://github.com/acme/tools", "github:acme/tools"),
+        ("github.com/Acme/Tools", "github:acme/tools"),
+        ("https://github.com/acme/tools/tree/v2", "github:acme/tools@v2"),
+        ("https://github.com/acme/tools/tree/main/skills/one", "github:acme/tools"),
+        ("Acme/Tools", "github:acme/tools"),
+    ] {
+        let out = p.expect(&["add", spec], 1);
+        assert!(out.contains("is not a valid package name"), "{spec}: {out}");
+        assert!(out.contains(&format!("hint: for a GitHub repository, run skillcask add {want}\n")), "{spec}: {out}");
+    }
+    let out = p.expect(&["add", "https://gitlab.com/acme/tools"], 1);
+    assert!(out.contains(r#""https://gitlab.com/acme/tools" is not a valid package name"#) && !out.contains("hint:"), "{out}");
+
+    // owner/repo is a Composer name first: a hint only when no registry has it, and no GitHub request.
+    let out = p.expect(&["add", "acme/tools"], 1);
+    assert!(out.contains("package acme/tools not found in repositories fix"), "{out}");
+    assert!(out.contains("hint: if acme/tools is a GitHub repository, run skillcask add github:acme/tools\n"), "{out}");
+    assert!(!p.expect(&["add", "acme/tools", "--repository", "fix"], 1).contains("hint:"));
+
+    // Only what is one word to a shell goes after `@`; a percent-encoded ref names no ref.
+    for (spec, want) in [
+        ("acme/tools@>=1.0", "if acme/tools is a GitHub repository, run skillcask add github:acme/tools\n"),
+        ("acme/tools@1.*", "if acme/tools is a GitHub repository, run skillcask add github:acme/tools\n"),
+        ("acme/tools@^1.0", "if acme/tools is a GitHub repository, run skillcask add github:acme/tools@^1.0\n"),
+        ("acme/tools@main", "if acme/tools is a GitHub repository, run skillcask add github:acme/tools@main\n"),
+        ("acme/tools.git", "if acme/tools.git is a GitHub repository, run skillcask add github:acme/tools\n"),
+        ("HTTPS://GitHub.com/acme/tools", "for a GitHub repository, run skillcask add github:acme/tools\n"),
+        ("https://github.com/acme/tools/tree/$(id)", "for a GitHub repository, run skillcask add github:acme/tools\n"),
+        ("https://github.com/acme/tools/tree/feature%2Fx", "for a GitHub repository, run skillcask add github:acme/tools\n"),
+    ] {
+        let out = p.expect(&["add", spec], 1);
+        assert!(out.contains(&format!("hint: {want}")), "{spec}: {out}");
+    }
+    // No hint for an SSH address, for credentials in a URL, or when a registry is named.
+    for args in [
+        &["add", "git@github.com:acme/tools.git"][..],
+        &["add", "https://user:secret@github.com/acme/tools"],
+        &["add", "https://github.com/acme/tools", "--repository", "fix"],
+    ] {
+        let out = p.expect(args, 1);
+        assert!(!out.contains("hint:") && !out.contains("github:"), "{args:?}: {out}");
+    }
+    assert!(!s.log().iter().any(|l| l.starts_with("/repos/")), "{:?}", s.log());
+    assert_eq!(p.read("skills.toml"), before);
+
+    // No hint for a command the manifest refuses, or one that would turn an entry into a GitHub one.
+    p.write("skills.toml", &before.replace("[repositories]\n", "[repositories]\ngithub = false\n"));
+    for spec in ["https://github.com/acme/tools", "acme/tools", "acme/tools@main"] {
+        assert!(!p.expect(&["add", spec], 1).contains("hint:"), "{spec}");
+    }
+    p.manifest(&s, "\"acme/tools\" = \"^1.0\"\n");
+    for spec in ["https://github.com/acme/tools", "Acme/Tools", "acme/tools", "acme/tools@main"] {
+        let out = p.expect(&["add", spec], 1);
+        assert!(!out.contains("github:"), "{spec}: {out}");
+    }
+    p.write("skills.toml", &before);
+
+    p.ok(&["add", "acme/simple"]);
+    let toml = p.read("skills.toml");
+    assert!(toml.contains("\"acme/simple\" = \"^1.0\"") && !toml.contains("github"), "{toml}");
+}
+
+#[test]
 fn github_branch_respects_cooldown_and_selects_skills() {
     let s = Server::start();
     let (old, new) = ("a".repeat(40), "b".repeat(40));
@@ -1357,4 +1431,21 @@ fn global_adopt_puts_the_copy_back_when_add_fails() {
     let out = p.global(&["add", "--adopt", "github:acme/tools/two"], 1);
     assert!(out.contains("github-requires = true"), "{out}");
     assert_eq!(std::fs::read_to_string(h.join(".agents/skills/two/SKILL.md")).unwrap(), "old");
+}
+
+#[test]
+fn a_run_reads_a_registry_root_once() {
+    let s = Server::start();
+    s.simple("acme/one", "1.0.0", "one");
+    s.simple("acme/two", "1.0.0", "two");
+    let p = Project::new(&s);
+    p.manifest(&s, "");
+    let roots = |from: usize| s.log()[from..].iter().filter(|l| l.starts_with("/packages.json")).count();
+    p.ok(&["add", "acme/one", "acme/two"]);
+    assert_eq!(roots(0), 1, "add: {:?}", s.log());
+    for command in [&["update"][..], &["info", "acme/one"], &["outdated"]] {
+        let before = s.log().len();
+        p.ok(command);
+        assert_eq!(roots(before), 1, "{command:?}: {:?}", &s.log()[before..]);
+    }
 }

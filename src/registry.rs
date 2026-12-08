@@ -90,8 +90,9 @@ const SEARCH_LIMIT: usize = 30;
 
 type Versions = Vec<Map<String, Value>>;
 
-pub struct Registry<'a> {
-    http: &'a Http,
+/// The run's HTTP client and each repository's `packages.json`, read once per run.
+pub struct Registry {
+    http: Http,
     roots: RefCell<HashMap<String, Rc<(Url, Value)>>>,
 }
 
@@ -252,9 +253,13 @@ fn candidates(package: &str, versions: Vec<Map<String, Value>>, base: &Url) -> V
     out
 }
 
-impl<'a> Registry<'a> {
-    pub fn new(http: &'a Http) -> Self {
+impl Registry {
+    pub fn new(http: Http) -> Self {
         Registry { http, roots: RefCell::new(HashMap::new()) }
+    }
+
+    pub fn http(&self) -> &Http {
+        &self.http
     }
 
     fn root(&self, repo: &Repository) -> Result<Rc<(Url, Value)>> {

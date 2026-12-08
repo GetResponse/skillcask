@@ -33,7 +33,8 @@ pub struct Ctx {
     pub read_only: bool,
     /// `add --adopt`: replace an unmanaged global skill of the same name (D38).
     pub adopt: bool,
-    http: OnceCell<Http>,
+    /// One per run: it holds the HTTP client and what the registries answered.
+    registry: OnceCell<Registry>,
 }
 
 /// A downloaded, verified and unpacked dist, kept so `add`/`update` do not download twice.
@@ -74,15 +75,19 @@ impl Fetched {
 
 impl Ctx {
     pub fn new(s: Scope, verbose: bool, limits: Limits, interactive: bool) -> Ctx {
-        Ctx { s, verbose, limits, interactive, read_only: false, adopt: false, http: OnceCell::new() }
+        Ctx { s, verbose, limits, interactive, read_only: false, adopt: false, registry: OnceCell::new() }
+    }
+
+    fn registry(&self) -> Result<&Registry> {
+        if let Some(r) = self.registry.get() {
+            return Ok(r);
+        }
+        let h = Http::new(&self.s.config, self.verbose)?;
+        Ok(self.registry.get_or_init(|| Registry::new(h)))
     }
 
     fn http(&self) -> Result<&Http> {
-        if let Some(h) = self.http.get() {
-            return Ok(h);
-        }
-        let h = Http::new(&self.s.config, self.verbose)?;
-        Ok(self.http.get_or_init(|| h))
+        Ok(self.registry()?.http())
     }
 
     fn manifest_or_default(&self) -> Result<Manifest> {
@@ -151,7 +156,7 @@ impl Ctx {
             let c = github::resolve(self.http()?, req, m.min_release_age(&repo), Timestamp::now())?;
             return Ok((repo, c));
         }
-        let (repo, cands) = find(&Registry::new(self.http()?), m, req, locked)?;
+        let (repo, cands) = find(self.registry()?, m, req, locked)?;
         let c = registry::select(&cands, &req.name, &req.constraint, m.min_release_age(&repo), Timestamp::now())?;
         Ok((repo, c))
     }
@@ -164,7 +169,7 @@ impl Ctx {
             let r = SkillReq { constraint: v.to_string(), github: Some(mode), ..req.clone() };
             return Ok((github::repository_of(req), github::resolve(self.http()?, &r, SignedDuration::ZERO, Timestamp::now())?));
         }
-        let (repo, cands) = find(&Registry::new(self.http()?), m, req, locked)?;
+        let (repo, cands) = find(self.registry()?, m, req, locked)?;
         let c = registry::select(&cands, &req.name, v, SignedDuration::ZERO, Timestamp::now())?;
         Ok((repo, c))
     }
@@ -252,8 +257,7 @@ impl Ctx {
             }
             None => {
                 let Some(repo) = locked_repository(m, req, Some(p)).filter(|_| fits()) else { return Ok(None) };
-                let found =
-                    Registry::new(self.http()?).versions(repo, &req.name)?.and_then(|cs| cs.into_iter().find(|c| c.version == p.version));
+                let found = self.registry()?.versions(repo, &req.name)?.and_then(|cs| cs.into_iter().find(|c| c.version == p.version));
                 let Some(c) = found else { return Ok(None) };
                 Candidate { dist: p.dist.clone(), time: p.released, dist_shasum: None, ..c }
             }
@@ -1516,7 +1520,11 @@ fn plan_add(ctx: &Ctx, m: &Manifest, spec: &str, repository: Option<String>) -> 
         None => (spec.to_string(), None),
     };
     if !manifest::valid_package_name(&name) {
-        bail!(MANIFEST, "{name:?} is not a valid package name (vendor/name, lowercase)");
+        let e = Error::new(MANIFEST, format!("{name:?} is not a valid package name (vendor/name, lowercase)"));
+        return Err(match github_hint(m, &name, constraint.as_deref()).filter(|_| repository.is_none()) {
+            Some(cmd) => e.hint(format!("for a GitHub repository, run {cmd}")),
+            None => e,
+        });
     }
     if let Some(r) = &repository
         && m.repository(r).is_none()
@@ -1532,22 +1540,92 @@ fn plan_add(ctx: &Ctx, m: &Manifest, spec: &str, repository: Option<String>) -> 
         };
     }
     if let Some(c) = &constraint {
-        Constraint::parse(c).map_err(|e| Error::new(MANIFEST, e))?;
+        Constraint::parse(c).map_err(|e| {
+            // `@main` is a ref, which only a GitHub or git entry takes.
+            let e = Error::new(MANIFEST, e);
+            match github_hint(m, &name, Some(c)).filter(|_| repository.is_none() && existing.is_none()) {
+                Some(cmd) => e.hint(format!("if {name} is a GitHub repository, run {cmd}")),
+                None => e,
+            }
+        })?;
         if !m.policy.allow_ranges && !version::is_exact(c) {
             bail!(MANIFEST, "policy.allow-ranges = false requires an exact version, got {c:?}");
         }
     }
+    let typed = constraint.clone();
     let repository = repository.or_else(|| existing.as_ref().and_then(|e| e.repository.clone()));
     let constraint = constraint.or_else(|| existing.as_ref().map(|e| e.constraint.clone()));
 
     let lock = Lock::load(&ctx.s.config)?;
     let probe = SkillReq { name: name.clone(), repository: repository.clone(), ..Default::default() };
-    let (repo, cands) = find(&Registry::new(ctx.http()?), m, &probe, lock.get(&name))?;
+    let (repo, cands) = find(ctx.registry()?, m, &probe, lock.get(&name)).map_err(|e| {
+        // A name that is not in any registry may be a GitHub repository; its form says nothing more.
+        // Not for an entry of skills.toml: the hinted command would turn it into a GitHub one.
+        let missing = repository.is_none()
+            && existing.is_none()
+            && e.hint.is_none()
+            && e.msg.starts_with(&format!("package {name} not found in repositories"));
+        match github_hint(m, &name, typed.as_deref()).filter(|_| missing) {
+            Some(cmd) => e.hint(format!("if {name} is a GitHub repository, run {cmd}")),
+            None => e,
+        }
+    })?;
     let c = registry::select(&cands, &name, constraint.as_deref().unwrap_or("*"), m.min_release_age(&repo), Timestamp::now())?;
     let constraint = constraint.unwrap_or_else(|| default_constraint(&c, m.policy.allow_ranges));
     let (skills, rename) = existing.map(|e| (e.skills, e.rename)).unwrap_or_default();
     let req = SkillReq { name, constraint, repository, skills, rename, ..Default::default() };
     Ok(Planned { req, repo, c, must_have: Vec::new() })
+}
+
+/// `skillcask add github:…` for `name` (see `github_spec_of`) when `m` takes that GitHub
+/// repository and has no other entry of its name, which the command would turn into a GitHub one.
+fn github_hint(m: &Manifest, name: &str, at: Option<&str>) -> Option<String> {
+    let spec = github_spec_of(name, at)?;
+    let repo = spec["github:".len()..].split('@').next().unwrap_or_default();
+    let allowed = m.check_source(&SkillReq { name: repo.to_string(), ..Default::default() }).is_ok();
+    (allowed && m.skill(repo).is_none_or(|e| e.github.is_some())).then(|| format!("skillcask add {spec}"))
+}
+
+/// The `github:` spec for a GitHub repository written as a browser shows it,
+/// `[http[s]://][www.]github.com/owner/repo[.git][/tree/<ref>][/…]`, or as `owner/repo[.git]` (any
+/// case; one `.git` is dropped in both); `at` (the `@` part) wins over the `/tree/` ref, and is left out when the shell could
+/// read it as more than a word. `None` for anything else, other hosts included: only a hint, the
+/// spec is never rewritten.
+fn github_spec_of(name: &str, at: Option<&str>) -> Option<String> {
+    fn strip<'s>(s: &'s str, prefix: &str) -> Option<&'s str> {
+        s.get(..prefix.len()).filter(|h| h.eq_ignore_ascii_case(prefix)).map(|_| &s[prefix.len()..])
+    }
+    let rest = strip(name, "https://").or_else(|| strip(name, "http://")).unwrap_or(name);
+    let path = strip(rest, "github.com/").or_else(|| strip(rest, "www.github.com/"));
+    let url = path.is_some();
+    let path = path.unwrap_or(name).split(['?', '#']).next().unwrap_or_default();
+    let mut parts = path.split('/');
+    let (owner, repo) = (parts.next()?, parts.next()?);
+    let more: Vec<&str> = parts.filter(|p| !p.is_empty()).collect();
+    if !url && !more.is_empty() {
+        return None;
+    }
+    let repo = repo.strip_suffix(".git").unwrap_or(repo);
+    // What GitHub allows, checked before lowercasing: hosts and Composer vendors (`.`, `_`) are no owners.
+    let owner_ok = (1..=39).contains(&owner.len())
+        && !owner.starts_with('-')
+        && !owner.ends_with('-')
+        && !owner.contains("--")
+        && owner.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    if !owner_ok || repo.is_empty() || !repo.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) {
+        return None;
+    }
+    let repo_name = format!("{owner}/{repo}").to_lowercase();
+    if !manifest::valid_package_name(&repo_name) {
+        return None;
+    }
+    let tree = match more[..] {
+        ["tree", r] => Some(r),
+        _ => None,
+    };
+    let word = |a: &&str| !a.is_empty() && a.chars().all(|c| c.is_ascii_alphanumeric() || "._/^~+-".contains(c));
+    let at = at.or(tree).filter(word);
+    Some(format!("github:{repo_name}{}", at.map(|a| format!("@{a}")).unwrap_or_default()))
 }
 
 /// `owner/repo[/skill][@constraint-or-ref]`, the form skills.sh shows as `owner/repo/skill`.
@@ -1900,7 +1978,7 @@ pub fn outdated(ctx: &Ctx, strict: bool, json: bool) -> Result<()> {
     let lock = Lock::load(&ctx.s.config)?;
     // Only --strict needs what `update` resolves, and fails as `update` would on a conflict.
     let w = if strict { deps::wanted(&m, &lock)?.reqs } else { Vec::new() };
-    let reg = Registry::new(ctx.http()?);
+    let reg = ctx.registry()?;
     let now = Timestamp::now();
     /// Release times of a row's versions, and when a `within` still in its cooldown becomes eligible.
     #[derive(Default)]
@@ -1942,7 +2020,7 @@ pub fn outdated(ctx: &Ctx, strict: bool, json: bool) -> Result<()> {
             }
             continue;
         }
-        let (repo, cands) = find(&reg, &m, req, p)?;
+        let (repo, cands) = find(reg, &m, req, p)?;
         let age = m.min_release_age(&repo);
         if let Some(p) = p.filter(|_| strict)
             && let Ok(c) = registry::select(&cands, &req.name, &eff.constraint, age, now)
@@ -2476,8 +2554,7 @@ struct AdvisoryCheck {
 }
 
 fn advisory_findings(ctx: &Ctx, m: &Manifest, lock: &Lock) -> Result<AdvisoryCheck> {
-    let http = ctx.http()?;
-    let reg = Registry::new(http);
+    let (http, reg) = (ctx.http()?, ctx.registry()?);
     let repos = m.allowed_repositories();
     let github_repos = format!("{}/repos/", github::api());
     let mut out = AdvisoryCheck::default();
@@ -2604,7 +2681,7 @@ pub fn search(ctx: &Ctx, query: Option<&str>, json: bool, skills_sh: Option<bool
             setting = Some(on);
         }
     }
-    let results = Registry::new(ctx.http()?).search(&m.allowed_repositories(), query, &m.policy.deny_packages)?;
+    let results = ctx.registry()?.search(&m.allowed_repositories(), query, &m.policy.deny_packages)?;
     let mut found = Vec::new();
     if skills_sh.or(setting).unwrap_or(false) {
         if !m.github_allowed() {
@@ -2847,7 +2924,7 @@ pub fn info(ctx: &Ctx, target: &str, json: bool) -> Result<()> {
         (repo, c, versions, released.into_iter().collect(), None)
     } else {
         let probe = existing.cloned().unwrap_or_else(|| SkillReq { name: name.clone(), ..Default::default() });
-        let (repo, cands) = find(&Registry::new(ctx.http()?), &m, &probe, locked)?;
+        let (repo, cands) = find(ctx.registry()?, &m, &probe, locked)?;
         let now = Timestamp::now();
         let c = match (at, locked) {
             (Some(a), _) => registry::select(&cands, &name, a, SignedDuration::ZERO, now)?,
@@ -3075,6 +3152,66 @@ mod tests {
         assert_eq!(first_sentence("Upgrade React (e.g. 18 to 19). Then more."), "Upgrade React (e.g. 18 to 19).");
         assert_eq!(first_sentence("No period"), "No period");
         assert_eq!(first_sentence(&"x".repeat(150)).chars().count(), 100);
+    }
+
+    #[test]
+    fn github_spec_of_reads_what_a_browser_shows() {
+        let (too_long, longest) = (format!("{}/tools", "a".repeat(40)), format!("{}/tools", "a".repeat(39)));
+        let longest_spec = format!("github:{longest}");
+        for (input, at, want) in [
+            ("https://github.com/Acme/Tools", None, Some("github:acme/tools")),
+            ("https://github.com/acme/tools/", None, Some("github:acme/tools")),
+            ("https://github.com/acme/tools.git", None, Some("github:acme/tools")),
+            ("http://www.github.com/acme/tools", None, Some("github:acme/tools")),
+            ("github.com/acme/tools", None, Some("github:acme/tools")),
+            ("https://github.com/acme/tools/tree/v2", None, Some("github:acme/tools@v2")),
+            ("https://github.com/acme/tools/tree/main/skills/one", None, Some("github:acme/tools")),
+            ("https://github.com/acme/tools/tree/v2", Some("^1.0"), Some("github:acme/tools@^1.0")),
+            ("https://github.com/acme/tools?tab=readme#top", None, Some("github:acme/tools")),
+            ("Acme/Agent-Tools", None, Some("github:acme/agent-tools")),
+            ("acme/tools", Some("main"), Some("github:acme/tools@main")),
+            ("https://github.com/acme", None, None),
+            ("https://gitlab.com/acme/tools", None, None),
+            ("gitlab.com/acme/tools", None, None),
+            ("https://notgithub.com/acme/tools", None, None),
+            ("acme/tools/one", None, None),
+            ("tools", None, None),
+            // Hosts and Composer vendors are no GitHub owners, also when they case-fold to one.
+            ("gitlab.com/acme", None, None),
+            ("GitLab.com/Acme", None, None),
+            ("gist.github.com/abc", None, None),
+            ("raw.githubusercontent.com/o", None, None),
+            ("vendor_x/pkg", None, None),
+            ("\u{212A}elvin/tools", None, None),
+            ("-acme/tools", None, None),
+            ("acme-/tools", None, None),
+            ("ac--me/tools", None, None),
+            (too_long.as_str(), None, None),
+            (longest.as_str(), None, Some(longest_spec.as_str())),
+            // What the shell would read as more than a word is left out.
+            ("acme/tools", Some(">=1.0"), Some("github:acme/tools")),
+            ("acme/tools", Some("1.*"), Some("github:acme/tools")),
+            ("acme/tools", Some("^1.0"), Some("github:acme/tools@^1.0")),
+            ("https://github.com/acme/tools/tree/$(id)", None, Some("github:acme/tools")),
+            ("https://github.com/acme/tools/tree/feature%2Fx", None, Some("github:acme/tools")),
+            ("https://github.com/acme/tools/tree/", None, Some("github:acme/tools")),
+            ("https://github.com/acme/tools/tree/feature/x", None, Some("github:acme/tools")),
+            ("https://github.com/acme/tools/issues/5", None, Some("github:acme/tools")),
+            ("https://github.com/acme/tools/pull/3", None, Some("github:acme/tools")),
+            ("https://github.com/acme/tools/blob/main/x", None, Some("github:acme/tools")),
+            // What `plan_add` passes after splitting at the first `@`.
+            ("git", Some("github.com:acme/tools.git"), None),
+            ("github.com/acme", None, None),
+            ("github.com.evil.example/acme/tools", None, None),
+            ("evilgithub.com/acme/tools", None, None),
+            ("https://user:secret", Some("github.com/acme/tools"), None),
+            ("HTTPS://GitHub.com/acme/tools", None, Some("github:acme/tools")),
+            ("Http://WWW.github.com/acme/tools", None, Some("github:acme/tools")),
+            ("acme/tools.git", None, Some("github:acme/tools")),
+            ("acme/tools.git.git", None, Some("github:acme/tools.git")),
+        ] {
+            assert_eq!(github_spec_of(input, at).as_deref(), want, "{input}");
+        }
     }
 
     #[test]
