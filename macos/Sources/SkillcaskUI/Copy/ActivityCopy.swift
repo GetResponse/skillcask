@@ -95,6 +95,8 @@ public enum ActivityCopy {
         case .killed: "stopped"
         // Invented: the app stopped a read that did not answer within `GuardedClient.readTimeout`.
         case .timedOut: "timed out"
+        // Invented: exit 3 or 2 on GitHub's rate limit (D75), which "network error" or "sign-in needed" would misname.
+        case .rateLimited: "rate limited"
         case .unreadable: "unreadable output"
         case .notRun: "not run"
         case .failed(let code):
@@ -118,7 +120,7 @@ public enum ActivityCopy {
         case .ok: .ok
         case .findings, .refused: .warning
         case .cancelled, .notRun: .neutral
-        case .failed, .killed, .timedOut, .unreadable: .error
+        case .failed, .rateLimited, .killed, .timedOut, .unreadable: .error
         }
     }
 

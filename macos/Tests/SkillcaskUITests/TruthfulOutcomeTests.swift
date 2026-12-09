@@ -242,7 +242,7 @@ import Testing
 extension CLIError {
     /// A `.failed` with exit `code`.
     fileprivate func isFailed(_ code: Int32) -> Bool {
-        if case .failed(let exit, _, _, _) = self { exit.status == code } else { false }
+        if case .failed(let exit, _, _, _, _) = self { exit.status == code } else { false }
     }
 }
 

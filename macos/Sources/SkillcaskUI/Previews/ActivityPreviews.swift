@@ -81,7 +81,7 @@ private struct ActivitySample: View {
         let api = ShellCopy.name(of: Boot.apiScope)
         let banner = DesignFixtures.signInBanner
         var signIn: [OutputLine] = []
-        if case .failed(_, let message, let hint, _) = banner.error {
+        if case .failed(_, let message, let hint, _, _) = banner.error {
             signIn = [.stderr("error: \(message)")] + (hint.map { [.stderr("hint: \($0)")] } ?? [])
         }
         return [

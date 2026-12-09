@@ -37,6 +37,8 @@ public struct UserMessage: Hashable, Sendable {
     public var isTimeout = false
     /// The CLI exited with its network code: the banner draws the network mark.
     public var isNetwork = false
+    /// GitHub's rate limit (`GitHubRateLimit`), not a network failure: the banner draws the hourglass. Invented.
+    public var isRateLimit = false
 
     public init(
         title: String, reason: String? = nil, action: String? = nil, details: String? = nil,
@@ -102,6 +104,26 @@ public enum ErrorCopy {
     public static let networkAction = "Check your connection and try again."
     /// The integrity action when the CLI gave no hint (Components board).
     public static let integrityAction = "This can mean the source was tampered with."
+    /// Invented (no board shows it): GitHub's rate limit (D75), in place of the CLI's sentence. Exit 3, which
+    /// reads as a network failure, is not one here.
+    public static let rateLimitTitle = "GitHub’s rate limit was reached."
+    /// Invented, with `rateLimitTitle`: `Try again after 16:23.` (`Try again later.` without a time); when a token
+    /// would lift the limit (exit 2, the request carried none), `Add a GitHub token in Settings for a far higher
+    /// limit, or try again after 16:23.`
+    public static func rateLimitAction(_ limit: GitHubRateLimit, timeZone: TimeZone = .current) -> String {
+        let wait = rateLimitWait(limit, timeZone: timeZone) ?? "later"
+        return limit.tokenLiftsIt
+            ? "Add a GitHub token in Settings for a far higher limit, or try again \(wait)." : "Try again \(wait)."
+    }
+    /// `after 16:23`: when trying again after `limit` can work (`GitHubRateLimit.tryAgainAt`) on the Mac's clock,
+    /// rounded up to the minute so the time shown is never early. A time, not a wait: it stays true on screen.
+    /// Nil when the CLI named neither a wait nor a reset.
+    public static func rateLimitWait(_ limit: GitHubRateLimit, timeZone: TimeZone = .current) -> String? {
+        limit.tryAgainAt.map { at in
+            let minute = (at.timeIntervalSinceReferenceDate / 60).rounded(.up) * 60
+            return "after \(ActivityCopy.clock(Date(timeIntervalSinceReferenceDate: minute), timeZone: timeZone))"
+        }
+    }
     public static let cancelled = "Cancelled."
     /// S13, CLI missing (Onboarding board, short form).
     public static let binaryMissingTitle = "Skillcask needs its command-line tool."
@@ -221,7 +243,11 @@ public enum ErrorCopy {
 
     private static func base(for error: CLIError) -> UserMessage {
         switch error {
-        case .failed(let code, let message, let hint, let stderr):
+        case .failed(let code, let message, let hint, let stderr, _):
+            // Exit 3 or 2 that names GitHub's rate limit (D75): not offline, and a token helps only with exit 2.
+            if let limit = GitHubRateLimit(error) {
+                return rateLimited(limit, details: details(stderr) ?? details(message))
+            }
             return failed(code: code, message: message, hint: hint, stderr: stderr)
         case .cancelled:
             return UserMessage(title: cancelled, severity: .neutral)
@@ -297,6 +323,16 @@ public enum ErrorCopy {
         case .file, .other:
             return UserMessage(title: title, action: hintAction, details: transcript)
         }
+    }
+
+    /// GitHub's rate limit in the app's words (the CLI's sentence stays in Details): Open Settings when a token
+    /// would lift it, else Retry; never the network mark.
+    private static func rateLimited(_ limit: GitHubRateLimit, details: String?) -> UserMessage {
+        var message = UserMessage(
+            title: rateLimitTitle, action: rateLimitAction(limit), details: details,
+            remedy: limit.tokenLiftsIt ? .signIn : .retry)
+        message.isRateLimit = true
+        return message
     }
 
     /// A refusal by the project's policy (AddSkill-States draws it amber: the fix is a conversation, not a repair).

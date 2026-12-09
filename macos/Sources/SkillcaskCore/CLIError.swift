@@ -21,8 +21,10 @@ public enum CLIError: Error, Hashable, Sendable {
     /// moved, its volume not mounted, or not reachable for this user). `reason` is what the system said, which
     /// tells a folder that is not there from one this user may not open.
     case folderMissing(path: String, reason: String)
-    /// The CLI exited non-zero without printing a document; `message` and `hint` come from stderr.
-    case failed(code: ExitCode, message: String, hint: String?, stderr: String)
+    /// The CLI exited non-zero without printing a document; `message` and `hint` come from stderr. `receivedAt` is
+    /// when the run ended (`RunResult.receivedAt`), which turns a wait the CLI names (`retry in 2 min`) into a time
+    /// that does not go stale on screen.
+    case failed(code: ExitCode, message: String, hint: String?, stderr: String, receivedAt: ReceivedAt = .unknown)
     /// The task was cancelled and the child terminated on our request.
     case cancelled
     /// The child died from a signal we did not send.
@@ -34,4 +36,23 @@ public enum CLIError: Error, Hashable, Sendable {
     case outputTooLarge(limit: Int)
     /// A read-only command did not answer within `after` (`GuardedClient.readTimeout`); the app stopped it.
     case timedOut(after: Duration)
+}
+
+extension CLIError {
+    /// When a failed run ended. It travels with the failure but is not part of what the failure says: two failures
+    /// with the same words compare equal (and hash alike) whenever they happened.
+    public struct ReceivedAt: Hashable, Sendable {
+        /// Nil where no run produced the error (a fake client, a preview).
+        public let date: Date?
+
+        public static let unknown = ReceivedAt(nil)
+
+        public init(_ date: Date?) {
+            self.date = date
+        }
+
+        public static func == (_: ReceivedAt, _: ReceivedAt) -> Bool { true }
+
+        public func hash(into _: inout Hasher) {}
+    }
 }

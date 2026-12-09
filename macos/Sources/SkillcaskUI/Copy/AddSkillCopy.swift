@@ -274,6 +274,7 @@ public enum AddSkillCopy {
                 severity: .warning, remedy: .retry)
         message.isNetwork = cause?.isNetwork ?? false
         message.isTimeout = cause?.isTimeout ?? false
+        message.isRateLimit = cause?.isRateLimit ?? false
         return message
     }
     /// Invented: in the refusal's place while the skills.toml entries of selected GitHub results are read.
@@ -494,7 +495,7 @@ public enum AddSkillCopy {
         _ error: CLIError, spec: PackageSpec?, source: SourceKind? = nil, personal: Bool = false
     ) -> UserMessage {
         let plain = ErrorCopy.message(for: error)
-        guard case .failed(.problem, let text, _, _) = error, let spec else { return plain }
+        guard case .failed(.problem, let text, _, _, _) = error, let spec else { return plain }
         if plain.severity == .warning {
             let kind: SourceKind? =
                 switch spec.kind {

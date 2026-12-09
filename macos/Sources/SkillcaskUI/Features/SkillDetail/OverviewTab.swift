@@ -79,6 +79,10 @@ struct OverviewTab: View {
             MessageStrip(
                 .info, text: StripCopy.detailsOffline, density: .strip,
                 trailing: .button(OutcomeCopy.retry, action: onRetry))
+        case .rateLimited(let limit):
+            MessageStrip(
+                .info, text: StripCopy.detailsRateLimited(limit), symbol: MessageStrip.rateLimitSymbol,
+                density: .strip, trailing: .button(OutcomeCopy.retry, action: onRetry))
         case .abandoned(let replacement):
             MessageStrip(
                 .warning, text: StripCopy.abandoned(replacement: replacement), monoFragment: replacement,

@@ -113,7 +113,7 @@ private enum EmptyStateSamples {
 
     @MainActor static var unreadable: EmptyState {
         let path: String? =
-            if case .failed(_, _, _, let stderr) = DesignFixtures.unreadableFile.error { stderr } else { nil }
+            if case .failed(_, _, _, let stderr, _) = DesignFixtures.unreadableFile.error { stderr } else { nil }
         return EmptyState(
             icon: "xmark.square", tone: .error,
             title: EmptyCopy.unreadableTitle(fileName: DesignFixtures.apiDocsFile.name),

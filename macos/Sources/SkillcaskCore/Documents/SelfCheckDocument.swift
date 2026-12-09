@@ -85,7 +85,7 @@ extension CLIClient {
     /// PATH)` with exit 1 (`src/main.rs` `plugin`, every release since 0.9.0), or clap's `unrecognized subcommand
     /// 'self-check'` should a release parse it as a usage error (exit 1 here, 2 in clap's default).
     static func isUnknownSelfCheck(_ error: CLIError) -> Bool {
-        guard case .failed(let code, let message, _, _) = error, code == .problem || code == .signIn else {
+        guard case .failed(let code, let message, _, _, _) = error, code == .problem || code == .signIn else {
             return false
         }
         return message.hasPrefix(#"unknown command "self-check""#)
