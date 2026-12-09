@@ -698,6 +698,30 @@ fn add_names_the_github_spec_for_a_pasted_repository() {
 }
 
 #[test]
+fn errors_never_quote_the_user_info_of_a_url() {
+    let s = Server::start();
+    let p = with_github(Project::new(&s), &s);
+    p.manifest(&s, "");
+    let before = p.read("skills.toml");
+    for url in [
+        "https://placeholder-user:placeholder-pass@github.com/acme/tools",
+        "https://placeholder-user:placeholder-pass@github.com/acme/tools@v1",
+        "https://placeholder-user:placeholder-pass@example.com/acme/tools",
+    ] {
+        for spec in [url.to_string(), format!("github:{url}"), format!("git:{url}"), format!("acme/tools@{url}")] {
+            for args in [&["add", spec.as_str()][..], &["info", spec.as_str()]] {
+                let out = p.expect(args, 1);
+                assert!(!out.contains("placeholder-user") && !out.contains("placeholder-pass"), "{args:?}: {out}");
+                assert!(out.contains("no user name or password in a URL; put tokens in auth.json"), "{args:?}: {out}");
+                assert!(out.contains("://github.com/acme/tools") || out.contains("://example.com/"), "{args:?}: {out}");
+            }
+        }
+    }
+    assert!(s.log().is_empty(), "{:?}", s.log());
+    assert_eq!(p.read("skills.toml"), before);
+}
+
+#[test]
 fn github_branch_respects_cooldown_and_selects_skills() {
     let s = Server::start();
     let (old, new) = ("a".repeat(40), "b".repeat(40));
