@@ -34,7 +34,8 @@ public struct GitHubRateLimit: Hashable, Sendable {
         isSecondary ? retryAt : [retryAt, resetsAt].compactMap { $0 }.max()
     }
 
-    /// The limit `message` (the CLI's `error:` line) reports; nil when it reports none.
+    /// The limit `message` (the CLI's `error:` line) reports; nil when it reports none. Only its first line is
+    /// read: a limit hit on a dependency carries `required by: …` on the next (`required_by`, `src/commands.rs`).
     /// - Parameters:
     ///   - receivedAt: When the run ended, which the wait counts from; nil leaves `retryAt` nil.
     ///   - tokenLiftsIt: The CLI exited 2.
@@ -43,7 +44,8 @@ public struct GitHubRateLimit: Hashable, Sendable {
         // `Regex` is not `Sendable`, so it cannot be a static.
         let shape =
             #/(?<before>.*?)https?://\S+: HTTP (?:403|429): GitHub API (?:secondary rate limit reached; retry in (?<secondary>\d+s|\d+ min|a minute or later)|rate limit reached(?:, retry in (?<after>\d+s|\d+ min))?(?:, it resets at (?<reset>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)(?<left> \(in (?:\d+s|\d+ min)\))?)?(?:; set .+ for a far higher limit)?)/#
-        guard let match = message.wholeMatch(of: shape), !match.before.contains("git: ") else { return nil }
+        let firstLine = message.prefix { !$0.isNewline }
+        guard let match = firstLine.wholeMatch(of: shape), !match.before.contains("git: ") else { return nil }
         let wait = (match.secondary ?? match.after).flatMap { Self.seconds(String($0)) }
         let reset = match.left == nil ? nil : match.reset.flatMap { try? Date(String($0), strategy: .iso8601) }
         self.init(
