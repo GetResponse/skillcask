@@ -38,10 +38,9 @@ struct ScopeToolbar: ToolbarContent {
 
     /// The Sync button's action: `AppStore.sync(_:runner:)`, which asks first when it would replace a skill
     /// changed on disk. A function of the toolbar's values, so a test presses it without a window toolbar.
-    func sync() {
-        if let store {
-            app.sync(store, runner: runner)
-        }
+    /// Returns what `AppStore.sync` does, for that test.
+    @discardableResult func sync() -> Task<Void, Never>? {
+        store.flatMap { app.sync($0, runner: runner) }
     }
 
     var body: some ToolbarContent {

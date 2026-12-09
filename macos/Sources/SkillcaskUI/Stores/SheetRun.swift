@@ -279,6 +279,15 @@ import SkillcaskCore
         UserMessage(title: failure, reason: SheetCopy.anotherRunInFlight, severity: .neutral)
     }
 
+    /// Shows `message` as the failure of a command the sheet did not start (the scope could not be read for local
+    /// changes, `ReviewStore.requestUpdate`): nothing ran, so there is no run for Details. Nothing while a run is
+    /// in flight.
+    func refuse(_ message: UserMessage) {
+        guard !isRunning else { return }
+        runID = nil
+        phase = .failed(message)
+    }
+
     /// Starts the phase; false when this sheet already runs, or the app does (then the phase says so).
     private func begin(title: String, failure: String, runner: ActionRunner) -> Bool {
         guard !isRunning else { return false }

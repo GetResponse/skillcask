@@ -216,24 +216,6 @@ import Testing
         #expect(ActionCopy.restored("api") == "Restored api from the lock")
     }
 
-    @Test func reinstallRunsOnlyAfterConfirmation() {
-        var gate = SecurityContent.ReinstallGate()
-        // A confirm without a question asked runs nothing.
-        let unasked = gate.confirm()
-        #expect(!unasked)
-        gate.request()
-        #expect(gate.isAsking)
-        gate.cancel()
-        let cancelled = gate.confirm()
-        #expect(!gate.isAsking && !cancelled)
-        gate.request()
-        let confirmed = gate.confirm()
-        #expect(confirmed && !gate.isAsking)
-        // The question is closed after a yes: a second confirm runs nothing.
-        let again = gate.confirm()
-        #expect(!again)
-    }
-
     @Test func reinstallWarnsThatEditsAreLost() {
         #expect(
             SecurityCopy.reinstallNote

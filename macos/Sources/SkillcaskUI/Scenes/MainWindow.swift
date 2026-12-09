@@ -190,12 +190,14 @@ public struct MainWindow: View {
         .preferredColorScheme(.dark)
 }
 
-/// The confirmation in front of a Sync of the whole scope that would replace a skill changed on disk
-/// (`AppStore.sync(_:runner:)`, Q15), on a presenter of its own so it never shares one with the scope sheets or the
-/// Remove alert. Pinned to the scope Sync was asked for, like them: the yes starts the run there
-/// (`AppStore.confirmSync(_:runner:)`, with the question the dialog showed, so it does not matter whether SwiftUI
-/// sets the binding back before or after the button's action), Cancel or a dismissal runs nothing.
-private struct SyncQuestionHost: ViewModifier {
+/// The one confirmation in front of a Sync, a "Reinstall from lock" or their Retry (`AppStore.sync`,
+/// `AppStore.restore`, `AppStore.retry`, Q15), wherever the run was asked for: the toolbar, the menus, the Overview,
+/// the detail header, the Security tab, the banner. On a presenter of its own, so it never shares one with the scope
+/// sheets or the Remove alert, and the only dialog of its run, so none follows another. Pinned to the scope the run
+/// was asked for, like them: the yes starts the run there (`AppStore.confirmSync(_:runner:)`, with the question the
+/// dialog showed, so it does not matter whether SwiftUI sets the binding back before or after the button's action),
+/// Cancel or a dismissal runs nothing. Not private: the detail's host tests put it around the detail.
+struct SyncQuestionHost: ViewModifier {
     let app: AppStore
     let runner: ActionRunner
 

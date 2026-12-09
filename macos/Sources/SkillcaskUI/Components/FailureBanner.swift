@@ -34,6 +34,7 @@ public struct FailureBanner: View {
     private let onDismiss: (() -> Void)?
     private let onRetry: (() -> Void)?
     private let onSignIn: (() -> Void)?
+    private let isRetrying: Bool
 
     /// - Parameters:
     ///   - message: From `ErrorCopy`.
@@ -41,10 +42,14 @@ public struct FailureBanner: View {
     ///   - onDismiss: Removes the banner; nil hides the button.
     ///   - onRetry: Runs again; shown only for `remedy == .retry`.
     ///   - onSignIn: Opens Settings at the token field; shown only for `remedy == .signIn`.
+    ///   - isRetrying: This banner's Retry was pressed and has not started its run yet (the scope is read first,
+    ///     `AppStore.isRetrying`): Retry is disabled and a spinner beside it shows the wait, wherever the banner
+    ///     is drawn. False during any other read or run.
     public init(
         _ message: UserMessage, onDetails: (() -> Void)? = nil, onDismiss: (() -> Void)? = nil,
-        onRetry: (() -> Void)? = nil, onSignIn: (() -> Void)? = nil
+        onRetry: (() -> Void)? = nil, onSignIn: (() -> Void)? = nil, isRetrying: Bool = false
     ) {
+        self.isRetrying = isRetrying
         self.message = message
         self.onDetails = onDetails
         self.onDismiss = onDismiss
@@ -181,7 +186,7 @@ public struct FailureBanner: View {
                 link(OutcomeCopy.openSettings, action: onSignIn)
             }
             if let onRetry, Self.showsRetry(message) {
-                button(OutcomeCopy.retry, action: onRetry)
+                retryButton(onRetry)
             }
             if let onDetails {
                 link(OutcomeCopy.details, action: onDetails)
@@ -203,11 +208,20 @@ public struct FailureBanner: View {
     private var trailingControls: some View {
         HStack(spacing: Spacing.s) {
             if let onRetry {
-                button(OutcomeCopy.retry, action: onRetry)
+                retryButton(onRetry)
             }
             if let onDismiss {
                 button(OutcomeCopy.dismiss, action: onDismiss)
             }
+        }
+    }
+
+    /// Retry, disabled with a spinner beside it while `isRetrying`.
+    @ViewBuilder private func retryButton(_ action: @escaping () -> Void) -> some View {
+        button(OutcomeCopy.retry, action: action)
+            .disabled(isRetrying)
+        if isRetrying {
+            Spinner()
         }
     }
 

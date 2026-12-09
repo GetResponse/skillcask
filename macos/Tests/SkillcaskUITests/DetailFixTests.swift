@@ -40,6 +40,19 @@ import Testing
         _ status: String, audit: String? = nil, doctor: String? = nil, without dropped: Set<String> = [],
         states: [String: String] = [:], drifted: [String: String] = [:]
     ) -> ScopeSnapshot {
+        let edited = statusJSON(status, without: dropped, states: states, drifted: drifted)
+        return ScopeSnapshot(
+            status: DesignFixtures.decode(StatusDocument.self, json: edited),
+            audit: audit.map { DesignFixtures.decode(AuditDocument.self, $0) },
+            doctor: doctor.map { DesignFixtures.decode(DoctorDocument.self, $0) }, outdated: nil)
+    }
+
+    /// The `status --json` of a fixture scope with some entries left out or in another state: what `snapshot`
+    /// decodes, and what a scripted client answers a refresh with.
+    static func statusJSON(
+        _ status: String, without dropped: Set<String> = [], states: [String: String] = [:],
+        drifted: [String: String] = [:]
+    ) -> String {
         let data = Data(DesignFixtures.text(status, "json").utf8)
         guard var object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
             let rows = object["entries"] as? [[String: Any]]
@@ -59,10 +72,7 @@ import Testing
         guard let edited = try? JSONSerialization.data(withJSONObject: object) else {
             preconditionFailure("\(status) cannot be written back")
         }
-        return ScopeSnapshot(
-            status: DesignFixtures.decode(StatusDocument.self, json: String(decoding: edited, as: UTF8.self)),
-            audit: audit.map { DesignFixtures.decode(AuditDocument.self, $0) },
-            doctor: doctor.map { DesignFixtures.decode(DoctorDocument.self, $0) }, outdated: nil)
+        return String(decoding: edited, as: UTF8.self)
     }
 
     /// The agents fixture without the package row that needs sync: jira-syntax is all Sync would touch.

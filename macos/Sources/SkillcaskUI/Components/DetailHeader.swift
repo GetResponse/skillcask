@@ -34,11 +34,9 @@ public struct DetailHeader: View {
     public let onAdopt: () -> Void
     public let onRemove: () -> Void
     public let onReviewChanges: () -> Void
-    /// Starts Sync or Repair for the whole scope: the caller hands the action to `ActionRunner.start`.
+    /// Starts Sync or Repair for the whole scope: the caller hands Repair to `ActionRunner.start` and Sync to
+    /// `AppStore.sync(_:runner:of:)`, which reads the scope again and asks before it runs.
     public let onRun: (ActionRunner.Action) -> Void
-
-    /// The confirmation in front of a Sync that would touch other skills.
-    @State private var syncGate = SecurityContent.ReinstallGate()
 
     public init(
         entry: SkillEntry, isOffline: Bool = false, selectedTab: Binding<DetailTab>, requiredBy: [String]? = nil,
@@ -264,10 +262,7 @@ public struct DetailHeader: View {
         let help: String
         /// As the toolbar's Sync and the Scope menu's Repair (`DetailActions.canRun`).
         let isEnabled: Bool
-        /// What the button asks before it starts, when Sync would touch more than this skill
-        /// (`DetailActions.syncQuestion`); nil for a Sync that starts at once and for Repair.
-        let question: SyncQuestion?
-        /// Hands the toolbar's action to `onRun`: at once, or from the confirmation's yes.
+        /// Hands the toolbar's action to `onRun`.
         let start: () -> Void
     }
 
@@ -279,21 +274,16 @@ public struct DetailHeader: View {
         return Fix(
             title: title, help: DetailCopy.fixHelp(run, resolves: resolves) ?? title,
             isEnabled: DetailActions.canRun(run, snapshot: snapshot, isBusy: isBusy),
-            question: run == .sync ? DetailActions.syncQuestion(of: entry, in: snapshot) : nil,
             start: { onRun(run) })
     }
 
-    /// `fix` as a button, after the project skill's note: the Iris primary, like Update and Adopt. A Sync that
-    /// would touch more than its skill asks first (`SyncConfirmation`, which also drops a question left open when
-    /// the button goes or stops asking).
+    /// `fix` as a button, after the project skill's note: the Iris primary, like Update and Adopt. It asks
+    /// nothing itself: a Sync that would touch more than its skill is asked about by the window, once, after the
+    /// scope was read again (`AppStore.sync(_:runner:of:)`).
     @ViewBuilder private var fixButton: some View {
         if let fix {
             Button {
-                if fix.question != nil {
-                    syncGate.request()
-                } else {
-                    fix.start()
-                }
+                fix.start()
             } label: {
                 Text(fix.title).fontWeight(.semibold)
             }
@@ -301,8 +291,6 @@ public struct DetailHeader: View {
             .tint(Color.accent)
             .help(fix.help)
             .disabled(!fix.isEnabled)
-            .modifier(SyncConfirmation(gate: $syncGate, question: fix.question, onConfirm: fix.start))
-            .onChange(of: entry.id) { syncGate.cancel() }
         }
     }
 

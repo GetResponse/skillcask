@@ -168,7 +168,7 @@ public struct DetailActions: Hashable, Sendable {
         (snapshot?.entries ?? []).filter { if case .needsSync = $0.health { true } else { false } }.map(\.name)
     }
 
-    /// Whether the header's Sync asks first (`SyncConfirmation`): it would restore another skill, or resolve
+    /// Whether the header's Sync asks first (`SyncQuestion.skillSync`): it would restore another skill, or resolve
     /// skills.toml and rewrite skills.lock (`syncResolved`). A Sync that touches this skill alone runs at once. The
     /// toolbar's Sync has a rule of its own (`SyncQuestion.scopeSync`).
     public static func syncAsks(of entry: SkillEntry, in snapshot: ScopeSnapshot?) -> Bool {

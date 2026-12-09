@@ -68,6 +68,16 @@ import SkillcaskDomain
     // MARK: - State
 
     public private(set) var current: RunningAction?
+    /// The read of a scope in front of a run that may replace edited files (`beginReading(in:)`); nil while none
+    /// is in flight. It counts as a run in flight (`isRunning`), so nothing else starts and no sheet that would
+    /// run something opens during it, but it is no `current`: it has no transcript, no Cancel and no Activity row.
+    public private(set) var reading: Reading?
+
+    /// A read in front of a run, and the scope it reads.
+    public struct Reading: Hashable, Sendable {
+        let id: UUID
+        public let scope: Scope
+    }
     /// This session's finished runs, newest first, at most `ActivityEntry.limit` (S15). Nothing is written to disk.
     public private(set) var activity: [ActivityEntry] = []
     /// Every run recorded this session, also the ones `activity` no longer keeps (the drawer's header count).
@@ -197,7 +207,7 @@ import SkillcaskDomain
     /// returns nil when nothing has failed since the last success, when the scope's store is gone, or while another
     /// run is in flight; otherwise it returns the new run's task.
     @discardableResult public func retry() -> Task<Void, Never>? {
-        guard let failedRun, !failedRun.isIntegrity, let store = failedRun.store, current == nil else { return nil }
+        guard let failedRun, !failedRun.isIntegrity, let store = failedRun.store, !isRunning else { return nil }
         outcome = nil
         return Task {
             await run(
@@ -245,11 +255,29 @@ import SkillcaskDomain
 
     // MARK: - Derived
 
-    /// Whether any run is in flight. One run at a time in the whole app (`run` refuses a second while `current` is
-    /// set), so every scope's toolbar, menu and Overview actions that start a run or open a mutating sheet (Add
-    /// Skill… included, through `ToolbarRules.canAddSkill`) are disabled while it is true.
+    /// Whether any run is in flight, or the read in front of one (`reading`). One run at a time in the whole app
+    /// (`run` refuses a second while this is true), so every scope's toolbar, menu and Overview actions that start
+    /// a run or open a mutating sheet (Add Skill… included, through `ToolbarRules.canAddSkill`) are disabled while
+    /// it is true.
     public var isRunning: Bool {
-        current != nil
+        current != nil || reading != nil
+    }
+
+    /// Marks the read of `scope` in front of a run as in flight, so that nothing else starts until
+    /// `endReading(_:)`; nil, and nothing changes, while a run or another read is in flight. Whoever begins it
+    /// ends it before it starts the run the read was for.
+    func beginReading(in scope: Scope) -> Reading? {
+        guard !isRunning else { return nil }
+        let reading = Reading(id: UUID(), scope: scope)
+        self.reading = reading
+        return reading
+    }
+
+    /// Ends `reading` if it is still the one in flight.
+    func endReading(_ reading: Reading) {
+        if self.reading == reading {
+            self.reading = nil
+        }
     }
 
     // MARK: - Actions
@@ -409,7 +437,7 @@ import SkillcaskDomain
         announce: Bool = true, onEnd: (@MainActor @Sendable (RunEnd, UUID) -> Void)? = nil,
         onStdout: (@MainActor @Sendable (_ stdout: [OutputLine]) -> Void)? = nil
     ) async -> RunEnd? {
-        guard current == nil else { return nil }
+        guard !isRunning else { return nil }
         let failureTitle = failure ?? OutcomeCopy.couldNot(title)
         let report: @Sendable (String, [OutputLine]) -> String = report ?? { scope, _ in outcomeText(scope) }
         if origin == .window {

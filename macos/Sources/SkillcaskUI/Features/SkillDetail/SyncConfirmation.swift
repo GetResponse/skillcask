@@ -17,23 +17,52 @@ public struct SyncQuestion: Hashable, Sendable {
         case scopeSync
         /// Review Update's Update, for one package or Update All: asked when it replaces a skill changed on disk.
         case update
-        /// The Retry of a failed "Reinstall from lock" (`install --frozen`), whose first click the Security tab
-        /// asked about (`RestoreConfirmation`): asked again when it replaces a skill changed on disk.
+        /// The Security tab's "Reinstall from lock" and "Install from lock" (`install --frozen`): always asked,
+        /// the tab's own skill first.
+        case reinstall
+        /// The Retry of a failed "Reinstall from lock", where no skill is "this one": asked when it replaces a
+        /// skill changed on disk.
         case restore
     }
 
     public let run: Run
     /// Every locked skill the run puts back, the detail's own first for the header's Sync
-    /// (`DetailActions.syncRestores`), else in list order (`ScopeSnapshot.syncRestores`).
+    /// (`DetailActions.syncRestores`) and the Security tab's restore (`SecurityContent.restores(of:in:)`), else in
+    /// list order (`ScopeSnapshot.syncRestores`).
     public let restores: [LockRestore]
     /// The packages that need sync, which Sync resolves before it installs (`DetailActions.syncResolved`); empty
     /// when skills.lock is installed as it is, and for Update, which leaves them to Sync.
     public let resolved: [String]
+    /// The name of the scope the run acts on, set only when that is not the scope the window shows (the Retry of
+    /// another scope's failed run, `AppStore`): the message then says so first.
+    public let scope: String?
 
-    public init(run: Run = .skillSync, restores: [LockRestore], resolved: [String]) {
+    public init(run: Run = .skillSync, restores: [LockRestore], resolved: [String], scope: String? = nil) {
         self.run = run
         self.restores = restores
         self.resolved = resolved
+        self.scope = scope
+    }
+
+    /// The same question, saying that it runs in `scope`.
+    public func asked(in scope: String) -> SyncQuestion {
+        SyncQuestion(run: run, restores: restores, resolved: resolved, scope: scope)
+    }
+
+    /// The run replaces edited files of at least one of `restores`; when every restored skill is only missing, no
+    /// edit is lost.
+    public static func replacesFiles(_ restores: [LockRestore]) -> Bool {
+        restores.contains { $0.reason == .changed }
+    }
+
+    /// What the detail header's Sync of `entry` asks, nil when it starts at once. `entry` is the row as the read
+    /// in front of the run found it, nil when it is gone. While it is still not installed, the header's own
+    /// question when Sync touches more than that skill (`DetailActions.syncQuestion`), with every skill changed
+    /// on disk named in it; otherwise, and for a row that is installed by now or gone, the whole scope's rule
+    /// (`scopeSync(in:)`), so an edit is never replaced unasked.
+    public static func skillSync(of entry: SkillEntry?, in snapshot: ScopeSnapshot?) -> SyncQuestion? {
+        guard let entry, entry.state == .notInstalled else { return scopeSync(in: snapshot) }
+        return DetailActions.syncQuestion(of: entry, in: snapshot) ?? scopeSync(in: snapshot)
     }
 
     /// What the Sync of the whole scope asks, nil when it starts at once: it asks only when a locked skill is
@@ -42,7 +71,7 @@ public struct SyncQuestion: Hashable, Sendable {
     /// named, with its warning, when the question is asked.
     public static func scopeSync(in snapshot: ScopeSnapshot?) -> SyncQuestion? {
         let restores = snapshot?.syncRestores ?? []
-        guard RestoreConfirmation.replacesFiles(restores) else { return nil }
+        guard replacesFiles(restores) else { return nil }
         return SyncQuestion(run: .scopeSync, restores: restores, resolved: DetailActions.syncResolved(in: snapshot))
     }
 
@@ -50,8 +79,19 @@ public struct SyncQuestion: Hashable, Sendable {
     /// locked skill is known to be changed on disk, in any package of the scope.
     public static func update(in snapshot: ScopeSnapshot?) -> SyncQuestion? {
         let restores = snapshot?.syncRestores ?? []
-        guard RestoreConfirmation.replacesFiles(restores) else { return nil }
+        guard replacesFiles(restores) else { return nil }
         return SyncQuestion(run: .update, restores: restores, resolved: [])
+    }
+
+    /// What the Security tab's "Reinstall from lock" of `entry` asks, nil when it runs at once. `entry` is the row
+    /// as the read in front of the run found it, nil when it is gone. While it still has something to restore, the
+    /// tab's question, always (also when every skill is only missing), with its own skill first and every other
+    /// skill `install --frozen` puts back (`SecurityContent.restores(of:in:)`). A row with nothing left to restore
+    /// asks as the Retry does (`restore(in:)`): only when another skill is changed on disk.
+    public static func reinstall(of entry: SkillEntry?, in snapshot: ScopeSnapshot?) -> SyncQuestion? {
+        let restores = entry.map { SecurityContent.restores(of: $0, in: snapshot) } ?? []
+        guard !restores.isEmpty else { return restore(in: snapshot) }
+        return SyncQuestion(run: .reinstall, restores: restores, resolved: [])
     }
 
     /// What the Retry of a failed "Reinstall from lock" asks, nil when it runs at once: `install --frozen` re-places
@@ -59,7 +99,7 @@ public struct SyncQuestion: Hashable, Sendable {
     /// does), and it asks only when one of them is changed on disk.
     public static func restore(in snapshot: ScopeSnapshot?) -> SyncQuestion? {
         let restores = snapshot?.syncRestores ?? []
-        guard RestoreConfirmation.replacesFiles(restores) else { return nil }
+        guard replacesFiles(restores) else { return nil }
         return SyncQuestion(run: .restore, restores: restores, resolved: [])
     }
 
@@ -68,15 +108,21 @@ public struct SyncQuestion: Hashable, Sendable {
         case .skillSync: DetailCopy.syncQuestion
         case .scopeSync: DetailCopy.scopeSyncQuestion
         case .update: ReviewUpdateCopy.overwriteQuestion
-        case .restore: SecurityCopy.restoreQuestion(restores)
+        case .reinstall, .restore: SecurityCopy.restoreQuestion(restores)
         }
     }
 
     public var message: String {
+        scope.map { SheetCopy.runsInScope($0) + "\n\n" + runMessage } ?? runMessage
+    }
+
+    /// What the run does and to which skills, without the scope.
+    private var runMessage: String {
         switch run {
         case .skillSync: DetailCopy.syncMessage(restores: restores, resolved: resolved)
         case .scopeSync: DetailCopy.syncMessage(restores: restores, resolved: resolved, wholeScope: true)
         case .update: ReviewUpdateCopy.overwriteMessage(restores)
+        case .reinstall: SecurityCopy.restoreMessage(restores)
         case .restore: SecurityCopy.retryRestoreMessage(restores)
         }
     }
@@ -85,21 +131,22 @@ public struct SyncQuestion: Hashable, Sendable {
         switch run {
         case .skillSync, .scopeSync: DetailCopy.syncConfirm
         case .update: ReviewUpdateCopy.overwriteConfirm
-        case .restore: SecurityCopy.restoreConfirm(restores)
+        case .reinstall, .restore: SecurityCopy.restoreConfirm(restores)
         }
     }
 
     /// The confirming button is destructive (Q15): edited files of a restored skill are replaced, or a package
     /// needs sync, whose skills `status` does not list, so an edit inside one cannot be ruled out.
-    public var isDestructive: Bool { RestoreConfirmation.replacesFiles(restores) || !resolved.isEmpty }
+    public var isDestructive: Bool { Self.replacesFiles(restores) || !resolved.isEmpty }
 }
 
 /// The dialog of a `SyncQuestion`, wherever it is asked: its title, its message, its confirming button
 /// (destructive when edits are replaced) and Cancel. Each place that asks owns what "asked" means and hands it in
-/// as `isPresented`: the header's gate (`SyncConfirmation`), the window's presentation (`MainWindow`), the Review
-/// Update sheet's store. The dialog keeps the question it opened with and hands it to `onConfirm`, so the yes
-/// names what was asked even when `isPresented` was set back, and `question` cleared, before the button's action
-/// ran.
+/// as `isPresented`: the window's presentation (`SyncQuestionHost`) and the Review Update sheet's store. Both hold
+/// the question from the moment it is asked until it is answered, so the dialog cannot show another list than the
+/// one its yes is checked against; the dialog also keeps the question it opened with and hands it to `onConfirm`,
+/// so the yes names what was asked even when `isPresented` was set back, and `question` cleared, before the
+/// button's action ran.
 struct SyncQuestionDialog: ViewModifier {
     /// Nil while nothing is asked.
     let question: SyncQuestion?
@@ -117,41 +164,5 @@ struct SyncQuestionDialog: ViewModifier {
         } message: { asked in
             Text(asked.message)
         }
-    }
-}
-
-/// The confirmation in front of the detail header's Sync: it names the skills the run restores and the packages
-/// that need sync, and claims the pinned version only when the lock is not rewritten. `onConfirm` runs only after
-/// the yes to a question that was asked (`SecurityContent.ReinstallGate`). The question is dropped, not kept for
-/// the next button, when its button leaves the header (a refresh shows the skill installed) or stops asking.
-struct SyncConfirmation: ViewModifier {
-    @Binding var gate: SecurityContent.ReinstallGate
-    /// Nil while Sync would start at once: nothing is asked.
-    let question: SyncQuestion?
-    let onConfirm: () -> Void
-
-    func body(content: Content) -> some View {
-        content
-            .modifier(
-                SyncQuestionDialog(
-                    question: question, isPresented: isPresented,
-                    onConfirm: { _ in
-                        if gate.confirm() {
-                            onConfirm()
-                        }
-                    }, onCancel: { gate.cancel() })
-            )
-            .onChange(of: question == nil) {
-                if question == nil {
-                    gate.cancel()
-                }
-            }
-            .onDisappear { gate.cancel() }
-    }
-
-    private var isPresented: Binding<Bool> {
-        Binding(
-            get: { gate.isAsking && question != nil },
-            set: { if !$0 { gate.cancel() } })
     }
 }

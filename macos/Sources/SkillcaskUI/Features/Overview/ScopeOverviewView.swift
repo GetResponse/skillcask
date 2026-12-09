@@ -234,11 +234,23 @@ struct ScopeOverviewView: View {
             actions: block.actions.enumerated()
                 .map { index, action in
                     let (title, hint, perform) = button(for: action)
-                    return index == 0
+                    let made: EmptyState.Action =
+                        index == 0
                         ? .primary(title, shortcutHint: hint, perform: perform)
                         : .secondary(title, shortcutHint: hint, perform: perform)
+                    return made.disabled(isDisabled(action))
                 },
             style: .dashed, textWidth: EmptyState.notSetUpTextWidth)
+    }
+
+    /// Set Up waits for a run (or the read in front of one) as every run does; Remove from Sidebar for a sheet
+    /// pinned to the scope or a read of it (`AppStore.canRemoveFromSidebar`). Both would do nothing if pressed.
+    private func isDisabled(_ action: SetUpBlock.Action) -> Bool {
+        switch action {
+        case .setUp: runner.isRunning
+        case .openFolder: false
+        case .removeFromSidebar: !app.canRemoveFromSidebar(store.scope)
+        }
     }
 
     private func button(for action: SetUpBlock.Action) -> (title: String, hint: String?, perform: () -> Void) {
