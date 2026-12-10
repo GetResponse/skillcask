@@ -777,9 +777,7 @@ impl Ctx {
         let hand = hand_written(s, lock, &old_managed.difference(&kept).cloned().collect(), &locals)?;
         let (left, replaced) = self.left(m, lock, old)?;
         for n in &left {
-            let run = format!("`skillcask {}install --force={n}`", if s.global { "--global " } else { "" });
-            let how = if ui::agent() { format!("ask the user before {run} replaces it") } else { format!("{run} replaces it") };
-            crate::ui::warn(format!("kept {}: modified; {how}", s.show(&format!("{STORE}/{n}"))));
+            crate::ui::warn(format!("kept {}: modified; {}", s.show(&format!("{STORE}/{n}")), force_hint(s, n)));
         }
 
         // `requires` is not covered by any hash; checked before anything is placed, it cannot make
@@ -1349,6 +1347,23 @@ enum Owned {
     /// No record yet (0.1.2 wrote none): the trees of the lock now and before the command; one of
     /// these, or one skills.lock ever locked, is skillcask's, so nothing is lost.
     Hashes(BTreeSet<String>),
+}
+
+/// How to put back skill `n` when its folder differs from the lock (D76): the same words in the
+/// warning for a skill left in place and in `doctor` and `audit`. Plain `install` refuses an edited folder.
+fn force_hint(s: &Scope, n: &str) -> String {
+    let run = format!("`skillcask {}install --force={n}`", if s.global { "--global " } else { "" });
+    if ui::agent() { format!("ask the user before {run} replaces it") } else { format!("{run} replaces it") }
+}
+
+/// `status`'s hint for `bad` problems; with a modified skill among them it names `--force`, since
+/// plain `install` refuses a skill edited in place (D76).
+fn status_hint(modified: bool) -> &'static str {
+    match (modified, ui::agent()) {
+        (false, _) => "run skillcask install",
+        (true, false) => "run skillcask install; a skill edited in place is replaced only with --force=<skill>",
+        (true, true) => "run skillcask install; ask the user before adding --force=<skill>, which replaces a skill edited in place",
+    }
 }
 
 /// What stands where a locked skill goes.
@@ -2389,6 +2404,7 @@ pub fn status(ctx: &Ctx, json: bool) -> Result<()> {
         row(&mut rows, "-", "-", n, "not managed");
     }
     let skills = rows.iter().skip(1).filter(|r| r[3] == "ok").count();
+    let modified = rows.iter().skip(1).any(|r| r[3] == "modified");
     if json {
         let opt = |s: &String| if s == "-" { Value::Null } else { Value::from(s.as_str()) };
         let entries: Vec<Value> = rows[1..]
@@ -2419,7 +2435,7 @@ pub fn status(ctx: &Ctx, json: bool) -> Result<()> {
             "skills-sh": skills_sh,
         }));
         if bad > 0 {
-            return Err(Error::new(MANIFEST, format!("{bad} problem(s)")).hint("run skillcask install"));
+            return Err(Error::new(MANIFEST, format!("{bad} problem(s)")).hint(status_hint(modified)));
         }
         return Ok(());
     }
@@ -2473,7 +2489,7 @@ pub fn status(ctx: &Ctx, json: bool) -> Result<()> {
         println!("{}", ui::out(ui::Color::Dim, format!("search.skills-sh {sh}")));
     }
     if bad > 0 {
-        return Err(Error::new(MANIFEST, format!("{bad} problem(s)")).hint("run skillcask install"));
+        return Err(Error::new(MANIFEST, format!("{bad} problem(s)")).hint(status_hint(modified)));
     }
     if ui::agent() {
         println!("status: ok");
@@ -2589,7 +2605,7 @@ pub fn doctor(ctx: &Ctx, fix: bool, json: bool) -> Result<()> {
         match tree_on_disk(s, n, &[&sk.tree_sha256]) {
             None => open.push(format!("{}: not installed ({}); run `skillcask install`", s.show(&format!("{STORE}/{n}")), p.name)),
             Some(h) if h != sk.tree_sha256 => {
-                open.push(format!("{}: modified ({}); run `skillcask install` to restore", s.show(&format!("{STORE}/{n}")), p.name))
+                open.push(format!("{}: modified ({}); {}", s.show(&format!("{STORE}/{n}")), p.name, force_hint(s, n)))
             }
             Some(_) => {}
         }
@@ -2685,7 +2701,7 @@ pub fn audit(ctx: &Ctx, json: bool, sarif: bool, advisories: bool) -> Result<()>
                     rule: "modified",
                     path: dir.clone(),
                     line: None,
-                    message: "modified after skillcask installed it; run `skillcask install` to restore".into(),
+                    message: format!("modified after skillcask installed it; {}", force_hint(s, name)),
                 }),
                 Some(_) => {}
             }

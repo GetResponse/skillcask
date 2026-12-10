@@ -74,6 +74,34 @@ fn install_refuses_an_edited_skill_until_forced() {
     p.ok(&["status"]);
 }
 
+/// `install` refuses an edited skill, so what `status`, `doctor` and `audit` say about one names `--force`.
+#[test]
+fn status_doctor_and_audit_name_force_for_a_modified_skill() {
+    let s = Server::start();
+    let mut p = two_packages(&s);
+    p.write(ONE, "edited");
+    let run = "`skillcask install --force=one` replaces it";
+    let status = "hint: run skillcask install; a skill edited in place is replaced only with --force=<skill>";
+    assert!(p.expect(&["status"], 1).contains(status));
+    assert!(p.expect(&["status", "--json"], 1).contains(status));
+    let out = p.expect(&["doctor"], 1);
+    assert!(out.contains(&format!(".agents/skills/one: modified (acme/one); {run}")), "{out}");
+    let out = p.expect(&["audit", "--json"], 1);
+    assert!(out.contains(&format!("\"message\":\"modified after skillcask installed it; {run}\"")), "{out}");
+
+    p.env.push(("SKILLCASK_AGENT".into(), "1".into()));
+    let ask = "ask the user before `skillcask install --force=one` replaces it";
+    assert!(p.expect(&["doctor"], 1).contains(&format!(".agents/skills/one: modified (acme/one); {ask}")));
+    assert!(p.expect(&["status"], 1).contains("hint: run skillcask install; ask the user before adding --force=<skill>"));
+    p.env.pop();
+
+    // A skill that is only missing keeps the plain hint: `install` puts it back.
+    p.ok(&["install", "--force=one"]);
+    std::fs::remove_dir_all(p.path().join(".agents/skills/one")).unwrap();
+    let out = p.expect(&["status"], 1);
+    assert!(out.contains("hint: run skillcask install\n") || out.ends_with("hint: run skillcask install"), "{out}");
+}
+
 #[test]
 fn a_skill_the_lock_pinned_before_is_out_of_date_not_edited() {
     let s = Server::start();
