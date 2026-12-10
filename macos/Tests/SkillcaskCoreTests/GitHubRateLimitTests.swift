@@ -59,6 +59,26 @@ import Testing
         #expect(unknownReceipt.tryAgainAt == nil, "no receipt time, no time to name")
     }
 
+    /// A limit hit while resolving a dependency: `resolve` appends `required by: …` on a line of its own
+    /// (`src/commands.rs`), which `StderrReport` keeps in the error. Only the first line is the limit's.
+    @Test(.timeLimit(.minutes(1))) func aLimitOnADependencyIsStillALimit() throws {
+        let requiredBy = "\n  required by: acme/app (^1), acme/tools (^2)"
+        let primary = try #require(
+            parse("GitHub API rate limit reached, it resets at 2026-12-08T15:23:00Z (in 4 min)" + requiredBy))
+        #expect(!primary.isSecondary && primary.tryAgainAt == Self.reset)
+        let secondary = try #require(parse("GitHub API secondary rate limit reached; retry in 45s" + requiredBy))
+        #expect(secondary.isSecondary && secondary.tryAgainAt == Self.received.addingTimeInterval(45))
+        #expect(parse("GitHub API rate limit reached, and more words" + requiredBy) == nil, "the first line decides")
+        let invocation = try Invocation(.outdated, in: .personal, capabilities: Fixture.capabilities)
+        let result = RunResult(
+            invocation: invocation, status: .exited(2), stdout: Data(),
+            stderr: "error: \(Self.url): HTTP 403: GitHub API rate limit reached, retry in 2 min; set GITHUB_TOKEN for "
+                + "a far higher limit\n  required by: acme/app (^1)\n  hint: run `skillcask auth set api.github.com`\n",
+            receivedAt: Self.received)
+        let viaStderr = try #require(GitHubRateLimit(result.failure()))
+        #expect(viaStderr.tokenLiftsIt && viaStderr.tryAgainAt == Self.received.addingTimeInterval(120))
+    }
+
     @Test(.timeLimit(.minutes(1))) func otherFailuresAreNotALimit() {
         #expect(parse("Service Unavailable", status: 503) == nil)
         #expect(
