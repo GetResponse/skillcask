@@ -81,7 +81,9 @@ runs:
           esac
         fi
         if [ "$ext" = zip ]; then
-          unzip -q -o "$file"
+          # Windows' own tar reads zip. The runner image has no unzip, and the tar on PATH is Git's,
+          # which cannot.
+          "$SYSTEMROOT/System32/tar.exe" -xf "$file"
         else
           tar -xJf "$file"
         fi
