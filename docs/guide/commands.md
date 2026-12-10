@@ -50,16 +50,19 @@ Exit codes: 0 ok, 1 manifest/lock/status problems, 2 authentication, 3 network, 
 5 IO or archive error, 6 an installed skill was edited in place (nothing was written). `self-update` exits 1 when it updated nothing and printed the command to run;
 when it runs the installer, the installer's exit code is its own.
 
-No command replaces a skill you edited in place. `install` stops with exit code 6 before it
-writes anything and lists the folders; copy what you want to keep, then `install --force` puts
-back what `skills.lock` pins (`--force=<skill>,…` for some of them only). `add`, `update` and
-`remove` stop the same way only for an edited skill they would change themselves; any other one
-they leave as it is, with a warning, and take `--force` too. A folder counts as edited when it is
-no version `skills.lock` pinned in the git history of the current branch, so an older version
-left by a `git pull` is replaced as before, while outside a git repository, in a shallow clone or
-after switching to a branch with an older lock an untouched skill can be refused once. `.DS_Store`,
-`Thumbs.db` and `desktop.ini` are not an edit. An agent is told to ask you before it passes
-`--force`.
+No command replaces the installed folder of a skill you edited in place (`.agents/skills/<name>`,
+also when reached through an agent's link). `install` stops with exit code 6 before it writes
+anything and lists the folders; copy what you want to keep, then `install --force` puts back what
+`skills.lock` pins (`--force=<skill>,…` for some of them only). `add`, `update` and `remove` stop
+the same way only for an edited skill they would change themselves; any other one they leave as it
+is, with a warning that names the command to put it back, and take `--force` too. With `--force`
+the edited folder of a skill that left the lock is deleted as well; the refusal lists it. A folder
+counts as edited when it is no version `skills.lock` pinned in the git history of any branch or
+the stash, so an older version left by a `git pull` or a branch switch is replaced as before,
+while outside a git repository or in a shallow clone an untouched skill can be refused once.
+Files named `.DS_Store`, `Thumbs.db` and `desktop.ini` are not an edit. An agent is told to ask
+you before it passes `--force`. Not covered yet: where skillcask copies instead of links (Windows
+without symlink permission), an edit made in an agent's copy is still replaced.
 
 Output is coloured in a terminal (`NO_COLOR` turns it off, `CLICOLOR_FORCE` on) and errors name
 the next step on a `hint:` line. For coding agents, `--agent` or `SKILLCASK_AGENT=1` prints terse,
