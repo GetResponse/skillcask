@@ -5,8 +5,8 @@ import Testing
 
 @Suite struct ExitCodeTests {
     @Test(arguments: [
-        (Int32(1), ExitCode.problem), (2, .signIn), (3, .network), (4, .integrity), (5, .file), (101, .other(101)),
-        (0, .other(0)),
+        (Int32(1), ExitCode.problem), (2, .signIn), (3, .network), (4, .integrity), (5, .file), (6, .modified),
+        (101, .other(101)), (0, .other(0)),
     ])
     func maps(status: Int32, expected: ExitCode) {
         #expect(ExitCode(status) == expected)
@@ -153,12 +153,22 @@ import Testing
 
     /// Every other feature is planned: no release turns one on until `shipped` names it.
     @Test func aNewerReleaseHasNoPlannedFeature() {
-        #expect(Capabilities(version: Version(1, 0, 0)).features == [.selfCheck, .addSpecs])
+        #expect(Capabilities(version: Version(1, 0, 0)).features == [.selfCheck, .addSpecs, .force])
         #expect(!Capabilities(version: Version(0, 14, 0)).supports(.addSpecs))
         #expect(Capabilities(version: Version(0, 15, 0)).supports(.addSpecs))
         #expect(
             !Capabilities(version: Version(0, 15, 0, prerelease: "rc.1")).supports(.addSpecs),
             "an rc of 0.15.0 may predate several specs")
+    }
+
+    /// `--force` (D76) is sent from the release whose CLI refuses an edited skill; an older CLI takes the flag for
+    /// an error. A CLI that gave the flag away itself (an exit 6) has it whatever its version says.
+    @Test func forceIsOffBeforeTheReleaseThatHasIt() {
+        #expect(!Capabilities(version: Version(0, 15, 0)).supports(.force))
+        #expect(!Capabilities(version: Version(0, 16, 0, prerelease: "rc.1")).supports(.force))
+        #expect(Capabilities(version: Version(0, 16, 0)).supports(.force))
+        let learned = Capabilities(version: Version(0, 15, 0)).adding(.force)
+        #expect(learned.supports(.force) && learned.supports(.addSpecs) && learned.version == Version(0, 15, 0))
     }
 
     @Test func explicitFeatureSet() {

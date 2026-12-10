@@ -724,7 +724,9 @@ import SkillcaskDomain
 
     /// The Update button, and the Retry of a failed update: `update` ends by re-placing every locked skill of the
     /// scope whose folder differs from skills.lock, also in packages it does not update (`src/commands.rs`
-    /// `materialize`), and keeps no copy (Q15). So `store`'s scope is read again first
+    /// `materialize`), and keeps no copy (Q15). A CLI with the guard of spec D76 leaves an edited skill of a
+    /// package it does not update, so there the question is about the updated packages' own edited skills
+    /// (`SyncQuestion.update(in:of:guarded:)`), and the run is told to replace exactly those. So `store`'s scope is read again first
     /// (`ScopeStore.refreshBeforeReplacing()`: the snapshot may be older than an edit), `isCheckingOverwrite`
     /// meanwhile, and then: a skill is changed on disk, so this asks (`overwriteQuestion`, `SyncQuestion.update`)
     /// and `confirmUpdate` starts the run; nothing is, so Update starts as `update(with:in:runner:onSuccess:)`; or
@@ -767,7 +769,9 @@ import SkillcaskDomain
                 run.refuse(AppStore.notChecked(failure: failure))
                 return
             }
-            if let question = SyncQuestion.update(in: store.snapshot) {
+            let question = SyncQuestion.update(
+                in: store.snapshot, of: self.packages.map(\.name), guarded: store.capabilities.supports(.force))
+            if let question {
                 self.overwriteQuestion = question
                 self.askedOverwrite = question
                 return
@@ -787,7 +791,7 @@ import SkillcaskDomain
         guard let asked = askedOverwrite, asked == question else { return nil }
         askedOverwrite = nil
         overwriteQuestion = nil
-        return update(with: run, in: store, runner: runner, onSuccess: onSuccess)
+        return update(with: run, in: store, runner: runner, force: question.forced, onSuccess: onSuccess)
     }
 
     /// The question's Cancel, and the sheet closing: nothing runs, a yes that comes after it runs nothing either,
@@ -812,9 +816,11 @@ import SkillcaskDomain
     }
 
     /// Starts Update in `run`: nothing when there is nothing to update. On exit 0 `onSuccess` closes the sheet.
-    /// The sheet starts it through `requestUpdate`, which asks first when edited files would be replaced.
+    /// The sheet starts it through `requestUpdate`, which asks first when edited files would be replaced; `force`
+    /// names the edited skills that question listed (`SyncQuestion.forced`), which the run may replace.
     @discardableResult public func update(
-        with run: SheetRun, in store: ScopeStore, runner: ActionRunner, onSuccess: @escaping @MainActor () -> Void
+        with run: SheetRun, in store: ScopeStore, runner: ActionRunner, force: [String] = [],
+        onSuccess: @escaping @MainActor () -> Void
     ) -> Task<Void, Never>? {
         guard phase == .loaded, !packages.isEmpty else { return nil }
         let toast = outcomeText
@@ -830,7 +836,7 @@ import SkillcaskDomain
                     .map { ReviewUpdateCopy.updatedOther(reviewed, $0, single: single) } ?? toast
             },
             tone: { transcript in Self.lockedOther(reviewed, transcript: transcript) == nil ? .success : .warning },
-            in: store, runner: runner, onSuccess: onSuccess)
+            force: force, in: store, runner: runner, onSuccess: onSuccess)
     }
 
     /// The reviewed packages `update` did not lock at the version the sheet showed, from its report lines

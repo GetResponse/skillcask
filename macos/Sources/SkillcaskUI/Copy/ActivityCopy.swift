@@ -108,6 +108,8 @@ public enum ActivityCopy {
             case .network: "network error"
             case .integrity: "hash mismatch"
             case .file: "file error"
+            // Invented: exit 6, the CLI refused to replace skills edited in place (D76).
+            case .modified: "edited skills"
             case .other(let status): "exit \(status)"
             }
         }

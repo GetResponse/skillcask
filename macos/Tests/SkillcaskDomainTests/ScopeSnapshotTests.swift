@@ -168,12 +168,19 @@ enum Sample {
 
     init() throws {
         edited = try Self.finding(
-            "modified", "modified after skillcask installed it; run `skillcask install` to restore")
+            "modified", "modified after skillcask installed it; `skillcask install --force=a` replaces it")
         missing = try Self.finding("modified", "not installed")
     }
 
     @Test func modifiedMapsToChangedOrNotInstalledAndKeepsTheMessage() throws {
         #expect(edited.lockRestoreReason == .changed)
+        // As a CLI before the guard of D76 worded it, and as an agent is told: anything but `not installed`.
+        for message in [
+            "modified after skillcask installed it; run `skillcask install` to restore",
+            "modified after skillcask installed it; ask the user before `skillcask install --force=a` replaces it",
+        ] {
+            #expect(try Self.finding("modified", message).lockRestoreReason == .changed)
+        }
         #expect(missing.lockRestoreReason == .notInstalled)
         #expect(try Self.finding("risky-pattern", "not installed").lockRestoreReason == nil)
         let restore = Self.entry("a", .package("v/a"), [missing]).lockRestore

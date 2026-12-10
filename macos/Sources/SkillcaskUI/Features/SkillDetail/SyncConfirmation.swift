@@ -1,3 +1,4 @@
+import SkillcaskCore
 import SkillcaskDomain
 import SwiftUI
 
@@ -23,6 +24,12 @@ public struct SyncQuestion: Hashable, Sendable {
         /// The Retry of a failed "Reinstall from lock", where no skill is "this one": asked when it replaces a
         /// skill changed on disk.
         case restore
+        /// Review Update's Update with a CLI that leaves an edited skill of a package it does not update (D76,
+        /// `Capabilities.Feature.force`): asked when it replaces an edited skill of a package it does update.
+        case updateOwn
+        /// Any run the CLI refused over skills edited in place (exit 6, D76): asked after the run, about the
+        /// folders the CLI listed, and the yes runs it again.
+        case refused
     }
 
     public let run: Run
@@ -47,6 +54,12 @@ public struct SyncQuestion: Hashable, Sendable {
     /// The same question, saying that it runs in `scope`.
     public func asked(in scope: String) -> SyncQuestion {
         SyncQuestion(run: run, restores: restores, resolved: resolved, scope: scope)
+    }
+
+    /// The skills the yes lets the run replace: the ones the question lists as changed on disk, and no other. They
+    /// go to the CLI as `--force=<skill>,…` (D76), so a skill edited after the question was built is not replaced.
+    public var forced: [String] {
+        restores.filter { $0.reason == .changed }.map(\.skill)
     }
 
     /// The run replaces edited files of at least one of `restores`; when every restored skill is only missing, no
@@ -77,10 +90,33 @@ public struct SyncQuestion: Hashable, Sendable {
 
     /// What Review Update's Update asks, nil when it starts at once: as `scopeSync(in:)`, it asks only when a
     /// locked skill is known to be changed on disk, in any package of the scope.
-    public static func update(in snapshot: ScopeSnapshot?) -> SyncQuestion? {
+    ///
+    /// `guarded`: the CLI leaves an edited skill whose package it does not update (D76,
+    /// `Capabilities.Feature.force`). The question is then about the edited skills of `packages`, the ones the
+    /// run updates, alone; an edit in a dependency the update also moves is asked about when the CLI refuses
+    /// (`refused(_:)`).
+    public static func update(
+        in snapshot: ScopeSnapshot?, of packages: [String] = [], guarded: Bool = false
+    ) -> SyncQuestion? {
         let restores = snapshot?.syncRestores ?? []
-        guard replacesFiles(restores) else { return nil }
-        return SyncQuestion(run: .update, restores: restores, resolved: [])
+        guard guarded else {
+            guard replacesFiles(restores) else { return nil }
+            return SyncQuestion(run: .update, restores: restores, resolved: [])
+        }
+        let updated = Set(packages)
+        let own = Set((snapshot?.entries ?? []).filter { $0.package.map(updated.contains) == true }.map(\.name))
+        let edited = restores.filter { $0.reason == .changed && own.contains($0.skill) }
+        guard !edited.isEmpty else { return nil }
+        return SyncQuestion(run: .updateOwn, restores: edited, resolved: [])
+    }
+
+    /// What is asked after the CLI refused a run over `skills` (exit 6): whether to replace the folders that
+    /// stopped it (`ModifiedSkills.replaced`) and run again. A folder that left skills.lock is not named and not
+    /// forced, so the run keeps it, as it does without the flag.
+    public static func refused(_ skills: ModifiedSkills) -> SyncQuestion {
+        SyncQuestion(
+            run: .refused,
+            restores: skills.replaced.map { LockRestore(skill: $0, reason: .changed, message: "") }, resolved: [])
     }
 
     /// What the Security tab's "Reinstall from lock" of `entry` asks, nil when it runs at once. `entry` is the row
@@ -107,8 +143,9 @@ public struct SyncQuestion: Hashable, Sendable {
         switch run {
         case .skillSync: DetailCopy.syncQuestion
         case .scopeSync: DetailCopy.scopeSyncQuestion
-        case .update: ReviewUpdateCopy.overwriteQuestion
+        case .update, .updateOwn: ReviewUpdateCopy.overwriteQuestion
         case .reinstall, .restore: SecurityCopy.restoreQuestion(restores)
+        case .refused: SheetCopy.refusedQuestion
         }
     }
 
@@ -124,14 +161,17 @@ public struct SyncQuestion: Hashable, Sendable {
         case .update: ReviewUpdateCopy.overwriteMessage(restores)
         case .reinstall: SecurityCopy.restoreMessage(restores)
         case .restore: SecurityCopy.retryRestoreMessage(restores)
+        case .updateOwn: ReviewUpdateCopy.overwriteOwnMessage(restores)
+        case .refused: SheetCopy.refusedMessage(restores)
         }
     }
 
     public var confirm: String {
         switch run {
         case .skillSync, .scopeSync: DetailCopy.syncConfirm
-        case .update: ReviewUpdateCopy.overwriteConfirm
+        case .update, .updateOwn: ReviewUpdateCopy.overwriteConfirm
         case .reinstall, .restore: SecurityCopy.restoreConfirm(restores)
+        case .refused: SheetCopy.refusedConfirm
         }
     }
 
@@ -163,6 +203,33 @@ struct SyncQuestionDialog: ViewModifier {
             Button(SecurityCopy.cancel, role: .cancel) { onCancel() }
         } message: { asked in
             Text(asked.message)
+        }
+    }
+}
+
+/// The question of a sheet's run that the CLI refused over skills edited in place (`SheetRun.question`, spec D76):
+/// the yes runs the command again in the sheet, Cancel leaves the sheet as it was. On a background view, so it
+/// shares no presenter with a dialog the sheet has itself (Review Update's question in front of Update).
+struct RefusedRunQuestion: ViewModifier {
+    let run: SheetRun
+    /// The yes, for a sheet that follows its runs itself (`AddSkillVisit.confirmRefused`); nil runs
+    /// `SheetRun.confirm(_:)`.
+    var onConfirm: ((SyncQuestion) -> Void)?
+
+    func body(content: Content) -> some View {
+        content.background {
+            Color.clear
+                .modifier(
+                    SyncQuestionDialog(
+                        question: run.question,
+                        isPresented: Binding(get: { run.question != nil }, set: { if !$0 { run.closeQuestion() } }),
+                        onConfirm: { question in
+                            if let onConfirm {
+                                onConfirm(question)
+                            } else {
+                                run.confirm(question)
+                            }
+                        }, onCancel: { run.cancelQuestion() }))
         }
     }
 }

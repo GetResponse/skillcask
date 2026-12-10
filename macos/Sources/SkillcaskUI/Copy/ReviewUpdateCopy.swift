@@ -305,6 +305,12 @@ public enum ReviewUpdateCopy {
         return [names.joined(separator: "\n"), overwriteNote].joined(separator: "\n\n")
     }
 
+    /// The question's message with a CLI that leaves the edited skills of packages it does not update (D76): the
+    /// edited skills of the updated packages, then the warning. Invented.
+    public static func overwriteOwnMessage(_ restores: [LockRestore]) -> String {
+        [DetailCopy.restoreLines(restores).joined(separator: "\n"), overwriteNote].joined(separator: "\n\n")
+    }
+
     /// The question's confirming button: the sheet button's own word.
     public static let overwriteConfirm = ReviewUpdateCopy.update
 

@@ -94,14 +94,22 @@ public struct Invocation: Hashable, Sendable {
     public let command: Command
     public let capabilities: Capabilities
     public let stdin: Stdin
+    /// The skills edited in place that the command may replace with what skills.lock pins: `--force=<skill>,…`
+    /// (D76, `Capabilities.Feature.force`), on `install`, `update`, `add` and `remove` only. Always names: the
+    /// bare `--force`, which replaces every edited skill, also one edited after the user was asked, cannot be
+    /// built. Not part of `command`, so a run and its rerun with the flag are the same command.
+    public let force: [String]
 
-    public init(_ command: Command, in scope: Scope, capabilities: Capabilities, stdin: Stdin = .null) throws(CLIError)
-    {
+    public init(
+        _ command: Command, in scope: Scope, capabilities: Capabilities, stdin: Stdin = .null, force: [String] = []
+    ) throws(CLIError) {
         try Self.validate(command, capabilities: capabilities)
+        try Self.validate(force: force, on: command, capabilities: capabilities)
         self.command = command
         self.scope = scope
         self.capabilities = capabilities
         self.stdin = stdin
+        self.force = force
     }
 
     /// Changes skills.toml, skills.lock, the store or the links: serialised per scope by `MutationQueue`.
@@ -163,6 +171,11 @@ public struct Invocation: Hashable, Sendable {
         var args: [String] = []
         if scope.isPersonal && acceptsGlobal {
             args.append("-g")
+        }
+        var words = words
+        if !force.isEmpty {
+            // After the verb and before `--`: one argument, so a name can never become a flag of its own.
+            words.insert("--force=" + force.joined(separator: ","), at: 1)
         }
         args += words
         return args
@@ -317,6 +330,22 @@ public struct Invocation: Hashable, Sendable {
         case .version, .status, .audit, .outdated, .doctor, .initialize, .install, .configList, .selfCheck:
             break
         }
+    }
+
+    /// `--force=` takes skill names split at commas (`src/main.rs`, `value_delimiter`), and an empty list of them
+    /// would read as no names at all.
+    private static func validate(
+        force: [String], on command: Command, capabilities: Capabilities
+    ) throws(CLIError) {
+        guard !force.isEmpty else { return }
+        switch command {
+        case .install, .update, .add, .addMany, .remove: break
+        default: throw .invalidInvocation("--force applies to install, update, add and remove")
+        }
+        try feature(.force, capabilities, "--force")
+        try require(
+            force.allSatisfy { !$0.isEmpty && !$0.contains(",") && !$0.contains(where: \.isWhitespace) },
+            "--force needs skill names")
     }
 
     private static func require(_ condition: Bool, _ message: String) throws(CLIError) {

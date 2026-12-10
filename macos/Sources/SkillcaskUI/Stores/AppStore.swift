@@ -320,7 +320,9 @@ import SkillcaskDomain
     /// run is no longer the last failure. Returns as `sync(_:runner:of:)` does.
     @discardableResult public func retry(runner: ActionRunner) -> Task<Void, Never>? {
         let restores = runner.failedRestore != nil
-        guard let store = runner.failedSync ?? runner.failedRestore else { return runner.retry() }
+        guard let store = runner.failedSync ?? runner.failedRestore else {
+            return asking(after: runner.retry(), runner: runner)
+        }
         return decide(.retry, in: store, runner: runner) { read in
             guard read else {
                 Self.say(SheetCopy.localChangesNotChecked, through: runner)
@@ -336,7 +338,8 @@ import SkillcaskDomain
             }
             let question =
                 restores ? SyncQuestion.restore(in: store.snapshot) : SyncQuestion.scopeSync(in: store.snapshot)
-            guard let question else { return runner.retry() }
+            // Nothing is changed on disk by this read, so the new run is told to replace nothing.
+            guard let question else { return self.asking(after: runner.retry(force: []), runner: runner) }
             self.ask(question, in: store.scope, as: .retry, runner: runner)
             return nil
         }
@@ -350,6 +353,8 @@ import SkillcaskDomain
             case sync
             case restore
             case retry
+            /// A run the CLI refused over edited skills (`askRefused(runner:)`).
+            case refused
         }
 
         let kind: Kind
@@ -403,15 +408,49 @@ import SkillcaskDomain
     }
 
     /// Starts `action` in `store`. While another run is in flight (the read holds the runner, so this is a second
-    /// line of defence) nothing starts and a toast says so.
+    /// line of defence) nothing starts and a toast says so. `force` names the edited skills the question listed
+    /// and the user said yes to (`SyncQuestion.forced`); none when nothing was asked.
     private func start(
-        _ action: ActionRunner.Action, in store: ScopeStore, runner: ActionRunner
+        _ action: ActionRunner.Action, in store: ScopeStore, runner: ActionRunner, force: [String] = []
     ) -> Task<Void, Never>? {
         guard !runner.isRunning else {
             Self.say(SheetCopy.anotherRunInFlight, through: runner)
             return nil
         }
-        return runner.start(action, in: store)
+        return asking(after: runner.start(action, in: store, force: force), runner: runner)
+    }
+
+    // MARK: - A run refused over edited skills (D76)
+
+    /// `run`, then the question about it when the CLI refused it over edited skills (`askRefused(runner:)`).
+    private func asking(after run: Task<Void, Never>?, runner: ActionRunner) -> Task<Void, Never>? {
+        guard let run else { return nil }
+        return Task {
+            await run.value
+            self.askRefused(runner: runner)
+        }
+    }
+
+    /// Asks about the window's last run when the CLI refused it over skills edited in place (exit 6, spec D76:
+    /// `ActionRunner.refusedRun`): the folders the CLI listed, and whether to replace them and run again
+    /// (`SyncQuestion.refused`). It happens when a skill was edited after the read in front of a Sync, and to a
+    /// run nothing asks about first (Remove). The yes runs the same command again with `--force=` those skills
+    /// (`confirmSync(_:runner:)`), the no forgets the run: nothing is reported as a failure. Nothing when no run
+    /// was refused, or its question is up already. When the question cannot be asked (another sheet is up, the
+    /// scope left the sidebar), the refusal shows as the failure banner instead.
+    ///
+    /// Called after every run this store starts, and by the window whenever a run was refused
+    /// (`ActionRunner.refusalCount`), which covers a run started elsewhere (Remove, from its alert).
+    public func askRefused(runner: ActionRunner) {
+        guard let refused = runner.refusedRun else { return }
+        if let asked = askedSync, asked.kind == .refused, presentation?.id == asked.request.id {
+            return
+        }
+        let question = SyncQuestion.refused(refused.skills)
+        guard isCurrent(refused.store), present(question, in: refused.store.scope, as: .refused) else {
+            runner.reportRefusal()
+            return
+        }
     }
 
     /// The message of a run that did not start because the scope could not be read for local changes.
@@ -445,14 +484,19 @@ import SkillcaskDomain
     /// question names its scope. While a sheet or an alert is up (the onboarding or the app-update sheet came up
     /// during the read: nothing else can) it is not asked, nothing runs, and a toast says so.
     private func ask(_ question: SyncQuestion, in scope: Scope, as kind: Decision.Kind, runner: ActionRunner) {
-        guard !isPresenting else {
+        if !present(question, in: scope, as: kind) {
             Self.say(SheetCopy.couldNotAsk, through: runner)
-            return
         }
+    }
+
+    /// `ask` without the toast: false, and nothing changes, while a sheet or an alert is up.
+    private func present(_ question: SyncQuestion, in scope: Scope, as kind: Decision.Kind) -> Bool {
+        guard !isPresenting else { return false }
         let named = scope == selectedScope ? question : question.asked(in: ShellCopy.name(of: scope))
         let request = Presentation(id: UUID(), sheet: .sync(named), scope: scope)
         presentation = request
         askedSync = (request, kind)
+        return true
     }
 
     /// The yes to `question`: closes the confirmation and starts the run in the scope it was asked for: Sync,
@@ -463,8 +507,11 @@ import SkillcaskDomain
     /// asked about is no longer the last failure, because another run ended while the question was open
     /// (`SheetCopy.retryNoLongerApplies`).
     ///
-    /// The scope is not read again here: the yes answers the list that was shown. An edit made after the read
-    /// behind that list is the window this confirmation leaves open (DESIGN.md, Q15).
+    /// The scope is not read again here: the yes answers the list that was shown, and the run is told to replace
+    /// exactly the skills that list names as changed on disk (`SyncQuestion.forced`, `--force=<skill>,…`). A CLI
+    /// with the guard of spec D76 then refuses a skill edited after the read behind that list, and that refusal is
+    /// asked about in turn (`askRefused(runner:)`); an older CLI replaces it, the window this confirmation leaves
+    /// open there (DESIGN.md, Q15).
     @discardableResult public func confirmSync(_ question: SyncQuestion, runner: ActionRunner) -> Task<Void, Never>? {
         guard let asked = askedSync, asked.request.sheet == .sync(question) else { return nil }
         askedSync = nil
@@ -473,9 +520,22 @@ import SkillcaskDomain
         guard hasStore(for: scope), let store = store(for: scope) else { return nil }
         switch asked.kind {
         case .sync:
-            return start(.sync, in: store, runner: runner)
+            return start(.sync, in: store, runner: runner, force: question.forced)
         case .restore:
-            return start(.restoreFromLock, in: store, runner: runner)
+            return start(.restoreFromLock, in: store, runner: runner, force: question.forced)
+        case .refused:
+            guard !runner.isRunning else {
+                Self.say(SheetCopy.anotherRunInFlight, through: runner)
+                return nil
+            }
+            // Only the refused run that was asked about is run again, with the skills its question listed.
+            guard let refused = runner.refusedRun, refused.store === store,
+                refused.skills.replaced == question.forced
+            else {
+                Self.say(SheetCopy.retryNoLongerApplies, through: runner)
+                return nil
+            }
+            return asking(after: runner.retryReplacing(question.forced), runner: runner)
         case .retry:
             // `failedSync` and `failedRestore` are nil while a run is in flight: that is not a replaced failure.
             guard !runner.isRunning else {
@@ -488,7 +548,7 @@ import SkillcaskDomain
                 Self.say(SheetCopy.retryNoLongerApplies, through: runner)
                 return nil
             }
-            return runner.retry()
+            return asking(after: runner.retry(force: question.forced), runner: runner)
         }
     }
 
@@ -497,8 +557,13 @@ import SkillcaskDomain
         runner.failedRestore != nil ? .restore : .scopeSync
     }
 
-    /// The confirmation's Cancel: nothing runs, and a yes that comes after it runs nothing either.
-    public func cancelSync() {
+    /// The confirmation's Cancel: nothing runs, and a yes that comes after it runs nothing either. For the
+    /// question about a refused run (`askRefused(runner:)`), `runner` also forgets that run, so nothing of it is
+    /// left to report or to retry.
+    public func cancelSync(runner: ActionRunner? = nil) {
+        if askedSync?.kind == .refused {
+            runner?.dropRefusal()
+        }
         askedSync = nil
         closeSyncQuestion()
     }

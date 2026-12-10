@@ -16,6 +16,10 @@ public struct Capabilities: Hashable, Sendable {
         /// run `skillcask-<name>` from `PATH` (`src/main.rs` `plugin`), so asking them would start whatever
         /// `skillcask-self-check` lies there. `SelfCheckGate` also lets the bundled CLI through.
         case selfCheck
+        /// `--force=<skill>,…` on `install`, `update`, `add` and `remove` (D76), from the release whose CLI refuses
+        /// to replace a skill edited in place (exit 6, `ExitCode.modified`). An older CLI replaces such a skill
+        /// unasked and takes the flag for an error, so it is never sent there (`Invocation.force`).
+        case force
     }
 
     /// The oldest CLI the app drives: 0.9.4 has every `--json` document the app reads (D32, D40–D42), `status
@@ -26,7 +30,9 @@ public struct Capabilities: Hashable, Sendable {
     /// The release that shipped each feature beyond `minimum`. A feature that is only planned has no entry, so it
     /// stays off. A pre-release of that version sorts before it (SemVer) and so has the feature off too: an `rc`
     /// may have been cut before the feature landed.
-    static let shipped: [Feature: Version] = [.selfCheck: Version(0, 10, 2), .addSpecs: Version(0, 15, 0)]
+    static let shipped: [Feature: Version] = [
+        .selfCheck: Version(0, 10, 2), .addSpecs: Version(0, 15, 0), .force: Version(0, 16, 0),
+    ]
 
     public let version: Version
     public let features: Set<Feature>
@@ -46,6 +52,12 @@ public struct Capabilities: Hashable, Sendable {
 
     public func supports(_ feature: Feature) -> Bool {
         features.contains(feature)
+    }
+
+    /// The same CLI, known to have `feature` as well: for a feature the CLI itself gave away (an exit 6 says it
+    /// has `--force`, whatever its version says).
+    public func adding(_ feature: Feature) -> Capabilities {
+        Capabilities(version: version, features: features.union([feature]))
     }
 
     public var isTooOld: Bool {

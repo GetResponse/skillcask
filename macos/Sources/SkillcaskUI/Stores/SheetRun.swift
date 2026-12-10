@@ -68,6 +68,14 @@ import SkillcaskCore
     @ObservationIgnored private var stopAfterCurrent = false
     /// The stdout of the batch item that just exited 0, whole (`ActionRunner.run`'s `onStdout`), for `itemNote`.
     @ObservationIgnored private var itemStdout: [OutputLine]?
+    /// What the sheet asks after the CLI refused its command over skills edited in place (exit 6, spec D76):
+    /// whether to replace the folders the CLI listed and run again (`SyncQuestion.refused`); nil while nothing is
+    /// asked. The sheet shows it with `RefusedRunQuestion`. The refusal is not a `failure`: on Cancel nothing
+    /// runs and the sheet is as it was before the run.
+    public private(set) var question: SyncQuestion?
+    /// The question last asked and not answered yet, with the run its yes starts. Kept apart from `question`,
+    /// which SwiftUI may clear (`closeQuestion()`) before the yes arrives.
+    @ObservationIgnored private var asked: (question: SyncQuestion, rerun: @MainActor ([String]) -> Task<Void, Never>?)?
 
     public init() {}
 
@@ -127,28 +135,40 @@ import SkillcaskCore
     /// title from Copy ("Couldn’t adopt caveman."); nil falls back to `OutcomeCopy.couldNot(title)`. `report` builds
     /// the toast from the transcript instead of `outcome` (Adopt: "Adopted caveman (4.0.1)" from the CLI's `added`
     /// line); `emphasis` are its semibold parts; `tone` the toast's tone from the transcript.
+    ///
+    /// `force` names the edited skills the command may replace (`ActionRunner.run`'s `force`): the ones a
+    /// question listed. When the CLI refuses the command over edited skills all the same (exit 6), the phase goes
+    /// back to `.idle` and `question` asks about the folders it listed; `confirm(_:)` runs the command again,
+    /// told to replace those too.
     @discardableResult public func start(
         _ command: Invocation.Command, title: String, failure: String? = nil,
         outcome: @escaping @Sendable (String) -> String,
         report: (@Sendable (_ scope: String, _ transcript: [OutputLine]) -> String)? = nil, emphasis: [String] = [],
-        tone: ActionRunner.Tone? = nil, announce: Bool = true, in store: ScopeStore, runner: ActionRunner,
-        onSuccess: @escaping @MainActor () -> Void
+        tone: ActionRunner.Tone? = nil, announce: Bool = true, force: [String] = [], in store: ScopeStore,
+        runner: ActionRunner, onSuccess: @escaping @MainActor () -> Void
     ) -> Task<Void, Never>? {
         let failureTitle = failure ?? OutcomeCopy.couldNot(title)
         guard begin(title: title, failure: failureTitle, runner: runner) else { return nil }
         items = []
         runID = nil
+        let rerun: @MainActor ([String]) -> Task<Void, Never>? = { [weak self] names in
+            self?
+                .start(
+                    command, title: title, failure: failure, outcome: outcome, report: report, emphasis: emphasis,
+                    tone: tone, announce: announce, force: ActionRunner.merged(force, names), in: store, runner: runner,
+                    onSuccess: onSuccess)
+        }
         // Each start has its own token: a retry may start while the previous run's refresh still runs, and that
         // older task's fallback (or a late `onEnd`) must never end the newer run.
         let token = startToken
         let task = Task {
             let end = await runner.run(
                 command, title: title, failure: failureTitle, outcome: outcome, report: report, emphasis: emphasis,
-                tone: tone, in: store, from: .sheet, announce: announce,
-                onEnd: { end, id in self.end(end, runID: id, token: token, onSuccess: onSuccess) })
+                tone: tone, in: store, from: .sheet, announce: announce, force: force,
+                onEnd: { end, id in self.end(end, runID: id, token: token, rerun: rerun, onSuccess: onSuccess) })
             // The end normally arrived through `onEnd`, before the refresh; this covers a run that ended without it.
             if let end {
-                self.end(end, runID: nil, token: token, onSuccess: onSuccess)
+                self.end(end, runID: nil, token: token, rerun: rerun, onSuccess: onSuccess)
             } else if token == startToken, isRunning {
                 phase = .failed(Self.refusal(failure: failureTitle))
             }
@@ -158,8 +178,12 @@ import SkillcaskCore
     }
 
     /// Ends a single command once, and only the start `token` names: the phase, the run's id, and `onSuccess` at
-    /// exit 0.
-    private func end(_ end: ActionRunner.RunEnd, runID: UUID?, token: Int, onSuccess: @MainActor () -> Void) {
+    /// exit 0. A run the CLI refused over edited skills (its recorded error reads as `ModifiedSkills`) ends in
+    /// `question`, not in a failure.
+    private func end(
+        _ end: ActionRunner.RunEnd, runID: UUID?, token: Int,
+        rerun: @escaping @MainActor ([String]) -> Task<Void, Never>?, onSuccess: @MainActor () -> Void
+    ) {
         guard token == startToken, isRunning else { return }
         self.runID = runID
         switch end {
@@ -167,8 +191,43 @@ import SkillcaskCore
             phase = .succeeded
             onSuccess()
         case .failed(let message):
-            phase = .failed(message)
+            let error = runID.flatMap { id in runner?.activity.first { $0.id == id }?.error }
+            guard let skills = ModifiedSkills(error) else {
+                phase = .failed(message)
+                return
+            }
+            // Nothing failed and nothing ran: the sheet is as before the run, with no run to show Details of.
+            self.runID = nil
+            phase = .idle
+            let question = SyncQuestion.refused(skills)
+            self.question = question
+            asked = (question, rerun)
         }
+    }
+
+    // MARK: - A command refused over edited skills (D76)
+
+    /// The yes to `question`: runs the command again, told to replace the skills the question listed besides the
+    /// ones it was told before. Nil, and nothing runs, when `question` is not the one last asked or was answered
+    /// already.
+    @discardableResult public func confirm(_ question: SyncQuestion) -> Task<Void, Never>? {
+        guard let asked, asked.question == question else { return nil }
+        self.asked = nil
+        self.question = nil
+        return asked.rerun(question.forced)
+    }
+
+    /// The question's Cancel: nothing runs, a yes that comes after it runs nothing either, and nothing is reported
+    /// as a failure.
+    public func cancelQuestion() {
+        asked = nil
+        question = nil
+    }
+
+    /// The question left the screen (SwiftUI set its binding back, for a button or Esc). It stays the one last
+    /// asked, so the button's own action still finds it.
+    public func closeQuestion() {
+        question = nil
     }
 
     // MARK: - Batch

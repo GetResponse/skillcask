@@ -118,7 +118,9 @@ struct ReviewUpdateSheet: View {
                 question: review.overwriteQuestion,
                 isPresented: Binding(
                     get: { review.overwriteQuestion != nil }, set: { if !$0 { review.closeOverwriteQuestion() } }),
-                onConfirm: { confirmUpdate($0) }, onCancel: { review.cancelUpdate() }))
+                onConfirm: { confirmUpdate($0) }, onCancel: { review.cancelUpdate() })
+        )
+        .modifier(RefusedRunQuestion(run: run))
     }
 
     // MARK: - Header

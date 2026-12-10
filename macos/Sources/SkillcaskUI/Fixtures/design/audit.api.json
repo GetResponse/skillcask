@@ -91,7 +91,7 @@
           "rule": "modified",
           "path": ".claude/skills/deploy-checklist",
           "line": null,
-          "message": "modified after skillcask installed it; run `skillcask install` to restore"
+          "message": "modified after skillcask installed it; `skillcask install --force=deploy-checklist` replaces it"
         }
       ],
       "commands": [

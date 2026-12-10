@@ -1,0 +1,468 @@
+import Foundation
+import SkillcaskCore
+import SkillcaskDomain
+import Testing
+
+@testable import SkillcaskUI
+
+/// The app's half of spec D76. A CLI with the guard refuses to replace a skill edited in place (exit 6) unless
+/// `--force` names it, so: the yes to a question tells the run to replace exactly the skills that question listed
+/// (`--force=<skill>,…`, never the bare flag, and never to a CLI without it); and a run the CLI refuses all the same
+/// (an edit after the question's read, or a run nothing asks about) ends in the same kind of question about the
+/// folders the CLI listed, whose yes runs it again and whose no reports nothing. Everything here is state: the
+/// dialogs are not pressed.
+@Suite @MainActor struct ModifiedGuardTests {
+    let client = FakeCLIClient()
+    let scope = Scope.project(URL(fileURLWithPath: "/tmp/modified-guard-tests"))
+    static let sync = Invocation.Command.install(frozen: false)
+    static let restore = Invocation.Command.install(frozen: true)
+    static let update = Invocation.Command.update(packages: ["anthropics/skills"])
+    static let old = Capabilities(version: Capabilities.minimum)
+    static let guarded = Capabilities(version: Capabilities.minimum).adding(.force)
+
+    /// Exit 6 as the CLI words it for `skills` (`tests/modified.rs`), read through `StderrReport`.
+    static func refusal(_ skills: [String]) -> CLIError {
+        let lines: [String] = skills.map { ".agents/skills/\($0) (acme/\($0) 1.0.0)" }
+        return .failed(
+            code: .modified,
+            message: "\(skills.count) skill(s) modified after skillcask installed them; nothing was changed:\n"
+                + lines.joined(separator: "\n"),
+            hint: "copy what you want to keep, then run again with --force (--force=<skill>,… for some) to replace "
+                + "them with what skills.lock pins",
+            stderr: "")
+    }
+
+    /// A ready app whose sidebar lists `scope`, selected, over a CLI with `capabilities`.
+    func makeApp(_ capabilities: Capabilities) -> AppStore {
+        let defaults = UserDefaults(suiteName: "ModifiedGuardTests-\(UUID().uuidString)") ?? .standard
+        let settings = SettingsStore(defaults: defaults)
+        settings.remember(project: scope.root)
+        let app = AppStore(settings: settings, client: client, capabilities: capabilities)
+        app.selectedScope = scope
+        return app
+    }
+
+    /// The app's store of `scope`, showing the api fixture.
+    func appStore(of app: AppStore) throws -> ScopeStore {
+        let store = try #require(app.store(for: scope))
+        store.preload(snapshot: DesignFixtures.api)
+        return store
+    }
+
+    /// A store of `scope` outside any app, as a sheet works on.
+    func scopeStore(_ capabilities: Capabilities) -> ScopeStore {
+        let store = ScopeStore(scope: scope, client: client, capabilities: capabilities) { _ in
+            SkillText.parse("# fake")
+        }
+        store.preload(snapshot: DesignFixtures.api)
+        return store
+    }
+
+    /// The trio of the api fixture with `edited` changed on disk: a read in front of a run, or a refresh after one.
+    func scriptScope(edited: [String] = []) async {
+        var states: [String: String] = [:]
+        for name in edited {
+            states[name] = "modified"
+        }
+        await client.json(.status, in: scope, DetailFixTests.statusJSON("status.api", states: states))
+        await client.json(.audit, in: scope, DesignFixtures.text("audit.api", "json"))
+        await client.json(.doctor(fix: false), in: scope, ScopeStoreTests.cleanDoctor)
+    }
+
+    /// The command lines of the mutations run so far, in order.
+    func mutations() async -> [[String]] {
+        let invocations: [Invocation] = await client.invocations
+        return invocations.filter(\.isMutation).map(\.argv)
+    }
+
+    // MARK: - The yes names its skills
+
+    /// The yes to Sync's question replaces exactly the skills it listed as changed on disk: the missing ones need
+    /// no flag, and the bare flag is never sent.
+    @Test(.timeLimit(.minutes(1))) func theYesToSyncForcesTheSkillsTheQuestionListed() async throws {
+        await scriptScope(edited: ["commit-message", "pdf"])
+        await client.lines(Self.sync, in: scope, ["installed pdf (anthropics/skills 1.2.0)"])
+        await scriptScope()
+        let app = makeApp(Self.guarded)
+        let store = try appStore(of: app)
+        let runner = ActionRunner(queue: app.queue)
+        await app.sync(store, runner: runner)?.value
+        let question = try #require(app.syncQuestion)
+        #expect(question.restores.map(\.skill) == ["pdf", "jira-syntax", "sql-review", "commit-message"])
+        #expect(question.forced == ["pdf", "commit-message"], "only what the question calls changed on disk")
+        #expect(await mutations().isEmpty)
+        await app.confirmSync(question, runner: runner)?.value
+        #expect(await mutations() == [["install", "--force=pdf,commit-message"]])
+        #expect(runner.activity.first?.command == "skillcask install --force=pdf,commit-message")
+        #expect(runner.banner == nil && app.syncQuestion == nil && runner.refusedRun == nil)
+    }
+
+    /// A CLI from before the guard does not know the flag and replaces edited skills as the question said: it gets
+    /// the plain command.
+    @Test(.timeLimit(.minutes(1))) func anOlderCLIIsNotSentTheFlag() async throws {
+        await scriptScope(edited: ["commit-message"])
+        await client.lines(Self.sync, in: scope, [])
+        await scriptScope()
+        let app = makeApp(Self.old)
+        let store = try appStore(of: app)
+        let runner = ActionRunner(queue: app.queue)
+        await app.sync(store, runner: runner)?.value
+        let question = try #require(app.syncQuestion)
+        await app.confirmSync(question, runner: runner)?.value
+        #expect(await mutations() == [["install"]])
+        #expect(!store.capabilities.supports(.force) && runner.banner == nil)
+    }
+
+    /// "Reinstall from lock" is `install --frozen`, which refuses the same way: its yes names its skills too.
+    @Test(.timeLimit(.minutes(1))) func theYesToReinstallFromLockForcesItsSkills() async throws {
+        await scriptScope(edited: ["commit-message"])
+        await client.lines(Self.restore, in: scope, [])
+        await scriptScope()
+        let app = makeApp(Self.guarded)
+        let store = try appStore(of: app)
+        let runner = ActionRunner(queue: app.queue)
+        await app.restore(store, runner: runner, of: "commit-message")?.value
+        let question = try #require(app.syncQuestion)
+        #expect(question.forced == ["commit-message"])
+        await app.confirmSync(question, runner: runner)?.value
+        #expect(await mutations() == [["install", "--force=commit-message", "--frozen"]])
+    }
+
+    /// The banner's Retry reads the scope again and asks again: the new run is told what the new question listed,
+    /// not what the failed run was told.
+    @Test(.timeLimit(.minutes(1))) func theRetryForcesWhatItsOwnQuestionListed() async throws {
+        await scriptScope(edited: ["commit-message"])
+        await client.script(
+            Self.sync, in: scope, .error(.failed(code: .network, message: "no route to host", hint: nil, stderr: "")))
+        await scriptScope(edited: ["commit-message"])
+        let app = makeApp(Self.guarded)
+        let store = try appStore(of: app)
+        let runner = ActionRunner(queue: app.queue)
+        await app.sync(store, runner: runner)?.value
+        await app.confirmSync(try #require(app.syncQuestion), runner: runner)?.value
+        #expect(runner.banner != nil && runner.failedSync === store)
+
+        // By the Retry, commit-message was put back by hand and pdf was edited.
+        await scriptScope(edited: ["pdf"])
+        await client.lines(Self.sync, in: scope, [])
+        await scriptScope()
+        await app.retry(runner: runner)?.value
+        let again = try #require(app.syncQuestion)
+        #expect(again.forced == ["pdf"])
+        await app.confirmSync(again, runner: runner)?.value
+        #expect(await mutations() == [["install", "--force=commit-message"], ["install", "--force=pdf"]])
+        #expect(runner.banner == nil)
+    }
+
+    // MARK: - A run the CLI refuses
+
+    /// A skill edited after the read in front of Sync: the CLI refuses (exit 6). No failure is shown; the app asks
+    /// about the folder the CLI listed, and the yes runs Sync again, told to replace it.
+    @Test(.timeLimit(.minutes(1))) func aRefusedSyncAsksAndTheYesRunsItAgain() async throws {
+        await scriptScope()
+        await client.script(Self.sync, in: scope, .error(Self.refusal(["pdf"])))
+        await scriptScope(edited: ["pdf"])
+        let app = makeApp(Self.old)
+        let store = try appStore(of: app)
+        let runner = ActionRunner(queue: app.queue)
+        await app.sync(store, runner: runner)?.value
+        #expect(await mutations() == [["install"]], "nothing is changed on disk by the read: no question, no flag")
+        #expect(runner.banner == nil && runner.toast == nil, "a refusal is not reported as a failure")
+        let question = try #require(app.syncQuestion, "the refusal did not ask")
+        #expect(question == SyncQuestion.refused(ModifiedSkills(folders: [Self.folder("pdf")])))
+        #expect(question.title == "Replace edited files and run again?" && question.isDestructive)
+        #expect(
+            question.message
+                == "Nothing was changed: the command-line tool found skills that were edited after they were "
+                + "installed.\nChanged on disk: pdf.\n\nRunning again replaces the edited files with the version "
+                + "skills.lock pins. Your changes are not kept; copy them first if you need them.")
+        #expect(question.confirm == "Replace and Run Again" && question.forced == ["pdf"])
+        #expect(app.isPresenting && app.syncRequest?.scope == scope)
+        #expect(runner.refusedRun?.store === store && runner.refusedRun?.skills.replaced == ["pdf"])
+        #expect(store.capabilities.supports(.force), "a CLI that exits 6 has the flag, whatever its version says")
+        #expect(runner.activity.first?.ending == .failed(.modified), "the refused run stays in Activity")
+
+        // Asking again while the question is up changes nothing.
+        let asked = app.presentation
+        app.askRefused(runner: runner)
+        #expect(app.presentation == asked && runner.banner == nil)
+
+        await client.lines(Self.sync, in: scope, ["installed pdf (acme/pdf 1.0.0)"])
+        await scriptScope()
+        await app.confirmSync(question, runner: runner)?.value
+        #expect(await mutations() == [["install"], ["install", "--force=pdf"]])
+        #expect(app.syncQuestion == nil && runner.banner == nil && runner.refusedRun == nil)
+        #expect(runner.toast?.tone == .success)
+        let twice: Task<Void, Never>? = app.confirmSync(question, runner: runner)
+        #expect(twice == nil, "a second yes ran again")
+    }
+
+    static func folder(_ skill: String) -> ModifiedSkills.Folder {
+        .init(skill: skill, path: ".agents/skills/\(skill)", package: "acme/\(skill)", version: "1.0.0")
+    }
+
+    /// The no: nothing runs, nothing is reported as a failure, and nothing of the run is left to retry.
+    @Test(.timeLimit(.minutes(1))) func cancellingTheQuestionOfARefusedRunReportsNothing() async throws {
+        await scriptScope()
+        await client.script(Self.sync, in: scope, .error(Self.refusal(["pdf"])))
+        await scriptScope(edited: ["pdf"])
+        let app = makeApp(Self.guarded)
+        let store = try appStore(of: app)
+        let runner = ActionRunner(queue: app.queue)
+        await app.sync(store, runner: runner)?.value
+        let question = try #require(app.syncQuestion)
+        app.cancelSync(runner: runner)
+        #expect(app.presentation == nil && app.syncQuestion == nil)
+        #expect(runner.banner == nil && runner.toast == nil && runner.refusedRun == nil)
+        #expect(runner.failedSync == nil, "the banner's Retry has nothing to run")
+        let stray: Task<Void, Never>? = app.confirmSync(question, runner: runner)
+        #expect(stray == nil, "a yes after Cancel ran")
+        #expect(await mutations() == [["install"]])
+        #expect(runner.activity.count == 1)
+    }
+
+    /// The yes to the first question stands: a run refused over one more skill is told to replace that one too.
+    @Test(.timeLimit(.minutes(1))) func aRefusalAfterAYesKeepsWhatWasConfirmed() async throws {
+        await scriptScope(edited: ["commit-message"])
+        await client.script(Self.sync, in: scope, .error(Self.refusal(["pdf"])))
+        await scriptScope(edited: ["commit-message", "pdf"])
+        let app = makeApp(Self.guarded)
+        let store = try appStore(of: app)
+        let runner = ActionRunner(queue: app.queue)
+        await app.sync(store, runner: runner)?.value
+        await app.confirmSync(try #require(app.syncQuestion), runner: runner)?.value
+        let second = try #require(app.syncQuestion)
+        #expect(second.run == .refused && second.forced == ["pdf"], "only what was not asked about yet")
+        await client.lines(Self.sync, in: scope, [])
+        await scriptScope()
+        await app.confirmSync(second, runner: runner)?.value
+        #expect(
+            await mutations() == [["install", "--force=commit-message"], ["install", "--force=commit-message,pdf"]])
+    }
+
+    /// A folder that left skills.lock is listed by the CLI but did not stop the command: it is neither asked about
+    /// nor forced, so the run keeps it as it does without the flag.
+    @Test(.timeLimit(.minutes(1))) func aFolderThatLeftTheLockIsNotForced() throws {
+        let skills = try #require(
+            ModifiedSkills(
+                message: "2 skill(s) modified after skillcask installed them; nothing was changed:\n"
+                    + ".agents/skills/one (acme/one 1.0.0)\n.agents/skills/two (no longer in skills.lock)"))
+        let question = SyncQuestion.refused(skills)
+        #expect(question.restores == [LockRestore(skill: "one", reason: .changed, message: "")])
+        #expect(question.forced == ["one"])
+    }
+
+    /// Remove asks nothing first and runs from the window: refused, it asks, and the yes removes with the flag.
+    @Test(.timeLimit(.minutes(1))) func aRefusedRemoveAsksToo() async throws {
+        let remove = Invocation.Command.remove(packages: ["acme/review-pr"])
+        await client.script(remove, in: scope, .error(Self.refusal(["pdf"])))
+        await scriptScope(edited: ["pdf"])
+        let app = makeApp(Self.guarded)
+        let store = try appStore(of: app)
+        let runner = ActionRunner(queue: app.queue)
+        let end: ActionRunner.RunEnd? = await runner.run(
+            remove, title: "Removing review-pr…", failure: "Couldn’t remove review-pr.",
+            outcome: { _ in "Removed review-pr" }, in: store)
+        #expect(end != .succeeded && runner.banner == nil)
+        app.askRefused(runner: runner)
+        let question = try #require(app.syncQuestion)
+        #expect(question.run == .refused && question.forced == ["pdf"])
+        await client.lines(remove, in: scope, ["removed review-pr"])
+        await scriptScope()
+        await app.confirmSync(question, runner: runner)?.value
+        #expect(
+            await mutations() == [
+                ["remove", "--", "acme/review-pr"], ["remove", "--force=pdf", "--", "acme/review-pr"],
+            ])
+        #expect(runner.toast?.text == "Removed review-pr" && runner.banner == nil)
+    }
+
+    /// While another sheet is up the question cannot be asked: the refusal then shows as the failure it is, in the
+    /// app's words, so the run does not end without a word.
+    @Test(.timeLimit(.minutes(1))) func aRefusalThatCannotBeAskedAboutIsShownAsAFailure() async throws {
+        await client.script(Self.sync, in: scope, .error(Self.refusal(["pdf", "review-pr"])))
+        await scriptScope(edited: ["pdf", "review-pr"])
+        let app = makeApp(Self.guarded)
+        let store = try appStore(of: app)
+        let runner = ActionRunner(queue: app.queue)
+        await runner.start(.sync, in: store).value
+        #expect(runner.banner == nil && runner.refusedRun != nil)
+        #expect(app.request(.addSkill(query: nil)))
+        app.askRefused(runner: runner)
+        #expect(app.syncQuestion == nil && runner.refusedRun == nil)
+        let banner = try #require(runner.banner)
+        #expect(banner.title == "Couldn’t sync.")
+        #expect(banner.reason == "pdf and review-pr were edited after they were installed, so nothing was changed.")
+        #expect(banner.action == "Copy what you want to keep, then try again." && banner.severity == .warning)
+        #expect(banner.remedy == nil && !banner.isIntegrity)
+    }
+
+    // MARK: - Copy
+
+    /// Exit 6 is a known code: its own word in Activity, and where no question can be asked the app's sentence in
+    /// place of the CLI's list and of its `--force` hint.
+    @Test func exitSixHasItsOwnWords() {
+        let message = ErrorCopy.message(for: Self.refusal(["pdf"]))
+        #expect(message.title == "pdf was edited after it was installed, so nothing was changed.")
+        #expect(message.action == ErrorCopy.modifiedAction && message.severity == .warning)
+        #expect(ActivityCopy.word(for: .failed(.modified)) == "edited skills")
+        // Worded otherwise, it is shown as the CLI said it.
+        let other = ErrorCopy.message(
+            for: .failed(code: .modified, message: "acme/one was modified", hint: nil, stderr: ""))
+        #expect(other.title == "acme/one was modified." && other.action == nil)
+    }
+
+    /// `status` names `--force` in its hint when a skill is modified (`src/commands.rs` `status_hint`); in the app
+    /// that is still Sync, which asks.
+    @Test func theStatusHintStaysSync() {
+        for hint in [
+            "run skillcask install",
+            "run skillcask install; a skill edited in place is replaced only with --force=<skill>",
+            "run skillcask install; ask the user before adding --force=<skill>, which replaces a skill edited in "
+                + "place",
+        ] {
+            #expect(ErrorCopy.action(forHint: hint) == "Sync this project.", "\(hint)")
+        }
+    }
+
+    // MARK: - Sheets
+
+    /// A sheet's command the CLI refuses: no failure in the sheet but its question; the yes runs the command again
+    /// with the flag and the sheet ends as on any success.
+    @Test(.timeLimit(.minutes(1))) func aSheetsRefusedRunAsksInTheSheet() async throws {
+        let add = Invocation.Command.add(spec: "acme/new", repository: nil, adopt: false, rename: [:], skills: [])
+        await client.script(add, in: scope, .error(Self.refusal(["pdf"])))
+        await scriptScope(edited: ["pdf"])
+        let store = scopeStore(Self.old)
+        let runner = ActionRunner(queue: MutationQueue())
+        let run = SheetRun()
+        var successes = 0
+        await run.start(
+            add, title: "Adding new…", failure: "Couldn’t add new.", outcome: { _ in "Added new" }, in: store,
+            runner: runner, onSuccess: { successes += 1 })?
+            .value
+        let question = try #require(run.question, "the sheet did not ask")
+        #expect(question.run == .refused && question.forced == ["pdf"])
+        #expect(run.phase == .idle && run.failure == nil && run.failedEntry == nil && run.headline == nil)
+        #expect(successes == 0 && runner.banner == nil && runner.refusedRun == nil, "a sheet's run is the sheet's")
+
+        // SwiftUI may set the binding back before the button's action: the yes still finds its question.
+        run.closeQuestion()
+        #expect(run.question == nil)
+        await client.lines(add, in: scope, ["added acme/new = \"^1.0\" (1.0.0)"])
+        await scriptScope()
+        await run.confirm(question)?.value
+        #expect(await mutations() == [["add", "--", "acme/new"], ["add", "--force=pdf", "--", "acme/new"]])
+        #expect(successes == 1 && run.phase == .succeeded && run.question == nil)
+        let twice: Task<Void, Never>? = run.confirm(question)
+        #expect(twice == nil, "a second yes ran again")
+    }
+
+    /// The sheet's Cancel: the sheet is as before the run, and a yes that comes after it runs nothing.
+    @Test(.timeLimit(.minutes(1))) func cancellingASheetsQuestionLeavesTheSheetAsItWas() async throws {
+        await client.script(Self.update, in: scope, .error(Self.refusal(["pdf"])))
+        await scriptScope(edited: ["pdf"])
+        let store = scopeStore(Self.guarded)
+        let runner = ActionRunner(queue: MutationQueue())
+        let run = SheetRun()
+        var successes = 0
+        await run.start(
+            Self.update, title: "Updating pdf…", outcome: { _ in "Updated pdf" }, in: store, runner: runner,
+            onSuccess: { successes += 1 })?
+            .value
+        let question = try #require(run.question)
+        run.cancelQuestion()
+        #expect(run.question == nil && run.phase == .idle && run.failure == nil && run.canClose)
+        let stray: Task<Void, Never>? = run.confirm(question)
+        #expect(stray == nil && successes == 0)
+        #expect(await mutations() == [["update", "--", "anthropics/skills"]])
+    }
+
+    /// A batch (Adopt All) does not ask: a refused item fails in its row, in the app's words.
+    @Test(.timeLimit(.minutes(1))) func aRefusedBatchItemFailsInItsRow() async throws {
+        let adopt = Invocation.Command.add(
+            spec: "github:acme/pdf", repository: nil, adopt: true, rename: [:], skills: [])
+        await client.script(adopt, in: scope, .error(Self.refusal(["pdf"])))
+        await scriptScope(edited: ["pdf"])
+        let store = scopeStore(Self.guarded)
+        let runner = ActionRunner(queue: MutationQueue())
+        let run = SheetRun()
+        await run.startBatch(
+            ["pdf"], title: "Adopting 1 skill…", command: { _ in adopt }, itemTitle: { "Adopting \($0)…" },
+            summary: { done, _ in "Adopted \(done)" }, in: store, runner: runner, onSuccess: {})?
+            .value
+        #expect(run.question == nil)
+        guard case .failed(let message) = run.phase else {
+            Issue.record("the batch did not fail: \(run.phase)")
+            return
+        }
+        #expect(message.reason == "pdf was edited after it was installed, so nothing was changed.")
+    }
+
+    // MARK: - Update
+
+    /// The Review Update sheet's model over `store`, for anthropics/skills, with its `diff` loaded.
+    func reviewStore(over store: ScopeStore) -> ReviewStore {
+        let review = ReviewStore(package: "anthropics/skills", store: store)
+        review.preload(DesignFixtures.pdfDiff)
+        return review
+    }
+
+    /// A CLI with the guard leaves an edited skill of a package `update` does not touch, so Update does not ask
+    /// about it and does not force it.
+    @Test(.timeLimit(.minutes(1))) func updateDoesNotAskAboutAnEditItLeavesAlone() async throws {
+        await scriptScope(edited: ["commit-message"])
+        await client.lines(Self.update, in: scope, [])
+        await scriptScope(edited: ["commit-message"])
+        let store = scopeStore(Self.guarded)
+        let review = reviewStore(over: store)
+        let runner = ActionRunner(queue: MutationQueue())
+        let run = SheetRun()
+        var closed = false
+        await review.requestUpdate(with: run, in: store, runner: runner) { closed = true }?.value
+        #expect(review.overwriteQuestion == nil && closed)
+        #expect(await mutations() == [["update", "--", "anthropics/skills"]])
+    }
+
+    /// An edited skill of the package it updates is asked about, alone, and the yes forces exactly it.
+    @Test(.timeLimit(.minutes(1))) func updateAsksAboutAnEditedSkillOfItsOwnPackage() async throws {
+        await scriptScope(edited: ["commit-message", "pdf"])
+        await client.lines(Self.update, in: scope, [])
+        await scriptScope(edited: ["commit-message"])
+        let store = scopeStore(Self.guarded)
+        let review = reviewStore(over: store)
+        let runner = ActionRunner(queue: MutationQueue())
+        let run = SheetRun()
+        var closed = false
+        await review.requestUpdate(with: run, in: store, runner: runner) { closed = true }?.value
+        let question = try #require(review.overwriteQuestion)
+        #expect(question.run == .updateOwn && question.forced == ["pdf"])
+        #expect(question.restores == [LockRestore(skill: "pdf", reason: .changed, message: "")])
+        #expect(question.title == "Update and replace edited files?")
+        #expect(
+            question.message
+                == "Changed on disk: pdf.\n\nUpdate replaces the edited files with the version skills.lock pins. "
+                + "Your changes are not kept; copy them first if you need them.")
+        #expect(await mutations().isEmpty)
+        await review.confirmUpdate(question, with: run, in: store, runner: runner) { closed = true }?.value
+        #expect(closed && run.phase == .succeeded)
+        #expect(await mutations() == [["update", "--force=pdf", "--", "anthropics/skills"]])
+    }
+
+    /// An older CLI replaces every skill that differs from the lock, so there Update still asks about all of them
+    /// and sends no flag.
+    @Test(.timeLimit(.minutes(1))) func updateWithAnOlderCLIAsksAboutTheWholeScope() async throws {
+        await scriptScope(edited: ["commit-message"])
+        await client.lines(Self.update, in: scope, [])
+        await scriptScope()
+        let store = scopeStore(Self.old)
+        let review = reviewStore(over: store)
+        let runner = ActionRunner(queue: MutationQueue())
+        let run = SheetRun()
+        await review.requestUpdate(with: run, in: store, runner: runner) {}?.value
+        let question = try #require(review.overwriteQuestion)
+        #expect(question.run == .update && question.forced == ["commit-message"])
+        await review.confirmUpdate(question, with: run, in: store, runner: runner) {}?.value
+        #expect(await mutations() == [["update", "--", "anthropics/skills"]])
+    }
+}

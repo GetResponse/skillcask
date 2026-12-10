@@ -11,6 +11,9 @@ public enum ExitCode: Hashable, Sendable {
     case integrity
     /// 5: a file could not be read or written.
     case file
+    /// 6: a skill edited in place stands where the command would replace or delete it, and nothing else stops the
+    /// command (spec D76); nothing was written. `ModifiedSkills` reads which, and `--force=<skill>,…` lets it through.
+    case modified
     /// Anything else, including a crash (101).
     case other(Int32)
 
@@ -21,6 +24,7 @@ public enum ExitCode: Hashable, Sendable {
         case 3: self = .network
         case 4: self = .integrity
         case 5: self = .file
+        case 6: self = .modified
         default: self = .other(status)
         }
     }
@@ -32,6 +36,7 @@ public enum ExitCode: Hashable, Sendable {
         case .network: 3
         case .integrity: 4
         case .file: 5
+        case .modified: 6
         case .other(let status): status
         }
     }

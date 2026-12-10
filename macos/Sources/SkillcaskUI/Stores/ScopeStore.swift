@@ -25,8 +25,9 @@ import SkillcaskDomain
     public let scope: Scope
     /// The CLI seam this store (and `ActionRunner`, for this scope) talks through.
     public let client: any CLIClient
-    /// What the located CLI can do; every `Invocation` of this scope carries it.
-    public let capabilities: Capabilities
+    /// What the located CLI can do; every `Invocation` of this scope carries it. It grows only by what the CLI
+    /// itself gave away (`learnForce()`).
+    public private(set) var capabilities: Capabilities
     private let textReader: TextReader
     /// Settings read on open (`checkUpdatesOnOpen`); nil in tests that need none.
     private let settings: SettingsStore?
@@ -246,6 +247,15 @@ import SkillcaskDomain
     /// `isRefreshing` ends with this refresh however it returns (cancelled included), unless a newer one started.
     public func refresh() async {
         await refresh(keeping: nil, recording: .refresh)
+    }
+
+    /// The CLI refused a run of this scope over skills edited in place (exit 6, D76), which only a CLI with
+    /// `--force` does: its runs are sent `--force=` from here on (`Capabilities.Feature.force`), whatever its
+    /// version says (a build between two releases, a pre-release).
+    func learnForce() {
+        if !capabilities.supports(.force) {
+            capabilities = capabilities.adding(.force)
+        }
     }
 
     /// The read a run that may replace edited files waits for before it decides whether to ask (Q15): the offline

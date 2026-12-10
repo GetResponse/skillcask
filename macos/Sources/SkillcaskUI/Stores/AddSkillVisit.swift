@@ -179,6 +179,19 @@ import SkillcaskDomain
                 )
             })
         guard let run else { return nil }
+        return follow(run)
+    }
+
+    /// The yes to the question of an add the CLI refused over skills edited in place (`SheetRun.question`, spec
+    /// D76): the same add again, told to replace the skills the question listed, and followed as the first run
+    /// was. Nil when `question` is not the one last asked.
+    @discardableResult func confirmRefused(_ question: SyncQuestion) -> Task<Void, Never>? {
+        guard let rerun = run.confirm(question) else { return nil }
+        return follow(rerun)
+    }
+
+    /// Follows `run` as one of this visit's: settled when its refresh has landed. Returns the task that ends then.
+    private func follow(_ run: Task<Void, Never>) -> Task<Void, Never> {
         let settled = Task {
             await run.value
             settle()

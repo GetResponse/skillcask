@@ -398,6 +398,24 @@ them by number; the numbers have gaps.
   or the onboarding sheet came up during the read runs nothing and says so in a toast; and a
   scope whose store went away during the read is dropped without a word, nothing of it being on
   screen.
+- With a CLI that has the guard of spec D76 (`Capabilities.Feature.force`: it refuses to replace
+  a skill edited in place, exit 6, unless `--force` names it), the points left open above close.
+  The yes to a question tells the run to replace exactly the skills that question listed as
+  changed on disk (`--force=<skill>,…`; never the bare flag, which would also replace a skill
+  edited after the read). A run the CLI refuses all the same (an edit after the read, or a run
+  nothing asks about first: Add, Remove, Adopt of one skill, an update that moves a dependency)
+  shows no failure: the app asks "Replace edited files and run again?" about the folders the
+  CLI listed, in the window or in the sheet the run was started from; the yes runs the same
+  command again, told to replace those too, and Cancel runs nothing and reports nothing (the
+  refused run stays in Activity). A folder the CLI lists because it left skills.lock is neither
+  asked about nor named, so the run keeps it as it does without the flag. Update asks only
+  about the edited skills of the packages it updates there, since that CLI leaves the others.
+  The list is read from the CLI's message as `src/commands.rs` shapes it (`ModifiedSkills`,
+  checked against that source by a test); a message that does not read whole, an item of Adopt
+  All, and a refusal whose question cannot be asked because another sheet is up are shown as a
+  failure in the app's words. A CLI from before the guard is never sent the flag and behaves as
+  the point above says; one that exits 6 has the flag whatever its version says, and is sent it
+  from then on.
 - The Add Skill sheet stays open after an add, so several skills can be added in one visit. The
   progress covers the body during the run; then the results are back with the same query, source
   filter and scroll position, the selection and the keyboard on the added row (the field keeps the
