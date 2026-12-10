@@ -505,7 +505,7 @@ impl Ctx {
                 .to_string()
         };
         if !s.global && matches!(self.history.get(), Some(None)) {
-            hint += "\nthe git history of skills.lock could not be read, so a version it pinned before cannot be told from an edit";
+            hint += "\n  the git history of skills.lock could not be read, so a version it pinned before cannot be told from an edit";
         }
         Err(Error::new(
             MODIFIED,

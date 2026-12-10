@@ -567,9 +567,12 @@ pub fn installed_here(s: &Scope) -> Result<Option<BTreeSet<String>>> {
 /// branches, the stash); `None` when git cannot say: not installed, or not a repository.
 /// `-m` shows what a merge resolved by hand, `--text` what `-diff` or `binary` in .gitattributes
 /// would hide, and no external diff or textconv program of the user's configuration runs.
+/// In a partial clone git would fetch the lock's old blobs on demand; it must not reach the
+/// network or ask for a password here, so it fails instead (git 2.44 and newer; older ones ignore
+/// the variable and fetch).
 pub fn lock_history_hashes(s: &Scope) -> Option<BTreeSet<String>> {
     let args = ["log", "--all", "-m", "-p", "--text", "--no-ext-diff", "--no-textconv", "--format=", "--", crate::lock::FILE];
-    let o = git(s).args(args).output().ok().filter(|o| o.status.success())?;
+    let o = git(s).args(args).env("GIT_NO_LAZY_FETCH", "1").env("GIT_TERMINAL_PROMPT", "0").output().ok().filter(|o| o.status.success())?;
     Some(parse_lock_hashes(&String::from_utf8_lossy(&o.stdout)))
 }
 
