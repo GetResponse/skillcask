@@ -124,7 +124,7 @@ fn other_commands_leave_an_edited_skill_they_do_not_change() {
     s.simple("acme/three", "1.0.0", "three");
     let p = two_packages(&s);
     p.write(ONE, "edited");
-    let kept = "warning: kept .agents/skills/one: modified; `skillcask install --force` replaces it";
+    let kept = "warning: kept .agents/skills/one: modified; `skillcask install --force=one` replaces it";
     for args in [&["add", "acme/three"][..], &["update", "acme/two"], &["update"], &["remove", "acme/three"]] {
         let out = p.ok(args);
         assert!(out.contains(kept), "{args:?}: {out}");
@@ -234,4 +234,198 @@ fn the_global_scope_has_no_history() {
     assert_eq!(std::fs::read_to_string(&skill).unwrap(), "edited");
     p.global(&["install", "--force"], 0);
     assert_eq!(std::fs::read_to_string(&skill).unwrap(), skill_md("one"));
+}
+
+/// `--force` must delete nothing the refusal did not show: a modified folder that leaves the
+/// lock in the same command is listed too.
+#[test]
+fn the_refusal_lists_what_force_would_delete() {
+    let s = Server::start();
+    let p = two_packages(&s);
+    p.write(ONE, "edited");
+    p.write(".agents/skills/two/SKILL.md", "edited too");
+    p.manifest(&s, "\"acme/one\" = \"^1.0\"\n");
+    let out = p.expect(&["install"], 6);
+    assert!(
+        out.contains("2 skill(s) modified")
+            && out.contains("\n  .agents/skills/one (acme/one 1.0.0)")
+            && out.contains("\n  .agents/skills/two (no longer in skills.lock)"),
+        "{out}"
+    );
+    let out = p.ok(&["install", "--force=one"]);
+    assert!(out.contains("warning: kept .agents/skills/two: modified or not installed by skillcask"), "{out}");
+    assert_eq!(p.read(".agents/skills/two/SKILL.md"), "edited too");
+}
+
+#[test]
+fn a_directory_named_like_a_file_manager_file_is_an_edit() {
+    let s = Server::start();
+    let p = two_packages(&s);
+    p.write(".agents/skills/one/desktop.ini/notes.md", "mine");
+    p.expect(&["install"], 6);
+    assert_eq!(p.read(".agents/skills/one/desktop.ini/notes.md"), "mine");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_inside_an_installed_skill_is_an_edit() {
+    let s = Server::start();
+    let p = two_packages(&s);
+    std::os::unix::fs::symlink("SKILL.md", p.path().join(".agents/skills/one/link.md")).unwrap();
+    let out = p.expect(&["install"], 6);
+    assert!(out.contains(".agents/skills/one (acme/one 1.0.0)"), "{out}");
+    p.ok(&["install", "--force"]);
+    assert!(!p.exists(".agents/skills/one/link.md"));
+}
+
+#[test]
+fn force_does_not_reach_a_folder_skillcask_did_not_install_here() {
+    let s = Server::start();
+    let p = two_packages(&s);
+    std::fs::remove_file(p.path().join(".agents/skills/.skillcask-installed")).unwrap();
+    p.write(ONE, "edited");
+    let out = p.expect(&["install", "--force"], 1);
+    assert!(out.contains("was not installed by skillcask on this machine"), "{out}");
+    assert_eq!(p.read(ONE), "edited");
+}
+
+#[test]
+fn add_refuses_for_the_skill_it_changes_and_other_conflicts_come_first() {
+    let s = Server::start();
+    let p = two_packages(&s);
+    p.write(ONE, "edited");
+    release_one_1_1(&s);
+    let (manifest, lock) = (p.read("skills.toml"), p.read("skills.lock"));
+    let out = p.expect(&["add", "acme/one@^1.1"], 6);
+    assert!(out.contains(".agents/skills/one (acme/one 1.1.0)"), "{out}");
+    assert_eq!((p.read("skills.toml"), p.read("skills.lock"), p.read(ONE)), (manifest, lock, "edited".to_string()));
+
+    // With a foreign target entry in the way as well, that is the error, forced or not.
+    s.simple("acme/three", "1.0.0", "three");
+    p.write(".claude/skills/three/SKILL.md", "mine");
+    for args in [&["add", "acme/one@^1.1", "acme/three"][..], &["add", "--force", "acme/one@^1.1", "acme/three"]] {
+        let out = p.expect(args, 1);
+        assert!(
+            out.contains(".claude/skills/three exists and was not created by skillcask") && !out.contains("modified after"),
+            "{args:?}: {out}"
+        );
+    }
+    assert_eq!(p.read(ONE), "edited");
+
+    let out = p.ok(&["add", "--force=one,typo", "acme/one@^1.1"]);
+    assert!(out.contains("warning: --force=typo: no installed skill has that name"), "{out}");
+    assert!(p.read(ONE).ends_with("v2"));
+}
+
+#[test]
+fn an_agent_is_told_to_ask_before_it_forces_a_skill_left_in_place() {
+    let s = Server::start();
+    let mut p = two_packages(&s);
+    p.write(ONE, "edited");
+    p.env.push(("SKILLCASK_AGENT".into(), "1".into()));
+    let out = p.ok(&["update"]);
+    assert!(out.contains("kept .agents/skills/one: modified; ask the user before `skillcask install --force=one` replaces it"), "{out}");
+}
+
+#[test]
+fn remove_deletes_a_folder_that_only_gained_file_manager_files() {
+    let s = Server::start();
+    let p = two_packages(&s);
+    p.write(".agents/skills/two/.DS_Store", "x");
+    let out = p.ok(&["remove", "acme/two"]);
+    assert!(!out.contains("kept"), "{out}");
+    assert!(!p.exists(".agents/skills/two"));
+}
+
+fn g(p: &Project, args: &[&str]) {
+    let mut a = vec!["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"];
+    a.extend_from_slice(args);
+    git(p.path(), &a);
+}
+
+/// The history is every ref's: after switching to a branch whose lock never held the installed
+/// version, that version is still one the lock pinned.
+#[test]
+fn a_version_pinned_on_another_branch_is_out_of_date() {
+    let s = Server::start();
+    // The same 1.0.0 archive as after the release: this test goes back to it.
+    s.package(
+        "acme/one",
+        vec![Ver { version: "1.0.0", time: Some(ago(300)), zip: zipball(&[("SKILL.md", &skill_md("one"))]), extra: None }],
+    );
+    let p = Project::new(&s);
+    p.manifest(&s, "\"acme/one\" = \"^1.0\"\n");
+    p.ok(&["install"]);
+    commit(&p, "1.0.0");
+    let main = git(p.path(), &["branch", "--show-current"]).trim().to_string();
+    release_one_1_1(&s);
+    g(&p, &["checkout", "-q", "-b", "feature"]);
+    p.ok(&["update"]);
+    commit(&p, "1.1.0");
+    g(&p, &["checkout", "-q", &main]);
+    assert!(p.read(ONE).ends_with("v2") && p.read("skills.lock").contains("1.0.0"));
+    p.ok(&["install", "--frozen"]);
+    assert_eq!(p.read(ONE), skill_md("one"));
+}
+
+/// `*.lock -diff` in .gitattributes makes a plain `git log -p` print "Binary files differ".
+#[test]
+fn the_history_is_read_through_a_diff_attribute() {
+    let s = Server::start();
+    let p = pulled_a_newer_lock(&s, true);
+    p.write(".gitattributes", "*.lock -diff\n");
+    p.ok(&["install"]);
+    assert!(p.read(ONE).ends_with("v2"));
+}
+
+/// A tree that entered the lock in one merge's resolution and left it in another's is in no
+/// ordinary commit's diff.
+#[test]
+fn a_version_pinned_only_in_merges_is_out_of_date() {
+    let s = Server::start();
+    let p = two_packages(&s);
+    commit(&p, "1.0.0");
+    let main = git(p.path(), &["branch", "--show-current"]).trim().to_string();
+    // Merges a side branch into `main` with `lock` as the resolution of skills.lock.
+    let merge = |n: &str, lock: &str| {
+        g(&p, &["checkout", "-q", "-b", &format!("side{n}")]);
+        p.write(&format!("side{n}.txt"), n);
+        g(&p, &["add", &format!("side{n}.txt")]);
+        g(&p, &["commit", "-q", "-m", "side"]);
+        g(&p, &["checkout", "-q", &main]);
+        p.write(&format!("main{n}.txt"), n);
+        g(&p, &["add", &format!("main{n}.txt")]);
+        g(&p, &["commit", "-q", "-m", "main"]);
+        g(&p, &["merge", "-q", "--no-ff", "--no-commit", &format!("side{n}")]);
+        p.write("skills.lock", lock);
+        g(&p, &["add", "-f", "skills.lock"]);
+        g(&p, &["commit", "-q", "-m", "merge"]);
+        g(&p, &["branch", "-q", "-D", &format!("side{n}")]);
+    };
+    release_one_1_1(&s);
+    let other = clone_of(&p, &s);
+    other.ok(&["update"]);
+    merge("1", &other.read("skills.lock"));
+    p.ok(&["install"]);
+    assert!(p.read(ONE).ends_with("v2"));
+    s.package(
+        "acme/one",
+        vec![
+            Ver { version: "1.2.0", time: Some(ago(200)), zip: zipball(&[("SKILL.md", &(skill_md("one") + "v3"))]), extra: None },
+            Ver { version: "1.1.0", time: Some(ago(240)), zip: zipball(&[("SKILL.md", &(skill_md("one") + "v2"))]), extra: None },
+        ],
+    );
+    other.ok(&["update"]);
+    merge("2", &other.read("skills.lock"));
+    p.ok(&["install", "--frozen"]);
+    assert!(p.read(ONE).ends_with("v3"));
+}
+
+#[test]
+fn outside_a_repository_the_refusal_says_the_history_is_missing() {
+    let s = Server::start();
+    let p = pulled_a_newer_lock(&s, false);
+    std::fs::remove_dir_all(p.path().join(".git")).unwrap();
+    let out = p.expect(&["install"], 6);
+    assert!(out.contains("the git history of skills.lock could not be read"), "{out}");
 }

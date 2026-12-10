@@ -758,7 +758,8 @@ pub fn scan_dir(dir: &Path) -> Result<Vec<FileEntry>> {
 /// Files a file manager writes into a folder that is only opened (D76).
 pub const CLUTTER: [&str; 3] = [".DS_Store", "Thumbs.db", "desktop.ini"];
 
-/// `scan_dir` without [`CLUTTER`]; a directory that holds nothing else is empty, so an error.
+/// `scan_dir` without files named as in [`CLUTTER`]; a directory that holds nothing else is
+/// empty, so an error.
 pub fn scan_dir_tidy(dir: &Path) -> Result<Vec<FileEntry>> {
     let mut out = Vec::new();
     scan(dir, "", None, true, &mut out)?;
@@ -778,7 +779,10 @@ fn scan(dir: &Path, prefix: &str, publish_root: Option<&Path>, tidy: bool, out: 
     for entry in std::fs::read_dir(dir).ctx(dir.display())? {
         let entry = entry.ctx(dir.display())?;
         let name = entry.file_name().into_string().map_err(|n| crate::error::Error::new(IO, format!("non-UTF-8 file name {n:?}")))?;
-        if tidy && CLUTTER.contains(&name.as_str()) {
+        let meta = entry.path().symlink_metadata().ctx(format!("{name:?}"))?;
+        let ft = meta.file_type();
+        // Before the empty-directory check: a directory that holds nothing else is empty.
+        if tidy && ft.is_file() && CLUTTER.contains(&name.as_str()) {
             continue;
         }
         any = true;
@@ -786,8 +790,6 @@ fn scan(dir: &Path, prefix: &str, publish_root: Option<&Path>, tidy: bool, out: 
             continue;
         }
         let rel = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };
-        let meta = entry.path().symlink_metadata().ctx(format!("{rel:?}"))?;
-        let ft = meta.file_type();
         if ft.is_dir() {
             scan(&entry.path(), &rel, publish_root, tidy, out)?;
         } else if ft.is_file() {

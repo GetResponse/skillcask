@@ -563,14 +563,18 @@ pub fn installed_here(s: &Scope) -> Result<Option<BTreeSet<String>>> {
     Ok(Some(store_lines(&read_block_file(&path, &shown)?.block)))
 }
 
-/// Every `tree-sha256` that skills.lock had in the git history; empty outside a repository.
-pub fn lock_history_hashes(s: &Scope) -> BTreeSet<String> {
-    let o = match git(s).args(["log", "-p", "--format=", "--", crate::lock::FILE]).output() {
-        Ok(o) if o.status.success() => o,
-        _ => return BTreeSet::new(),
-    };
-    String::from_utf8_lossy(&o.stdout)
-        .split("tree-sha256 = \"")
+/// Every `tree-sha256` that skills.lock had in the git history of any ref (branches, remote
+/// branches, the stash); `None` when git cannot say: not installed, or not a repository.
+/// `-m` shows what a merge resolved by hand, `--text` what `-diff` or `binary` in .gitattributes
+/// would hide, and no external diff or textconv program of the user's configuration runs.
+pub fn lock_history_hashes(s: &Scope) -> Option<BTreeSet<String>> {
+    let args = ["log", "--all", "-m", "-p", "--text", "--no-ext-diff", "--no-textconv", "--format=", "--", crate::lock::FILE];
+    let o = git(s).args(args).output().ok().filter(|o| o.status.success())?;
+    Some(parse_lock_hashes(&String::from_utf8_lossy(&o.stdout)))
+}
+
+fn parse_lock_hashes(log: &str) -> BTreeSet<String> {
+    log.split("tree-sha256 = \"")
         .skip(1)
         .filter_map(|r| r.get(..64).filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()) && r[64..].starts_with('"')))
         .map(String::from)
