@@ -132,17 +132,31 @@ for res in "$bin"/*.bundle; do
     found=$((found + 1))
 done
 [ "$found" -gt 0 ] || fail "no resource bundle in $bin (SkillcaskUI has resources: Bundle.module would crash)"
-# The icon: Quick Look renders the SVG with WebKit, so the icon needs no tool beyond what macOS ships.
+# The icon: Quick Look renders the SVG with WebKit (gradients and blurs included), so the icon needs no
+# tool beyond what macOS and Xcode ship. Quick Look paints an opaque white canvas, though, and the margin
+# around the rounded square must stay transparent or macOS shows the icon on a white plate: the SVG is
+# rendered on white and on black, and Scripts/icon-alpha.swift recovers the alpha from the two.
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-qlmanage -t -s 1024 -o "$tmp" icon.svg >/dev/null
-[ -f "$tmp/icon.svg.png" ] || fail "qlmanage did not render icon.svg"
-mkdir "$tmp/Skillcask.iconset"
+xcrun swiftc -O -o "$tmp/icon-alpha" Scripts/icon-alpha.swift
+mkdir "$tmp/white" "$tmp/black" "$tmp/Skillcask.iconset"
+cp icon.svg "$tmp/white/icon.svg"
+"$tmp/icon-alpha" backdrop icon.svg "$tmp/black/icon.svg"
+for bg in white black; do
+    qlmanage -t -s 1024 -o "$tmp/$bg" "$tmp/$bg/icon.svg" >/dev/null
+    [ -f "$tmp/$bg/icon.svg.png" ] || fail "qlmanage did not render icon.svg on $bg"
+done
+"$tmp/icon-alpha" matte "$tmp/white/icon.svg.png" "$tmp/black/icon.svg.png" "$tmp/icon.png"
+# No 16x16 and 32x32 at 1x: iconutil stores those two as ARGB entries, which macOS 27 draws on a grey
+# plate (and with a stray yellow row); without them the system scales down the PNG entries instead.
 for s in 16 32 128 256 512; do
-    sips -z $s $s "$tmp/icon.svg.png" --out "$tmp/Skillcask.iconset/icon_${s}x${s}.png" >/dev/null
-    sips -z $((s * 2)) $((s * 2)) "$tmp/icon.svg.png" --out "$tmp/Skillcask.iconset/icon_${s}x${s}@2x.png" >/dev/null
+    [ "$s" -lt 128 ] || sips -z $s $s "$tmp/icon.png" --out "$tmp/Skillcask.iconset/icon_${s}x${s}.png" >/dev/null
+    sips -z $((s * 2)) $((s * 2)) "$tmp/icon.png" --out "$tmp/Skillcask.iconset/icon_${s}x${s}@2x.png" >/dev/null
 done
 iconutil -c icns -o "$app/Contents/Resources/Skillcask.icns" "$tmp/Skillcask.iconset"
+# Every size in the icns, read back: transparent corners, opaque centre.
+iconutil -c iconset -o "$tmp/check.iconset" "$app/Contents/Resources/Skillcask.icns"
+"$tmp/icon-alpha" check "$tmp/check.iconset"/*.png
 
 cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
