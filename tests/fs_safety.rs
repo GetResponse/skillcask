@@ -272,7 +272,7 @@ fn untracking_works_with_staged_changes() {
     p.env.push(("GIT_DIR".into(), "/nonexistent".into()));
     p.write(".agents/skills/one/SKILL.md", "staged");
     git(p.path(), &["add", "-f", ".agents/skills/one/SKILL.md"]);
-    let out = p.ok(&["install"]);
+    let out = p.ok(&["install", "--force"]);
     assert!(out.contains("removed managed paths from the git index"), "{out}");
     assert!(git(p.path(), &["ls-files"]).is_empty());
 }
@@ -333,10 +333,14 @@ fn update_over_a_modified_skill_names_the_edit() {
             Ver { version: "1.0.0", time: Some(ago(300)), zip: zipball(&[("SKILL.md", &skill_md("one"))]), extra: None },
         ],
     );
-    let out = p.expect(&["update"], 1);
-    assert!(out.contains(".agents/skills/one was modified after skillcask installed it"), "{out}");
+    let lock = p.read("skills.lock");
+    let out = p.expect(&["update"], 6);
+    assert!(out.contains("modified after skillcask installed them; nothing was changed:\n  .agents/skills/one (acme/one 1.1.0)"), "{out}");
     assert!(!out.contains("not managed"), "{out}");
     assert_eq!(p.read(".agents/skills/one/SKILL.md"), "edited");
+    assert_eq!(p.read("skills.lock"), lock);
+    p.ok(&["update", "--force=one"]);
+    assert!(p.read(".agents/skills/one/SKILL.md").ends_with("v2"));
 }
 
 fn commit(p: &Project, msg: &str) {

@@ -82,7 +82,7 @@ fn doctor_lists_its_checks_for_a_person() {
     assert!(out.contains("  ✓ links: "), "passed checks still show next to a failed one: {out}");
 
     p.env.push(("SKILLCASK_AGENT".into(), "1".into()));
-    p.ok(&["install"]);
+    p.ok(&["install", "--force"]);
     assert_eq!(p.ok(&["doctor"]).trim(), "doctor: no problems found");
 }
 

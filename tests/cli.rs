@@ -79,7 +79,14 @@ fn modified_skill_fails_status_and_tampered_zip_fails_install() {
     let out = p.expect(&["status"], 1);
     assert!(out.contains("modified"), "{out}");
     p.expect(&["doctor"], 1);
-    p.ok(&["install"]);
+    // D76: `install` no longer puts back an edited skill by itself.
+    let out = p.expect(&["install"], 6);
+    assert!(
+        out.contains("1 skill(s) modified after skillcask installed them; nothing was changed:\n  .agents/skills/one (acme/one 1.0.0)"),
+        "{out}"
+    );
+    assert_eq!(p.read(".agents/skills/one/SKILL.md"), skill_md("one") + "x");
+    p.ok(&["install", "--force"]);
     p.ok(&["status"]);
 
     s.put("/dist/acme/one/1.0.0.zip", zipball(&[("SKILL.md", &skill_md("evil"))]));

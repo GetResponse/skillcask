@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use crate::archive::{self, Limits};
 use crate::bail;
 use crate::deps;
-use crate::error::{Context, Error, HASH, MANIFEST, NETWORK, Result};
+use crate::error::{Context, Error, HASH, MANIFEST, MODIFIED, NETWORK, Result};
 use crate::git;
 use crate::github;
 use crate::http::Http;
@@ -33,8 +33,15 @@ pub struct Ctx {
     pub read_only: bool,
     /// `add --adopt`: replace an unmanaged global skill of the same name (D38).
     pub adopt: bool,
+    /// `--force` (D76): replace skills modified after skillcask installed them; the named ones,
+    /// or all of them when the list is empty.
+    pub force: Option<Vec<String>>,
+    /// `install`: its job is to put back every locked skill, so a modified one stops it (D76).
+    pub restore: bool,
     /// One per run: it holds the HTTP client and what the registries answered.
     registry: OnceCell<Registry>,
+    /// Every `tree-sha256` skills.lock had in git, read once and only when a store dir differs.
+    history: OnceCell<BTreeSet<String>>,
 }
 
 /// A downloaded, verified and unpacked dist, kept so `add`/`update` do not download twice.
@@ -75,7 +82,27 @@ impl Fetched {
 
 impl Ctx {
     pub fn new(s: Scope, verbose: bool, limits: Limits, interactive: bool) -> Ctx {
-        Ctx { s, verbose, limits, interactive, read_only: false, adopt: false, registry: OnceCell::new() }
+        Ctx {
+            s,
+            verbose,
+            limits,
+            interactive,
+            read_only: false,
+            adopt: false,
+            force: None,
+            restore: false,
+            registry: OnceCell::new(),
+            history: OnceCell::new(),
+        }
+    }
+
+    fn forced(&self, skill: &str) -> bool {
+        self.force.as_ref().is_some_and(|names| names.is_empty() || names.iter().any(|n| n == skill))
+    }
+
+    /// The global lock is not in git and changes only through commands on this machine.
+    fn history(&self) -> &BTreeSet<String> {
+        self.history.get_or_init(|| if self.s.global { BTreeSet::new() } else { project::lock_history_hashes(&self.s) })
     }
 
     fn registry(&self) -> Result<&Registry> {
@@ -431,7 +458,8 @@ impl Ctx {
                 )));
             }
         }
-        if let Some(c) = self.conflicts(m, lock, old, &BTreeSet::new())?.first() {
+        let conflicts = self.conflicts(m, lock, old, &BTreeSet::new())?;
+        if let Some(c) = conflicts.iter().find(|c| !c.modified) {
             let renames = m.skill(&c.package).map(|r| &r.rename);
             bail!(MANIFEST, "{}", hint(c, &self.taken_names(m, lock)?, renames));
         }
@@ -441,13 +469,31 @@ impl Ctx {
         let old_managed = project::block_managed(s)?;
         let locked = locked_names(lock)?;
         let locals = project::local_names(s, &m.local)?;
-        let kept = kept(s, lock, old, &old_managed);
+        let kept = self.kept(lock, old, &old_managed);
         let hand = hand_written(s, lock, &old_managed.difference(&kept).cloned().collect(), &locals)?;
         for (at, source, n) in link_plan(m, &locked, &hand, &locals) {
             let removed = old_managed.contains(&n) && !kept.contains(&n) && !locked.contains_key(&n);
             if !(at == STORE && removed) && not_ours(s, m, &at, &n, &project::link_state(s, &at, source, &n), &old_managed) {
                 bail!(MANIFEST, "{} exists and was not created by skillcask; move it away", s.show(&format!("{at}/{n}")));
             }
+        }
+        // Last, so exit 6 means that `--force` alone lets the command through (D76).
+        let modified: Vec<&str> = conflicts.iter().filter(|c| c.modified).map(|c| c.msg.as_str()).collect();
+        if !modified.is_empty() {
+            let hint = if ui::agent() {
+                "ask the user before running again with --force: it replaces their edits with what skills.lock pins"
+            } else {
+                "copy what you want to keep, then run again with --force (--force=<skill>,… for some) to replace them with what skills.lock pins"
+            };
+            return Err(Error::new(
+                MODIFIED,
+                format!(
+                    "{} skill(s) modified after skillcask installed them; nothing was changed:\n  {}",
+                    modified.len(),
+                    modified.join("\n  ")
+                ),
+            )
+            .hint(hint));
         }
         Ok(())
     }
@@ -462,6 +508,7 @@ impl Ctx {
             upstream: sk.from.clone().unwrap_or_else(|| sk.name.clone()),
             msg,
             rename: true,
+            modified: false,
         };
         let mut all: Vec<(&Package, &LockedSkill)> = lock.skills().collect();
         all.sort_by_key(|(p, _)| newcomers.contains(&p.name));
@@ -483,22 +530,14 @@ impl Ctx {
             }
         }
         let old_managed = project::block_managed(s)?;
-        let stale = project::stale_local_links(s, &m.local, &locals)?;
-        let owned = match project::installed_here(s)? {
-            Some(names) => Owned::Names(names),
-            None => {
-                let mut hashes = project::lock_history_hashes(s);
-                hashes.extend(lock.skills().chain(old.skills()).map(|(_, sk)| sk.tree_sha256.clone()));
-                Owned::Hashes(hashes)
-            }
-        };
-        for (n, (p, sk)) in &locked {
-            let present = project::store_dir(s, n).symlink_metadata().is_ok();
-            if present
-                && !stale.iter().any(|x| x == n)
-                && let Some((msg, rename)) = store_conflict(s, p, sk, old, &owned)
-            {
-                out.push(Conflict { rename, ..conflict(p, sk, msg) });
+        for (p, sk, state) in self.stores(m, locked.values().copied(), lock, old)? {
+            match state {
+                Store::Conflict(msg, rename) => out.push(Conflict { rename, ..conflict(p, sk, msg) }),
+                Store::Modified if !self.forced(&sk.name) && !self.leaves(p, sk, old) => {
+                    let msg = format!("{} ({} {})", s.show(&format!("{STORE}/{}", sk.name)), p.name, p.version);
+                    out.push(Conflict { rename: false, modified: true, ..conflict(p, sk, msg) })
+                }
+                Store::Fine | Store::Modified => {}
             }
         }
         for (n, (p, sk)) in &locked {
@@ -513,6 +552,65 @@ impl Ctx {
             }
         }
         Ok(out)
+    }
+
+    /// What stands in the store where each of `skills` goes.
+    fn stores<'a>(
+        &self,
+        m: &Manifest,
+        skills: impl Iterator<Item = (&'a Package, &'a LockedSkill)>,
+        lock: &Lock,
+        old: &Lock,
+    ) -> Result<Vec<(&'a Package, &'a LockedSkill, Store)>> {
+        let s = &self.s;
+        let stale = project::stale_local_links(s, &m.local, &project::local_names(s, &m.local)?)?;
+        let owned = match project::installed_here(s)? {
+            Some(names) => Owned::Names(names),
+            None => {
+                let mut hashes = self.history().clone();
+                hashes.extend(lock.skills().chain(old.skills()).map(|(_, sk)| sk.tree_sha256.clone()));
+                Owned::Hashes(hashes)
+            }
+        };
+        Ok(skills
+            .filter(|(_, sk)| project::store_dir(s, &sk.name).symlink_metadata().is_ok() && !stale.contains(&sk.name))
+            .map(|(p, sk)| (p, sk, store_state(s, p, sk, old, &owned, &|| self.history())))
+            .collect())
+    }
+
+    /// Managed names no longer locked whose store dir is not what the old lock installed: modified,
+    /// or never installed by skillcask (the block is committed and shared). They are not deleted,
+    /// unless `--force` names one that skillcask installed on this machine (D76).
+    fn kept(&self, lock: &Lock, old: &Lock, old_managed: &BTreeSet<String>) -> BTreeSet<String> {
+        let s = &self.s;
+        let here = self.force.as_ref().and_then(|_| project::installed_here(s).ok().flatten()).unwrap_or_default();
+        old_managed
+            .iter()
+            .filter(|n| locked_skill(lock, n).is_none())
+            .filter(|n| project::store_dir(s, n).symlink_metadata().is_ok_and(|m| !m.file_type().is_symlink()))
+            .filter(|n| !(self.forced(n) && here.contains(*n)))
+            .filter(|n| {
+                let want = locked_skill(old, n).map(|(_, sk)| sk.tree_sha256.as_str());
+                tree_on_disk(s, n, want.as_slice()).as_deref() != want
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// D76: a modified skill whose lock entry this command does not change stays as it is; only
+    /// `install` has to put it back.
+    fn leaves(&self, p: &Package, sk: &LockedSkill, old: &Lock) -> bool {
+        !self.restore && locked_skill(old, &sk.name).is_some_and(|(op, os)| op.version == p.version && os.tree_sha256 == sk.tree_sha256)
+    }
+
+    /// Modified skills this command leaves in place.
+    fn left(&self, m: &Manifest, lock: &Lock, old: &Lock) -> Result<BTreeSet<String>> {
+        let states = self.stores(m, lock.skills(), lock, old)?;
+        Ok(states
+            .into_iter()
+            .filter(|(p, sk, state)| matches!(state, Store::Modified) && !self.forced(&sk.name) && self.leaves(p, sk, old))
+            .map(|(_, sk, _)| sk.name.clone())
+            .collect())
     }
 
     /// Names a rename must avoid: locked, project, in the store, or present in any target.
@@ -622,12 +720,22 @@ impl Ctx {
         for n in project::stale_local_links(s, &m.local, &locals)? {
             project::unlink(s, STORE, &n)?;
         }
-        let kept = kept(s, lock, old, &old_managed);
+        let kept = self.kept(lock, old, &old_managed);
         let hand = hand_written(s, lock, &old_managed.difference(&kept).cloned().collect(), &locals)?;
+        let left = self.left(m, lock, old)?;
+        for n in &left {
+            let global = if s.global { "--global " } else { "" };
+            crate::ui::warn(format!("kept {}: modified; `skillcask {global}install --force` replaces it", s.show(&format!("{STORE}/{n}"))));
+        }
 
         // `requires` is not covered by any hash; checked before anything is placed, it cannot make
         // a lock-only edit install a package skills.toml never asked for.
         for p in &lock.packages {
+            // A skill left modified is not placed by this run, and reading its SKILL.md as locked
+            // would take a download; `install`, which puts it back, makes the check.
+            if p.skills.iter().any(|sk| left.contains(&sk.name)) {
+                continue;
+            }
             let mut declared = BTreeMap::new();
             for sk in &p.skills {
                 let text = if installed_ok(s, sk) {
@@ -654,7 +762,7 @@ impl Ctx {
         }
         let mut modes = project::read_modes(s);
         for p in &lock.packages {
-            let need: Vec<&LockedSkill> = p.skills.iter().filter(|sk| !installed_ok(s, sk)).collect();
+            let need: Vec<&LockedSkill> = p.skills.iter().filter(|sk| !installed_ok(s, sk) && !left.contains(&sk.name)).collect();
             if need.is_empty() {
                 continue;
             }
@@ -733,7 +841,7 @@ impl Ctx {
         }
         let managed: BTreeSet<String> = locked.keys().cloned().collect();
         project::write_block(s, &project::block_lines(&managed, &m.targets, &copies))?;
-        // Every locked skill now matches the lock: placed now, or found intact and adopted.
+        // Every locked skill is skillcask's: placed now, found intact and adopted, or left modified.
         project::write_installed_here(s, &managed)?;
 
         let tracked = project::git_tracked(s, &managed_paths(&managed, &m.targets));
@@ -893,6 +1001,8 @@ struct Conflict {
     msg: String,
     /// Whether installing under another name solves it; not when the dir is a local edit.
     rename: bool,
+    /// D76: the store dir was modified after skillcask installed it; `msg` is its line of the list.
+    modified: bool,
 }
 
 /// `<vendor>-<skill>`, unless taken or not a valid name.
@@ -1166,54 +1276,73 @@ enum Owned {
     Hashes(BTreeSet<String>),
 }
 
-/// Why installing `sk` over its existing store dir would lose something skillcask did not install,
-/// and whether a rename helps. A dir matching the new or the old lock entry is skillcask's. Any
-/// other dir is a local edit, restored only when skillcask installed it on this machine and its
-/// lock entry is unchanged.
-fn store_conflict(s: &Scope, p: &Package, sk: &LockedSkill, old: &Lock, owned: &Owned) -> Option<(String, bool)> {
+/// What stands where a locked skill goes.
+enum Store {
+    /// The locked tree, or one skillcask may replace: the old lock entry's, or one skills.lock held before.
+    Fine,
+    /// Not skillcask's to replace: the message, and whether a rename helps.
+    Conflict(String, bool),
+    /// Installed by skillcask on this machine and changed since (D76).
+    Modified,
+}
+
+/// Whether installing `sk` over its existing store dir would lose something. A dir matching the
+/// new or the old lock entry is skillcask's. Any other dir that skillcask installed on this
+/// machine is out of date when skills.lock held its tree before (`history`, read only then),
+/// else a local edit.
+fn store_state<'a>(
+    s: &Scope,
+    p: &Package,
+    sk: &LockedSkill,
+    old: &Lock,
+    owned: &Owned,
+    history: &dyn Fn() -> &'a BTreeSet<String>,
+) -> Store {
     let shown = s.show(&format!("{STORE}/{}", sk.name));
-    let mut expect = vec![sk.tree_sha256.as_str()];
-    let old_skill = locked_skill(old, &sk.name);
-    expect.extend(old_skill.map(|(_, os)| os.tree_sha256.as_str()));
-    if let Owned::Hashes(hs) = owned {
-        expect.extend(hs.iter().map(String::as_str));
+    let disk = StoreDir::read(s, &sk.name);
+    let is = |hashes: &BTreeSet<String>| disk.is(&hashes.iter().map(String::as_str).collect::<Vec<_>>());
+    if disk.is(&[&sk.tree_sha256]) || matches!(owned, Owned::Hashes(hs) if is(hs)) {
+        return Store::Fine;
     }
-    let h = tree_on_disk(s, &sk.name, &expect);
-    if h.as_ref().is_some_and(|h| *h == sk.tree_sha256 || matches!(owned, Owned::Hashes(hs) if hs.contains(h))) {
-        return None;
-    }
-    let (Some(h), Some((op, os))) = (h, old_skill) else {
+    let here = matches!(owned, Owned::Names(n) if n.contains(&sk.name));
+    let Some((_, os)) = locked_skill(old, &sk.name).filter(|_| here || disk.raw.is_some()) else {
         let adopt = if s.global { ADOPT_HINT } else { "" };
-        return Some((
+        return Store::Conflict(
             format!("{shown} exists and is not managed by skillcask, but {} provides a skill with that name{adopt}", p.name),
             true,
-        ));
+        );
     };
-    let away = "move it away (or delete it), then run `skillcask install`";
-    if h == os.tree_sha256 {
-        None
-    } else if !matches!(owned, Owned::Names(n) if n.contains(&sk.name)) {
-        Some((format!("{shown} exists and was not installed by skillcask on this machine; {away}"), false))
-    } else if op.version == p.version && os.tree_sha256 == sk.tree_sha256 {
-        None
+    if disk.is(&[&os.tree_sha256]) {
+        Store::Fine
+    } else if !here {
+        let away = "move it away (or delete it), then run `skillcask install`";
+        Store::Conflict(format!("{shown} exists and was not installed by skillcask on this machine; {away}"), false)
+    } else if is(history()) {
+        Store::Fine
     } else {
-        Some((format!("{shown} was modified after skillcask installed it; {away}"), false))
+        Store::Modified
     }
 }
 
-/// Managed names no longer locked whose store dir is not what the old lock installed: modified,
-/// or never installed by skillcask (the block is committed and shared). They are not deleted.
-fn kept(s: &Scope, lock: &Lock, old: &Lock, old_managed: &BTreeSet<String>) -> BTreeSet<String> {
-    old_managed
-        .iter()
-        .filter(|n| locked_skill(lock, n).is_none())
-        .filter(|n| project::store_dir(s, n).symlink_metadata().is_ok_and(|m| !m.file_type().is_symlink()))
-        .filter(|n| {
-            let want = locked_skill(old, n).map(|(_, sk)| sk.tree_sha256.as_str());
-            tree_on_disk(s, n, want.as_slice()).as_deref() != want
-        })
-        .cloned()
-        .collect()
+/// A store dir's files as they are, and without the files a file manager leaves when they hold
+/// any (D76): the lock's hashes are of the package's files, so either tree may be the locked one.
+struct StoreDir {
+    raw: Option<Vec<FileEntry>>,
+    tidy: Option<Vec<FileEntry>>,
+}
+
+impl StoreDir {
+    fn read(s: &Scope, name: &str) -> StoreDir {
+        let raw = entries_on_disk(s, name, skill::scan_dir);
+        let cluttered = |e: &FileEntry| skill::CLUTTER.contains(&e.path.rsplit('/').next().unwrap_or(&e.path));
+        let tidy = raw.as_ref().filter(|r| r.iter().any(cluttered)).and_then(|_| entries_on_disk(s, name, skill::scan_dir_tidy));
+        StoreDir { raw, tidy }
+    }
+
+    /// Whether the dir, with or without the clutter, has one of these tree hashes.
+    fn is(&self, expect: &[&str]) -> bool {
+        [&self.raw, &self.tidy].into_iter().flatten().any(|e| expect.contains(&tree_spelled(e, expect).as_str()))
+    }
 }
 
 /// `<dir>/SKILL.md`, where `requires:` is read from both at lock and at install time; empty when
@@ -1226,20 +1355,29 @@ fn installed_ok(s: &Scope, sk: &LockedSkill) -> bool {
     tree_on_disk(s, &sk.name, &[&sk.tree_sha256]).is_some_and(|h| h == sk.tree_sha256)
 }
 
-/// `expect`: hashes the caller compares with. HFS+ stores names decomposed, so with a non-ASCII
-/// path the NFC and NFD spellings are tried too, and the one matching `expect` wins.
 fn tree_on_disk(s: &Scope, name: &str, expect: &[&str]) -> Option<String> {
+    entries_on_disk(s, name, skill::scan_dir).map(|e| tree_spelled(&e, expect))
+}
+
+/// The files of a store dir, with the exec bits skillcask recorded where the filesystem keeps none.
+fn entries_on_disk(s: &Scope, name: &str, scan: fn(&Path) -> Result<Vec<FileEntry>>) -> Option<Vec<FileEntry>> {
     let dir = project::store_dir(s, name);
-    let mut entries = skill::scan_dir(&dir).ok().filter(|_| dir.is_dir())?;
+    let mut entries = scan(&dir).ok().filter(|_| dir.is_dir())?;
     if !cfg!(unix) {
         let modes = project::read_modes(s);
         for e in &mut entries {
             e.exec = modes.contains(&format!("{name}/{}", e.path));
         }
     }
-    let raw = skill::tree_hash(&entries);
+    Some(entries)
+}
+
+/// `expect`: hashes the caller compares with. HFS+ stores names decomposed, so with a non-ASCII
+/// path the NFC and NFD spellings are tried too, and the one matching `expect` wins.
+fn tree_spelled(entries: &[FileEntry], expect: &[&str]) -> String {
+    let raw = skill::tree_hash(entries);
     if expect.contains(&raw.as_str()) || entries.iter().all(|e| e.path.is_ascii()) {
-        return Some(raw);
+        return raw;
     }
     let nfc = icu_normalizer::ComposingNormalizerBorrowed::new_nfc();
     let nfd = icu_normalizer::DecomposingNormalizerBorrowed::new_nfd();
@@ -1249,7 +1387,7 @@ fn tree_on_disk(s: &Scope, name: &str, expect: &[&str]) -> Option<String> {
     [spelled(&|p| nfc.normalize(p).into_owned()), spelled(&|p| nfd.normalize(p).into_owned())]
         .into_iter()
         .find(|h| expect.contains(&h.as_str()))
-        .or(Some(raw))
+        .unwrap_or(raw)
 }
 
 fn set_modes(modes: &mut BTreeSet<String>, name: &str, files: &[FileEntry]) {
@@ -3296,6 +3434,7 @@ mod tests {
             upstream: "one".into(),
             msg: "skill \"one\" is provided by both x and acme/a".into(),
             rename: true,
+            modified: false,
         };
         assert_eq!(question(&c.msg, &c.package), c.msg);
         assert_eq!(question("one: ~/.claude/skills/one shadows", "acme/a"), "one: ~/.claude/skills/one shadows (acme/a)");

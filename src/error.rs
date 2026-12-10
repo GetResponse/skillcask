@@ -5,6 +5,8 @@ pub const AUTH: u8 = 2;
 pub const NETWORK: u8 = 3;
 pub const HASH: u8 = 4;
 pub const IO: u8 = 5;
+/// An installed skill was modified and would be replaced; nothing was written (D76).
+pub const MODIFIED: u8 = 6;
 
 #[derive(Debug)]
 pub struct Error {
