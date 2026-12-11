@@ -217,6 +217,19 @@ import Testing
         #expect(try Invocation(.outdated, in: project, capabilities: caps).needsNetwork)
     }
 
+    /// The question to the binary whether it has `--force` (D76): the help of `install`, which runs nothing of the
+    /// command, needs no project, no network and no scope flag, and is never sent `--force` itself.
+    @Test func theForceProbeIsTheHelpOfInstall() throws {
+        let minimum = Capabilities(version: Capabilities.minimum)
+        let probe = try Invocation(.installHelp, in: .personal, capabilities: minimum)
+        #expect(probe.argv == ["install", "--help"])
+        #expect(probe.isReadOnly && !probe.isMutation && !probe.needsNetwork)
+        #expect(try Invocation(.installHelp, in: project, capabilities: minimum).argv == ["install", "--help"])
+        #expect(throws: CLIError.self) {
+            try Invocation(.installHelp, in: project, capabilities: minimum.adding(.force), force: ["a"])
+        }
+    }
+
     /// The reads that run under `GuardedClient.readTimeout`: no mutation, and not `search --remember`, which
     /// writes config.toml.
     @Test func readOnlyCommandsAreTheOnesWithATimeout() throws {
@@ -224,7 +237,7 @@ import Testing
             .status, .audit, .outdated, .doctor(fix: false), .info(.skill("a")), .info(.package("a/b")),
             .search(query: "q", skillsSh: nil, remember: false), .diff(package: nil),
             .diffTo(package: "a/b", version: "1.0"), .projects(roots: [URL(fileURLWithPath: "/tmp")]),
-            .config(key: "search.skills-sh"), .configList, .selfCheck,
+            .config(key: "search.skills-sh"), .configList, .selfCheck, .installHelp,
         ]
         for command in reads {
             #expect(try Invocation(command, in: project, capabilities: all).isReadOnly, "\(command)")

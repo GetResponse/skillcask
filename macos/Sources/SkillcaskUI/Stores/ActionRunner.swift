@@ -235,17 +235,43 @@ import SkillcaskDomain
     /// the list the CLI printed. Such a run leaves no banner: `AppStore.askRefused(runner:)` asks whether to
     /// replace them, and the yes runs it again (`retryReplacing(_:)`). Nil for any other end, while a run is in
     /// flight and once the store is gone.
-    public var refusedRun: (store: ScopeStore, skills: ModifiedSkills)? {
+    public var refusedRun: RefusedRun? {
         guard let failedRun, let refusal = failedRun.refusal, let store = failedRun.store, current == nil
         else { return nil }
-        return (store, refusal.skills)
+        return RefusedRun(store: store, skills: refusal.skills, force: failedRun.force, title: failedRun.title)
+    }
+
+    /// A window run the CLI refused over skills edited in place.
+    public struct RefusedRun {
+        public let store: ScopeStore
+        /// The list the CLI printed.
+        public let skills: ModifiedSkills
+        /// The edited skills the refused run was already told it may replace.
+        public let force: [String]
+        /// The run's title ("Syncing with skills.lock…"), which says what runs again.
+        public let title: String
+
+        /// Every skill the run replaces when it is run again after a yes: the ones it was told before, then the
+        /// ones that stopped it. The question lists exactly these (`SyncQuestion.refused`).
+        public var replaces: [String] {
+            ActionRunner.merged(force, skills.replaced)
+        }
     }
 
     /// The yes to the question about `refusedRun`: the same command again, told that it may replace `skills`
-    /// besides the ones it was told before. Nil when no refused run waits or another run is in flight.
+    /// (`RefusedRun.replaces`, as the question listed them). The refusal is answered from here on, before the new
+    /// run's task starts: nothing can ask about it again. Nil when no refused run waits or another run is in
+    /// flight.
     @discardableResult public func retryReplacing(_ skills: [String]) -> Task<Void, Never>? {
         guard let failedRun, failedRun.refusal != nil, !isRunning else { return nil }
+        self.failedRun?.refusal = nil
         return retry(force: Self.merged(failedRun.force, skills))
+    }
+
+    /// `force` as a run of `store`'s scope sends it: nothing to a CLI without `--force`, which replaces edited
+    /// skills unasked. The one place that decides, for the window's runs and the sheets' alike.
+    static func sent(_ force: [String], in store: ScopeStore) -> [String] {
+        store.capabilities.supports(.force) ? force : []
     }
 
     /// `names` after `force`, each name once, in order.
@@ -504,7 +530,7 @@ import SkillcaskDomain
         guard !isRunning else { return nil }
         let failureTitle = failure ?? OutcomeCopy.couldNot(title)
         let report: @Sendable (String, [OutputLine]) -> String = report ?? { scope, _ in outcomeText(scope) }
-        let force = store.capabilities.supports(.force) ? force : []
+        let force = Self.sent(force, in: store)
         if origin == .window {
             failedRun = FailedRun(
                 command: command, title: title, failure: failure, report: report, announce: announce,
@@ -694,7 +720,12 @@ import SkillcaskDomain
             case .window:
                 failedRun?.isIntegrity = message.isIntegrity
                 if let refused {
-                    // No banner: the question about these skills is the run's outcome (`refusedRun`).
+                    // No banner: the question about these skills is the run's outcome (`refusedRun`). A banner left
+                    // by an earlier failure goes too: its Retry would run this run, not the one it reports. An
+                    // integrity banner stays until dismissed, as ever.
+                    if banner?.isIntegrity != true {
+                        dismissBanner()
+                    }
                     failedRun?.refusal = (refused, message, id)
                     refusalCount += 1
                 } else {

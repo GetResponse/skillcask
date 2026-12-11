@@ -20,6 +20,27 @@ struct ContractTests {
         try Invocation(command, in: scope, capabilities: caps)
     }
 
+    /// The question whether the binary has `--force` (D76) is its `install --help`: any CLI answers it with exit 0
+    /// and writes nothing, in a folder that is no project either. A binary whose help lists the flag takes it.
+    @Test(.timeLimit(.minutes(1))) func theForceProbeChangesNothing() async throws {
+        let scope = try freshProject()
+        defer { try? FileManager.default.removeItem(at: scope.root) }
+        let minimum = Capabilities(version: Capabilities.minimum)
+        let help = try await runner.run(invocation(.installHelp, in: scope, minimum))
+        #expect(help.status == .exited(0), Comment(rawValue: help.stderr))
+        #expect(help.stdoutText.contains("Usage:"))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: scope.root.path).isEmpty)
+        let knows = try await runner.knowsForce(via: invocation(.installHelp, in: scope, minimum))
+        #expect(knows == Capabilities.helpListsForce(help.stdoutText))
+        guard knows else { return }
+        // Nothing to install and nothing edited: the flag is taken, and a name no skill has is only warned about.
+        let initialised = try await runner.run(invocation(.initialize, in: scope, minimum))
+        #expect(initialised.status == .exited(0), Comment(rawValue: initialised.stderr))
+        let forced = try await runner.run(
+            Invocation(.install(frozen: false), in: scope, capabilities: minimum.adding(.force), force: ["nope"]))
+        #expect(forced.status == .exited(0), Comment(rawValue: forced.stderr))
+    }
+
     @Test(.timeLimit(.minutes(1))) func everyDocumentTheAppReads() async throws {
         let scope = try freshProject()
         defer { try? FileManager.default.removeItem(at: scope.root) }

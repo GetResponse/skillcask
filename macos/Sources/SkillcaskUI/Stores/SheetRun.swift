@@ -75,7 +75,10 @@ import SkillcaskCore
     public private(set) var question: SyncQuestion?
     /// The question last asked and not answered yet, with the run its yes starts. Kept apart from `question`,
     /// which SwiftUI may clear (`closeQuestion()`) before the yes arrives.
-    @ObservationIgnored private var asked: (question: SyncQuestion, rerun: @MainActor ([String]) -> Task<Void, Never>?)?
+    @ObservationIgnored private var asked: Asked?
+
+    /// A question and the run its yes starts, given the skills the question listed.
+    private typealias Asked = (question: SyncQuestion, rerun: @MainActor ([String]) -> Task<Void, Never>?)
 
     public init() {}
 
@@ -151,12 +154,17 @@ import SkillcaskCore
         guard begin(title: title, failure: failureTitle, runner: runner) else { return nil }
         items = []
         runID = nil
+        // What the run is sent, as the runner decides it: the question after a refusal lists these again.
+        let force = ActionRunner.sent(force, in: store)
         let rerun: @MainActor ([String]) -> Task<Void, Never>? = { [weak self] names in
             self?
                 .start(
                     command, title: title, failure: failure, outcome: outcome, report: report, emphasis: emphasis,
-                    tone: tone, announce: announce, force: ActionRunner.merged(force, names), in: store, runner: runner,
-                    onSuccess: onSuccess)
+                    tone: tone, announce: announce, force: names, in: store, runner: runner, onSuccess: onSuccess)
+        }
+        // The question a refusal of this run asks: every skill the rerun replaces, and what runs again.
+        let ask: @MainActor (ModifiedSkills) -> Asked = { skills in
+            (SyncQuestion.refused(skills, confirmed: force, rerunning: title), rerun)
         }
         // Each start has its own token: a retry may start while the previous run's refresh still runs, and that
         // older task's fallback (or a late `onEnd`) must never end the newer run.
@@ -165,10 +173,10 @@ import SkillcaskCore
             let end = await runner.run(
                 command, title: title, failure: failureTitle, outcome: outcome, report: report, emphasis: emphasis,
                 tone: tone, in: store, from: .sheet, announce: announce, force: force,
-                onEnd: { end, id in self.end(end, runID: id, token: token, rerun: rerun, onSuccess: onSuccess) })
+                onEnd: { end, id in self.end(end, runID: id, token: token, ask: ask, onSuccess: onSuccess) })
             // The end normally arrived through `onEnd`, before the refresh; this covers a run that ended without it.
             if let end {
-                self.end(end, runID: nil, token: token, rerun: rerun, onSuccess: onSuccess)
+                self.end(end, runID: nil, token: token, ask: ask, onSuccess: onSuccess)
             } else if token == startToken, isRunning {
                 phase = .failed(Self.refusal(failure: failureTitle))
             }
@@ -182,7 +190,7 @@ import SkillcaskCore
     /// `question`, not in a failure.
     private func end(
         _ end: ActionRunner.RunEnd, runID: UUID?, token: Int,
-        rerun: @escaping @MainActor ([String]) -> Task<Void, Never>?, onSuccess: @MainActor () -> Void
+        ask: @MainActor (ModifiedSkills) -> Asked, onSuccess: @MainActor () -> Void
     ) {
         guard token == startToken, isRunning else { return }
         self.runID = runID
@@ -199,16 +207,16 @@ import SkillcaskCore
             // Nothing failed and nothing ran: the sheet is as before the run, with no run to show Details of.
             self.runID = nil
             phase = .idle
-            let question = SyncQuestion.refused(skills)
-            self.question = question
-            asked = (question, rerun)
+            let asking = ask(skills)
+            question = asking.question
+            asked = asking
         }
     }
 
     // MARK: - A command refused over edited skills (D76)
 
-    /// The yes to `question`: runs the command again, told to replace the skills the question listed besides the
-    /// ones it was told before. Nil, and nothing runs, when `question` is not the one last asked or was answered
+    /// The yes to `question`: runs the command again, told to replace the skills the question listed (the ones it
+    /// was told before among them). Nil, and nothing runs, when `question` is not the one last asked or was answered
     /// already.
     @discardableResult public func confirm(_ question: SyncQuestion) -> Task<Void, Never>? {
         guard let asked, asked.question == question else { return nil }
@@ -224,11 +232,28 @@ import SkillcaskCore
         question = nil
     }
 
+    /// How long a button's action may come after SwiftUI set a dialog's binding back. Longer than any hand-over
+    /// between the two inside one click, short enough that a dismissal without a button is settled at once.
+    public nonisolated static let answerGrace: Duration = .milliseconds(300)
+
     /// The question left the screen (SwiftUI set its binding back, for a button or Esc). It stays the one last
-    /// asked, so the button's own action still finds it.
-    public func closeQuestion() {
+    /// asked, so the button's own action still finds it; when none has answered it within `answerGrace`, the
+    /// dismissal was no yes and counts as Cancel, so nothing can answer it later. Returns that check.
+    @discardableResult public func closeQuestion() -> Task<Void, Never>? {
         question = nil
+        guard asked != nil else { return nil }
+        askedCount += 1
+        let count = askedCount
+        return Task {
+            try? await Task.sleep(for: Self.answerGrace)
+            if self.askedCount == count, self.asked != nil, self.question == nil {
+                self.cancelQuestion()
+            }
+        }
     }
+
+    /// Tells one dismissal from the next (`closeQuestion()`).
+    @ObservationIgnored private var askedCount = 0
 
     // MARK: - Batch
 
@@ -277,7 +302,11 @@ import SkillcaskCore
                     if let itemNote, let stdout = itemStdout {
                         self.items[index].note = itemNote(item, stdout)
                     }
-                case .failed(let message):
+                case .failed(var message):
+                    // A batch asks nothing, so "try again" would fail the same way: the row says what does help.
+                    if message.action == ErrorCopy.modifiedAction {
+                        message.action = SheetCopy.refusedBatchAction
+                    }
                     self.items[index].state = .failed(message, duration)
                     end = .failed(message)
                 case nil:

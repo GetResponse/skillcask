@@ -36,10 +36,18 @@ public struct ModifiedSkills: Hashable, Sendable {
 
     /// Every folder the CLI listed, in its order.
     public let folders: [Folder]
+    /// The CLI said that it could not read the git history of skills.lock (outside a repository, a shallow or
+    /// partial clone): a version the lock pinned before cannot be told from an edit then, so a listed skill may
+    /// only be out of date. Read from the line the CLI prints under its hint (`historyNote`).
+    public let historyUnread: Bool
 
-    public init(folders: [Folder]) {
+    public init(folders: [Folder], historyUnread: Bool = false) {
         self.folders = folders
+        self.historyUnread = historyUnread
     }
+
+    /// The start of that line, as `preflight` prints it.
+    static let historyNote = "the git history of skills.lock could not be read"
 
     /// The skills that stopped the command: locked, edited, and replaced when `--force=` names them. Naming all
     /// of them is what lets the command through.
@@ -81,9 +89,19 @@ public struct ModifiedSkills: Hashable, Sendable {
         self.init(folders: folders)
     }
 
+    /// The same list, with what the run's stderr says about the history.
+    public init?(message: String, stderr: String) {
+        guard let read = ModifiedSkills(message: message) else { return nil }
+        let unread = stderr.split(whereSeparator: \.isNewline)
+            .contains {
+                $0.drop(while: \.isWhitespace).hasPrefix(Self.historyNote)
+            }
+        self.init(folders: read.folders, historyUnread: unread)
+    }
+
     /// The list `error` carries: a CLI failure with exit 6 whose message is that refusal; nil for anything else.
     public init?(_ error: CLIError?) {
-        guard case .failed(.modified, let message, _, _, _) = error else { return nil }
-        self.init(message: message)
+        guard case .failed(.modified, let message, _, let stderr, _) = error else { return nil }
+        self.init(message: message, stderr: stderr)
     }
 }

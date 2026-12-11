@@ -134,6 +134,10 @@ public enum ErrorCopy {
     }
     /// Invented, with `modifiedTitle`: the next run asks whether to replace them.
     public static let modifiedAction = "Copy what you want to keep, then try again."
+    /// Invented: the action of an exit 6 whose list the app could not read, in place of the CLI's `--force` hint.
+    /// Sync asks about every skill the app sees as changed on disk and replaces the ones its question lists.
+    public static let modifiedUnreadAction =
+        "Details lists the skills. Copy what you want to keep, then Sync: it asks before it replaces them."
     public static let cancelled = "Cancelled."
     /// S13, CLI missing (Onboarding board, short form).
     public static let binaryMissingTitle = "Skillcask needs its command-line tool."
@@ -336,8 +340,9 @@ public enum ErrorCopy {
                 monoFragment: policy ? policyMonoFragment(message) : nil)
         case .modified:
             // Shown only where the question about these skills cannot be asked (a batch item, another sheet up).
+            // Not worded as the app reads it: the CLI's sentence, without its hint to type a flag.
             guard let skills = ModifiedSkills(message: message) else {
-                return UserMessage(title: title, action: hintAction, details: transcript, severity: .warning)
+                return UserMessage(title: title, action: modifiedUnreadAction, details: transcript, severity: .warning)
             }
             return UserMessage(
                 title: modifiedTitle(skills.replaced), action: modifiedAction, details: transcript,

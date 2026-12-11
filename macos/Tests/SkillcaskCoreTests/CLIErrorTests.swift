@@ -153,7 +153,7 @@ import Testing
 
     /// Every other feature is planned: no release turns one on until `shipped` names it.
     @Test func aNewerReleaseHasNoPlannedFeature() {
-        #expect(Capabilities(version: Version(1, 0, 0)).features == [.selfCheck, .addSpecs, .force])
+        #expect(Capabilities(version: Version(1, 0, 0)).features == [.selfCheck, .addSpecs])
         #expect(!Capabilities(version: Version(0, 14, 0)).supports(.addSpecs))
         #expect(Capabilities(version: Version(0, 15, 0)).supports(.addSpecs))
         #expect(
@@ -161,14 +161,42 @@ import Testing
             "an rc of 0.15.0 may predate several specs")
     }
 
-    /// `--force` (D76) is sent from the release whose CLI refuses an edited skill; an older CLI takes the flag for
-    /// an error. A CLI that gave the flag away itself (an exit 6) has it whatever its version says.
-    @Test func forceIsOffBeforeTheReleaseThatHasIt() {
-        #expect(!Capabilities(version: Version(0, 15, 0)).supports(.force))
-        #expect(!Capabilities(version: Version(0, 16, 0, prerelease: "rc.1")).supports(.force))
-        #expect(Capabilities(version: Version(0, 16, 0)).supports(.force))
+    /// `--force` (D76) is no version's: a build with the guard reports the release before it, and a release
+    /// after it could lack it. Only the binary's own answer turns it on (`install --help`, or an exit 6).
+    @Test func noVersionHasForce() {
+        for version in [Version(0, 15, 0), Version(0, 16, 0), Version(1, 0, 0), Version(99, 0, 0)] {
+            #expect(!Capabilities(version: version).supports(.force), "\(version)")
+        }
         let learned = Capabilities(version: Version(0, 15, 0)).adding(.force)
         #expect(learned.supports(.force) && learned.supports(.addSpecs) && learned.version == Version(0, 15, 0))
+    }
+
+    /// The help of `install` as clap prints it with the flag, and without: only an option line counts, not a
+    /// sentence that mentions the flag.
+    @Test func theHelpSaysWhetherTheCLIHasForce() {
+        let guarded = """
+            Install exactly what skills.lock pins
+
+            Usage: skillcask install [OPTIONS]
+
+            Options:
+                  --frozen                   Fail instead of updating skills.lock
+                  --force[=<SKILL>...]       Replace skills modified after skillcask installed them
+              -g, --global                   Personal skills
+            """
+        #expect(Capabilities.helpListsForce(guarded))
+        #expect(Capabilities.helpListsForce("      --force\n          Replace them"))
+        #expect(Capabilities.helpListsForce("  --force <SKILL>  Replace"))
+        let older = """
+            Usage: skillcask install [OPTIONS]
+
+            Options:
+                  --frozen   Fail instead of updating skills.lock; never use --force here
+                  --force-color  Colours
+            """
+        #expect(!Capabilities.helpListsForce(older))
+        #expect(!Capabilities.helpListsForce(""))
+        #expect(!Capabilities.helpListsForce("error: unexpected argument '--help'"))
     }
 
     @Test func explicitFeatureSet() {

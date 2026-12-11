@@ -110,6 +110,30 @@ import Testing
         #expect(runner.activity.first?.title == "Adding atlassian/jira-cli-skill…")
     }
 
+    /// An add the CLI refuses over an edited skill (D76) asks in the sheet; the yes adds again with the flag and
+    /// is followed as any add of the visit: the sheet stays open and says what it added.
+    @Test(.timeLimit(.minutes(1))) func theYesToARefusedAddIsFollowedAsAnAdd() async throws {
+        let visit = visit()
+        await select(Self.cli, in: visit)
+        let command = try #require(visit.search.command)
+        await client.script(command, in: scope, .error(ModifiedGuardTests.refusal(["pdf"])))
+        await scriptRefresh([])
+        await visit.add(runner: runner)?.value
+        let question = try #require(visit.run.question, "the sheet did not ask")
+        #expect(question.forced == ["pdf"] && visit.status == nil && visit.closeTitle == "Cancel")
+        await client.lines(command, in: scope, [#"added \#(Self.cli.package) = "^1" (\#(Self.cli.version))"#])
+        await scriptRefresh([Self.cli])
+        await visit.confirmRefused(question)?.value
+        let sent: [[String]] = await client.invocations.filter(\.isMutation).map(\.argv)
+        #expect(
+            sent.count == 2 && sent.last?.contains("--force=pdf") == true
+                && sent.first?.contains("--force=pdf") == false)
+        #expect(visit.run.phase == .succeeded && closes.count == 0)
+        #expect(visit.status == "Added jira-cli (2.1.0)" && visit.closeTitle == "Done")
+        let twice: Task<Void, Never>? = visit.confirmRefused(question)
+        #expect(twice == nil, "a second yes added again")
+    }
+
     @Test(.timeLimit(.minutes(1))) func theInstalledMarkerAppearsOnTheAddedRowOfTheOpenSheet() async throws {
         let visit = visit()
         let row = try #require(visit.search.filteredResults.first { $0.name == Self.cli.package })

@@ -434,7 +434,9 @@ import SkillcaskDomain
     /// Asks about the window's last run when the CLI refused it over skills edited in place (exit 6, spec D76:
     /// `ActionRunner.refusedRun`): the folders the CLI listed, and whether to replace them and run again
     /// (`SyncQuestion.refused`). It happens when a skill was edited after the read in front of a Sync, and to a
-    /// run nothing asks about first (Remove). The yes runs the same command again with `--force=` those skills
+    /// run nothing asks about first when it changes the lock entry of an edited skill (a Remove after which a
+    /// dependency resolves to another version). The question lists every skill the new run replaces
+    /// (`ActionRunner.RefusedRun.replaces`). The yes runs the same command again with `--force=` those skills
     /// (`confirmSync(_:runner:)`), the no forgets the run: nothing is reported as a failure. Nothing when no run
     /// was refused, or its question is up already. When the question cannot be asked (another sheet is up, the
     /// scope left the sidebar), the refusal shows as the failure banner instead.
@@ -446,7 +448,7 @@ import SkillcaskDomain
         if let asked = askedSync, asked.kind == .refused, presentation?.id == asked.request.id {
             return
         }
-        let question = SyncQuestion.refused(refused.skills)
+        let question = SyncQuestion.refused(refused.skills, confirmed: refused.force, rerunning: refused.title)
         guard isCurrent(refused.store), present(question, in: refused.store.scope, as: .refused) else {
             runner.reportRefusal()
             return
@@ -529,8 +531,7 @@ import SkillcaskDomain
                 return nil
             }
             // Only the refused run that was asked about is run again, with the skills its question listed.
-            guard let refused = runner.refusedRun, refused.store === store,
-                refused.skills.replaced == question.forced
+            guard let refused = runner.refusedRun, refused.store === store, refused.replaces == question.forced
             else {
                 Self.say(SheetCopy.retryNoLongerApplies, through: runner)
                 return nil
@@ -570,9 +571,21 @@ import SkillcaskDomain
 
     /// The confirmation left the screen (SwiftUI set its binding back, for a button or Esc): the presentation is
     /// dropped. The question stays the one last asked, so the button's own action still finds it.
-    public func closeSyncQuestion() {
+    ///
+    /// The question about a refused run (`askRefused(runner:)`) must not outlive a dismissal that is no answer
+    /// (nothing shows the refusal any more, and it could be asked again): with `runner`, such a question counts
+    /// as cancelled when no button's action has answered it within `SheetRun.answerGrace`. Returns that check.
+    @discardableResult public func closeSyncQuestion(runner: ActionRunner? = nil) -> Task<Void, Never>? {
         if let request = syncRequest {
             dismiss(request)
+        }
+        guard let runner, let asked = askedSync, asked.kind == .refused else { return nil }
+        let id = asked.request.id
+        return Task {
+            try? await Task.sleep(for: SheetRun.answerGrace)
+            if self.askedSync?.request.id == id, self.presentation?.id != id {
+                self.cancelSync(runner: runner)
+            }
         }
     }
 
@@ -707,6 +720,7 @@ import SkillcaskDomain
             scope: scope, client: client, capabilities: capabilities, settings: settings, queue: queue,
             textReader: textReader)
         store.recordActivity = recordActivity
+        store.onLearnedForce = { [weak self] in self?.learnForce() }
         store.onManifestMissing = { [weak self] in
             Task { await self?.refreshSetUp() }
         }
@@ -920,11 +934,27 @@ import SkillcaskDomain
         return located
     }
 
-    /// `--version` through the gate on a client for `url`.
+    /// `--version` through the gate on a client for `url`, then, once per binary, whether it has `--force` (spec
+    /// D76): its `install --help` is asked, not its version, since a build between two releases reports the
+    /// release before it. The answer is part of the app's `Capabilities`, so every scope shares it. A probe that
+    /// fails or times out means no: the app then behaves as with a CLI from before the guard.
     private func probe(_ url: URL) async throws(CLIError) -> (any CLIClient, Capabilities) {
         let client = makeClient(url)
-        let probe = try Invocation(.version, in: .personal, capabilities: Capabilities(version: Capabilities.minimum))
-        return (client, try await client.capabilities(via: probe))
+        let minimum = Capabilities(version: Capabilities.minimum)
+        let probe = try Invocation(.version, in: .personal, capabilities: minimum)
+        let capabilities = try await client.capabilities(via: probe)
+        let help = try Invocation(.installHelp, in: .personal, capabilities: minimum)
+        return (client, await client.knowsForce(via: help) ? capabilities.adding(.force) : capabilities)
+    }
+
+    /// The CLI refused a run over skills edited in place (exit 6), which only a CLI with `--force` does: the
+    /// fallback for a probe that did not answer. Learned for the binary, so for the app and every scope's store.
+    func learnForce() {
+        guard case .ready(let capabilities) = cli, !capabilities.supports(.force) else { return }
+        cli = .ready(capabilities.adding(.force))
+        for store in stores.values {
+            store.learnForce()
+        }
     }
 
     private func fail(_ error: CLIError, searched: [String]) {

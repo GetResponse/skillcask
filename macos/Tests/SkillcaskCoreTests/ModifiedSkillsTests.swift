@@ -77,6 +77,25 @@ import Testing
         }
     }
 
+    /// Outside a repository the CLI adds, under its hint, that it could not read the lock's history: a listed skill
+    /// may then only be out of date, which the question says (`SyncQuestion.mayBeOutOfDate`).
+    @Test(.timeLimit(.minutes(1))) func theUnreadHistoryIsCarried() throws {
+        let refusal = """
+            error: 1 \(Self.head)
+              .agents/skills/one (acme/one 1.0.0)
+              hint: copy what you want to keep, then run again with --force (--force=<skill>,… for some) to replace them with what skills.lock pins
+
+            """
+        let note =
+            "  the git history of skills.lock could not be read, so a version it pinned before cannot be told from an edit\n"
+        let invocation = try Invocation(.install(frozen: false), in: .personal, capabilities: Fixture.capabilities)
+        let unread = RunResult(invocation: invocation, status: .exited(6), stdout: Data(), stderr: refusal + note)
+        let skills = try #require(ModifiedSkills(unread.failure()))
+        #expect(skills.historyUnread && skills.replaced == ["one"])
+        let read = RunResult(invocation: invocation, status: .exited(6), stdout: Data(), stderr: refusal)
+        #expect(try #require(ModifiedSkills(read.failure())).historyUnread == false)
+    }
+
     /// Only exit 6 carries the list: the same words under another code are not a refusal `--force` answers.
     @Test(.timeLimit(.minutes(1))) func onlyExitSixIsRead() {
         let message = "1 \(Self.head)\n.agents/skills/one (acme/one 1.0.0)"
@@ -104,6 +123,8 @@ import Testing
             "\"{}: not installed ({}); run `skillcask install`\"",
             "message: \"not installed\".into()",
             "\"kept {}: modified or not installed by skillcask\"",
+            // `ModifiedSkills.historyUnread` reads this line by its start.
+            "the git history of skills.lock could not be read, so a version it pinned before",
         ] {
             #expect(commands.contains(phrase), "src/commands.rs no longer prints \(phrase)")
         }

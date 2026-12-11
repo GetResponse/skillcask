@@ -43,17 +43,30 @@ public struct SyncQuestion: Hashable, Sendable {
     /// The name of the scope the run acts on, set only when that is not the scope the window shows (the Retry of
     /// another scope's failed run, `AppStore`): the message then says so first.
     public let scope: String?
+    /// For `.refused`: the title of the run the CLI refused ("Syncing with skills.lock…"), which says what the
+    /// yes runs again; nil when it is not known, and for every other question.
+    public let refusedRun: String?
+    /// For `.refused`: the CLI could not read the history of skills.lock (`ModifiedSkills.historyUnread`), so a
+    /// listed skill may only be out of date, and the question says so.
+    public let mayBeOutOfDate: Bool
 
-    public init(run: Run = .skillSync, restores: [LockRestore], resolved: [String], scope: String? = nil) {
+    public init(
+        run: Run = .skillSync, restores: [LockRestore], resolved: [String], scope: String? = nil,
+        refusedRun: String? = nil, mayBeOutOfDate: Bool = false
+    ) {
         self.run = run
         self.restores = restores
         self.resolved = resolved
         self.scope = scope
+        self.refusedRun = refusedRun
+        self.mayBeOutOfDate = mayBeOutOfDate
     }
 
     /// The same question, saying that it runs in `scope`.
     public func asked(in scope: String) -> SyncQuestion {
-        SyncQuestion(run: run, restores: restores, resolved: resolved, scope: scope)
+        SyncQuestion(
+            run: run, restores: restores, resolved: resolved, scope: scope, refusedRun: refusedRun,
+            mayBeOutOfDate: mayBeOutOfDate)
     }
 
     /// The skills the yes lets the run replace: the ones the question lists as changed on disk, and no other. They
@@ -111,12 +124,19 @@ public struct SyncQuestion: Hashable, Sendable {
     }
 
     /// What is asked after the CLI refused a run over `skills` (exit 6): whether to replace the folders that
-    /// stopped it (`ModifiedSkills.replaced`) and run again. A folder that left skills.lock is not named and not
-    /// forced, so the run keeps it, as it does without the flag.
-    public static func refused(_ skills: ModifiedSkills) -> SyncQuestion {
+    /// stopped it (`ModifiedSkills.replaced`) and run again. It lists every skill the new run replaces: first
+    /// `confirmed`, the ones the refused run was already told it may replace (the yes to an earlier question
+    /// stands), then the ones that stopped it. A folder the CLI lists because it left skills.lock is not named
+    /// and not forced, so the run keeps it, as it does without the flag. `title` is the refused run's
+    /// ("Syncing with skills.lock…").
+    public static func refused(
+        _ skills: ModifiedSkills, confirmed: [String] = [], rerunning title: String? = nil
+    ) -> SyncQuestion {
         SyncQuestion(
             run: .refused,
-            restores: skills.replaced.map { LockRestore(skill: $0, reason: .changed, message: "") }, resolved: [])
+            restores: ActionRunner.merged(confirmed, skills.replaced)
+                .map { LockRestore(skill: $0, reason: .changed, message: "") },
+            resolved: [], refusedRun: title, mayBeOutOfDate: skills.historyUnread)
     }
 
     /// What the Security tab's "Reinstall from lock" of `entry` asks, nil when it runs at once. `entry` is the row
@@ -162,7 +182,8 @@ public struct SyncQuestion: Hashable, Sendable {
         case .reinstall: SecurityCopy.restoreMessage(restores)
         case .restore: SecurityCopy.retryRestoreMessage(restores)
         case .updateOwn: ReviewUpdateCopy.overwriteOwnMessage(restores)
-        case .refused: SheetCopy.refusedMessage(restores)
+        case .refused:
+            SheetCopy.refusedMessage(restores, rerunning: refusedRun, mayBeOutOfDate: mayBeOutOfDate)
         }
     }
 
@@ -222,7 +243,7 @@ struct RefusedRunQuestion: ViewModifier {
                 .modifier(
                     SyncQuestionDialog(
                         question: run.question,
-                        isPresented: Binding(get: { run.question != nil }, set: { if !$0 { run.closeQuestion() } }),
+                        isPresented: Binding(get: { run.question != nil }, set: { if !$0 { _ = run.closeQuestion() } }),
                         onConfirm: { question in
                             if let onConfirm {
                                 onConfirm(question)
