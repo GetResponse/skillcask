@@ -751,7 +751,18 @@ pub fn tree_hash(entries: &[FileEntry]) -> String {
 /// Lists regular files under `dir`; symlinks, special files and empty directories are errors.
 pub fn scan_dir(dir: &Path) -> Result<Vec<FileEntry>> {
     let mut out = Vec::new();
-    scan(dir, "", None, &mut out)?;
+    scan(dir, "", None, false, &mut out)?;
+    Ok(out)
+}
+
+/// Files a file manager writes into a folder that is only opened (D76).
+pub const CLUTTER: [&str; 3] = [".DS_Store", "Thumbs.db", "desktop.ini"];
+
+/// `scan_dir` without files named as in [`CLUTTER`]; a directory that holds nothing else is
+/// empty, so an error.
+pub fn scan_dir_tidy(dir: &Path) -> Result<Vec<FileEntry>> {
+    let mut out = Vec::new();
+    scan(dir, "", None, true, &mut out)?;
     Ok(out)
 }
 
@@ -759,24 +770,28 @@ pub fn scan_dir(dir: &Path) -> Result<Vec<FileEntry>> {
 /// and a relative symlink to a file inside the skill is a copy of that file, as at install.
 pub fn scan_publish(dir: &Path) -> Result<Vec<FileEntry>> {
     let mut out = Vec::new();
-    scan(dir, "", Some(&dir.canonicalize().ctx(dir.display())?), &mut out)?;
+    scan(dir, "", Some(&dir.canonicalize().ctx(dir.display())?), false, &mut out)?;
     Ok(out)
 }
 
-fn scan(dir: &Path, prefix: &str, publish_root: Option<&Path>, out: &mut Vec<FileEntry>) -> Result<()> {
+fn scan(dir: &Path, prefix: &str, publish_root: Option<&Path>, tidy: bool, out: &mut Vec<FileEntry>) -> Result<()> {
     let mut any = false;
     for entry in std::fs::read_dir(dir).ctx(dir.display())? {
         let entry = entry.ctx(dir.display())?;
-        any = true;
         let name = entry.file_name().into_string().map_err(|n| crate::error::Error::new(IO, format!("non-UTF-8 file name {n:?}")))?;
+        let rel = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
+        let meta = entry.path().symlink_metadata().ctx(format!("{rel:?}"))?;
+        let ft = meta.file_type();
+        // Before the empty-directory check: a directory that holds nothing else is empty.
+        if tidy && ft.is_file() && CLUTTER.contains(&name.as_str()) {
+            continue;
+        }
+        any = true;
         if publish_root.is_some() && name.starts_with('.') {
             continue;
         }
-        let rel = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };
-        let meta = entry.path().symlink_metadata().ctx(format!("{rel:?}"))?;
-        let ft = meta.file_type();
         if ft.is_dir() {
-            scan(&entry.path(), &rel, publish_root, out)?;
+            scan(&entry.path(), &rel, publish_root, tidy, out)?;
         } else if ft.is_file() {
             let bytes = std::fs::read(entry.path()).ctx(format!("{rel:?}"))?;
             out.push(FileEntry::new(rel, is_exec(&meta), &bytes));

@@ -50,7 +50,7 @@ fn status_outdated_info_and_doctor() {
     std::fs::write(p.path().join(".agents/skills/one/SKILL.md"), "changed").unwrap();
     let st = doc(&p, &["status", "--json"], 1);
     assert_eq!((st["ok"].clone(), st["entries"][0]["state"].clone()), (json!(false), json!("modified")));
-    p.ok(&["install"]);
+    p.ok(&["install", "--force"]);
 
     let zip = zipball(&[("SKILL.md", &skill_md("one")), ("scripts/run.sh", "#!/bin/sh\necho hi\n")]);
     // 1.0.0 republished with another time: the lock keeps the one it locked.

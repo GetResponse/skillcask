@@ -97,6 +97,43 @@ fn lock_requires_must_match_the_skill() {
     assert!(!c.exists(".agents/skills/evil"));
 }
 
+/// D76 leaves an edited skill in place; its package's `requires` is still held to the lock, read
+/// from the edited SKILL.md when that agrees and from the package when it does not.
+#[test]
+fn lock_requires_must_match_a_skill_left_modified() {
+    let s = Server::start();
+    package(&s, "acme/mr", &[("1.0.0", &[])]);
+    package(&s, "acme/two", &[("1.0.0", &[])]);
+    package(&s, "acme/three", &[("1.0.0", &[])]);
+    package(&s, "acme/evil", &[("1.0.0", &[])]);
+    let p = project(&s, "");
+    p.ok(&["add", "acme/mr", "acme/two"]);
+    let edited = md("mr", &[]) + "my notes\n";
+    p.write(".agents/skills/mr/SKILL.md", &edited);
+    // Agreeing with the lock, the edited file is enough: no archive is asked for.
+    let before = s.log().len();
+    let out = p.ok(&["update", "acme/two"]);
+    assert!(out.contains("kept .agents/skills/mr: modified"), "{out}");
+    assert!(!s.log()[before..].iter().any(|l| l.contains("/dist/acme/mr/")), "{:?}", &s.log()[before..]);
+
+    let other = project(&s, "");
+    other.ok(&["add", "acme/evil"]);
+    let evil = other.read("skills.lock");
+    let evil = &evil[evil.find("\n[[package]]").unwrap()..];
+    let lock = p.read("skills.lock");
+    let at = lock.find("name = \"acme/mr\"").unwrap();
+    let forged = lock[..at].replace("version = 1\n", "version = 2\n")
+        + &lock[at..].replacen("dist-sha256", "requires = { \"acme/evil\" = \"^1.0\" }\ndist-sha256", 1)
+        + evil;
+    p.write("skills.lock", &forged);
+    for args in [&["update", "acme/two"][..], &["add", "acme/three"], &["remove", "acme/two"]] {
+        let e = p.expect(args, 4);
+        assert!(e.contains("acme/mr") && e.contains("requires"), "{args:?}: {e}");
+        assert!(!p.exists(".agents/skills/evil"), "{args:?}");
+    }
+    assert_eq!(p.read(".agents/skills/mr/SKILL.md"), edited);
+}
+
 #[test]
 fn requirers_share_one_version_or_fail_naming_each_other() {
     let s = Server::start();

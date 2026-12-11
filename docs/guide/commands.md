@@ -9,8 +9,8 @@ Every command except `publish`, `validate`, `projects`, `auth`, `app` and plugin
 | `add github:<owner/repo>[/skill][@version-or-ref]` | The same from a GitHub repository, [see Sources](sources.md#skills-from-github-and-skillssh). |
 | `add git:<https-url>[@version-or-ref]` | The same from any git repository over HTTPS, [see Sources](sources.md#skills-from-any-git-repository). |
 | `add <spec> <spec>…` | Several of the above at once: one lock and one install, and nothing is written when one fails. Skills of one GitHub repository merge into its entry. |
-| `remove <vendor/name>…` | Drop from manifest and lock; delete files, links and gitignore lines. |
-| `install [--frozen]` | Install the lock. `--frozen` (implied by `CI`) fails when the lock is out of date. |
+| `remove <vendor/name>…` | Drop from manifest and lock; delete files, links and gitignore lines. A skill you edited is kept unless `--force`. |
+| `install [--frozen] [--force]` | Install the lock. `--frozen` (implied by `CI`) fails when the lock is out of date. A skill you edited in place stops it (see below). |
 | `update [vendor/name…] [--diff]` | Re-resolve within constraints. `--diff` prints what changes in each updated or added package; it does not ask before installing. |
 | `outdated [--strict]` | Newer versions, when cooled-down ones become eligible, and GitHub or git tags moved since they were locked. `--strict` exits 1 when `update` would lock a newer version. |
 | `diff [vendor/name] [--to constraint\|--from old.lock]` | Unified diff of skill files from the locked version to the one `update` would lock, or from an older lock to `skills.lock`, see below. |
@@ -47,8 +47,27 @@ whatever the release state). For example `skillcask outdated --json | jq
 '.packages[] | select(.within != .locked)'`.
 
 Exit codes: 0 ok, 1 manifest/lock/status problems, 2 authentication, 3 network, 4 hash mismatch,
-5 IO or archive error. `self-update` exits 1 when it updated nothing and printed the command to run;
+5 IO or archive error, 6 an installed skill was edited in place (nothing was written). `self-update` exits 1 when it updated nothing and printed the command to run;
 when it runs the installer, the installer's exit code is its own.
+
+No command replaces the installed folder of a skill you edited in place (`.agents/skills/<name>`,
+also when reached through an agent's link). `install` stops with exit code 6 before it writes
+anything and lists the folders; copy what you want to keep, then `install --force` puts back what
+`skills.lock` pins (`--force=<skill>,…` for some of them only). `add`, `update` and `remove` stop
+the same way only for an edited skill they would change themselves; any other one they leave as it
+is, with a warning that names the command to put it back, and take `--force` too. With `--force`
+the edited folder of a skill that left the lock is deleted as well; the refusal lists it, and
+`--force` prints a line for each edited folder it replaced or deleted. Without it that folder is
+kept with a warning: skillcask no longer manages it, and it stays as a skill of your own. A folder
+counts as edited when it is no version `skills.lock` pinned in the git history of any branch or
+the newest stash, so an older version left by a `git pull` or a branch switch is replaced, and
+one of a skill that left the lock deleted, as before, while outside a git repository or in a
+shallow or partial clone an untouched skill can be refused once (the refusal says the history is
+missing or short). A command that failed after it wrote `skills.lock` can be run again: the
+folders it did not get to are not taken for edited.
+Files named `.DS_Store`, `Thumbs.db` and `desktop.ini` are not an edit. An agent is told to ask
+you before it passes `--force`. Not covered yet: where skillcask copies instead of links (Windows
+without symlink permission), an edit made in an agent's copy is still replaced.
 
 Output is coloured in a terminal (`NO_COLOR` turns it off, `CLICOLOR_FORCE` on) and errors name
 the next step on a `hint:` line. For coding agents, `--agent` or `SKILLCASK_AGENT=1` prints terse,

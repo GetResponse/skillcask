@@ -119,17 +119,30 @@ enum Cmd {
         /// With --adopt: adopt every skill not managed whose source `npx skills` recorded.
         #[arg(long, requires = "adopt", conflicts_with_all = ["packages", "repository"])]
         all: bool,
+        /// Replace skills modified after skillcask installed them with what skills.lock pins;
+        /// --force=<skill>,… replaces only those.
+        #[arg(long, value_name = "SKILL", num_args = 0.., value_delimiter = ',', require_equals = true)]
+        force: Option<Vec<String>>,
     },
     /// Remove packages from skills.toml and skills.lock, with their files and links.
     Remove {
         #[arg(required = true)]
         packages: Vec<String>,
+        /// Replace skills modified after skillcask installed them with what skills.lock pins, and
+        /// delete those of the removed packages;
+        /// --force=<skill>,… replaces only those.
+        #[arg(long, value_name = "SKILL", num_args = 0.., value_delimiter = ',', require_equals = true)]
+        force: Option<Vec<String>>,
     },
     /// Install exactly what skills.lock pins.
     Install {
         /// Fail instead of resolving when skills.lock does not match skills.toml (implied by CI).
         #[arg(long)]
         frozen: bool,
+        /// Replace skills modified after skillcask installed them with what skills.lock pins;
+        /// --force=<skill>,… replaces only those.
+        #[arg(long, value_name = "SKILL", num_args = 0.., value_delimiter = ',', require_equals = true)]
+        force: Option<Vec<String>>,
     },
     /// Re-resolve within constraints and rewrite skills.lock.
     Update {
@@ -138,6 +151,10 @@ enum Cmd {
         /// for confirmation (review with `skillcask diff` first).
         #[arg(long)]
         diff: bool,
+        /// Replace skills modified after skillcask installed them with what skills.lock pins;
+        /// --force=<skill>,… replaces only those.
+        #[arg(long, value_name = "SKILL", num_args = 0.., value_delimiter = ',', require_equals = true)]
+        force: Option<Vec<String>>,
     },
     /// Show newer versions per package.
     Outdated {
@@ -361,13 +378,23 @@ fn run(cli: Cli) -> Result<(), Error> {
     ctx.read_only = matches!(cli.cmd, Cmd::Info { .. } | Cmd::Diff { .. });
     match cli.cmd {
         Cmd::Init => commands::init(&ctx),
-        Cmd::Add { packages, repository, adopt, .. } => {
+        Cmd::Add { packages, repository, adopt, force, .. } => {
             ctx.adopt = adopt;
+            ctx.force = force;
             if packages.is_empty() { commands::adopt_all(&ctx) } else { commands::add(&ctx, &packages, repository) }
         }
-        Cmd::Remove { packages } => commands::remove(&ctx, &packages),
-        Cmd::Install { frozen } => commands::install(&ctx, frozen || ci()),
-        Cmd::Update { packages, diff } => commands::update(&ctx, &packages, diff),
+        Cmd::Remove { packages, force } => {
+            ctx.force = force;
+            commands::remove(&ctx, &packages)
+        }
+        Cmd::Install { frozen, force } => {
+            (ctx.force, ctx.restore) = (force, true);
+            commands::install(&ctx, frozen || ci())
+        }
+        Cmd::Update { packages, diff, force } => {
+            ctx.force = force;
+            commands::update(&ctx, &packages, diff)
+        }
         Cmd::Outdated { strict, json } => commands::outdated(&ctx, strict, json),
         Cmd::Diff { package, to, from } => match from {
             Some(base) => commands::diff_from(&ctx, &base, package.as_deref()),
