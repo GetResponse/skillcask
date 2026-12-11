@@ -36,7 +36,8 @@ change made within 2 s of the app's own change is taken as the app's and shows a
 
 `bundle.sh` builds the app (one universal SwiftPM build) and the CLI (one cargo build per
 architecture, joined with `lipo`) from this repository for arm64 and x86_64, renders the icon from
-`icon.svg` (Quick Look, `sips` and `iconutil`, all part of macOS), and writes:
+`icon.svg` (Quick Look, `sips` and `iconutil` from macOS, and `Scripts/icon-alpha.swift`, which keeps
+the margin around the rounded square transparent; a corner that is not fails the build), and writes:
 
 - `macos/.build/Skillcask.app`, with the CLI at `Contents/Helpers/skillcask`, which the app prefers
   over `PATH` unless Settings names a binary;
