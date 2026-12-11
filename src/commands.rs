@@ -1364,6 +1364,17 @@ fn force_hint(s: &Scope, n: &str, modified: &BTreeSet<String>) -> String {
     if ui::agent() { format!("ask the user before {run} {does}") } else { format!("{run} {does}") }
 }
 
+/// The way on for a folder skillcask did not install on this machine: `--force` never reaches it (D76).
+const AWAY: &str = "move it away (or delete it), then run `skillcask install`";
+
+/// Of the skills `doctor` and `audit` call modified, those `--force` reaches: the ones skillcask installed on
+/// this machine. `install` exits 1 over any other, forced or not, so the hint's command leaves those out, and
+/// does not count them among the skills it replaces. A record that cannot be read names none.
+fn forceable(s: &Scope, modified: &BTreeSet<String>) -> BTreeSet<String> {
+    let here = project::installed_here(s).ok().flatten().unwrap_or_default();
+    modified.intersection(&here).cloned().collect()
+}
+
 /// The tree hash of every locked skill's store folder, None for one that is not there, and the names of
 /// those that differ from the lock: what `doctor` and `audit` call modified.
 fn trees_on_disk(s: &Scope, locked: &BTreeMap<String, (&Package, &LockedSkill)>) -> (BTreeMap<String, Option<String>>, BTreeSet<String>) {
@@ -1423,8 +1434,7 @@ fn store_state<'a>(
     if disk.is(&[&os.tree_sha256]) {
         Store::Fine
     } else if !here {
-        let away = "move it away (or delete it), then run `skillcask install`";
-        Store::Conflict(format!("{shown} exists and was not installed by skillcask on this machine; {away}"), false)
+        Store::Conflict(format!("{shown} exists and was not installed by skillcask on this machine; {AWAY}"), false)
     } else if is(history()) {
         Store::Fine
     } else {
@@ -2620,11 +2630,18 @@ pub fn doctor(ctx: &Ctx, fix: bool, json: bool) -> Result<()> {
 
     let before = open.len();
     let (trees, modified) = trees_on_disk(s, &locked);
+    let forceable = forceable(s, &modified);
+    // The app reads these lines by their start (`"{}: modified ({}); {}"` and the one for `not installed`): a
+    // test on its side holds the format strings to this spelling.
     for (n, (p, _)) in &locked {
+        let shown = s.show(&format!("{STORE}/{n}"));
         if trees[n].is_none() {
-            open.push(format!("{}: not installed ({}); run `skillcask install`", s.show(&format!("{STORE}/{n}")), p.name));
+            open.push(format!("{}: not installed ({}); run `skillcask install`", shown, p.name));
+        } else if forceable.contains(n) {
+            open.push(format!("{}: modified ({}); {}", shown, p.name, force_hint(s, n, &forceable)));
         } else if modified.contains(n) {
-            open.push(format!("{}: modified ({}); {}", s.show(&format!("{STORE}/{n}")), p.name, force_hint(s, n, &modified)));
+            let away = format!("not installed by skillcask on this machine: {AWAY}");
+            open.push(format!("{}: modified ({}); {}", shown, p.name, away));
         }
     }
     if open.len() == before {
@@ -2706,6 +2723,7 @@ pub fn audit(ctx: &Ctx, json: bool, sarif: bool, advisories: bool) -> Result<()>
     skills.extend(locals.iter().map(|n| (n.clone(), None, None, "project", format!("{}/{n}", m.local))));
 
     let (trees, modified) = trees_on_disk(s, &locked);
+    let forceable = forceable(s, &modified);
     let mut report = Vec::new();
     let mut findings = Vec::new();
     for (name, p, sk, kind, dir) in &skills {
@@ -2715,12 +2733,19 @@ pub fn audit(ctx: &Ctx, json: bool, sarif: bool, advisories: bool) -> Result<()>
         if sk.is_some() {
             if trees[name].is_none() {
                 found.push(Finding { rule: "modified", path: dir.clone(), line: None, message: "not installed".into() });
+            } else if forceable.contains(name) {
+                found.push(Finding {
+                    rule: "modified",
+                    path: dir.clone(),
+                    line: None,
+                    message: format!("modified after skillcask installed it; {}", force_hint(s, name, &forceable)),
+                });
             } else if modified.contains(name) {
                 found.push(Finding {
                     rule: "modified",
                     path: dir.clone(),
                     line: None,
-                    message: format!("modified after skillcask installed it; {}", force_hint(s, name, &modified)),
+                    message: format!("differs from skills.lock and was not installed by skillcask on this machine; {AWAY}"),
                 });
             }
         }

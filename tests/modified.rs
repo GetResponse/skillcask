@@ -167,6 +167,55 @@ fn the_hint_names_every_modified_skill() {
     p.ok(&["doctor"]);
 }
 
+/// An agent gets the same command with every name, behind the request to ask first: in `doctor`, in `audit`
+/// and in the warning for skills left in place.
+#[test]
+fn an_agent_is_told_to_ask_before_it_forces_several_skills() {
+    let s = Server::start();
+    let mut p = two_packages(&s);
+    p.write(ONE, "edited");
+    p.write(".agents/skills/two/SKILL.md", "edited");
+    p.env.push(("SKILLCASK_AGENT".into(), "1".into()));
+    let ask = "ask the user before `skillcask install --force=one,two` replaces it and 1 other modified skill";
+    let out = p.expect(&["doctor"], 1);
+    assert!(out.contains(&format!(".agents/skills/one: modified (acme/one); {ask}")), "{out}");
+    assert!(out.contains(&format!(".agents/skills/two: modified (acme/two); {ask}")), "{out}");
+    let out = p.expect(&["audit", "--json"], 1);
+    assert_eq!(out.matches(&format!("\"message\":\"modified after skillcask installed it; {ask}\"")).count(), 2, "{out}");
+    let out = p.ok(&["update"]);
+    assert!(out.contains(&format!("kept .agents/skills/one: modified; {ask}")), "{out}");
+    assert!(out.contains(&format!("kept .agents/skills/two: modified; {ask}")), "{out}");
+}
+
+/// `--force` never reaches a folder skillcask did not install on this machine, so the hint's command leaves
+/// it out and does not count it, and its own line says what does work.
+#[test]
+fn the_hint_leaves_out_a_folder_skillcask_did_not_install_here() {
+    let s = Server::start();
+    let p = two_packages(&s);
+    p.write(ONE, "edited");
+    p.write(".agents/skills/two/SKILL.md", "edited");
+    let record = p.read(".agents/skills/.skillcask-installed");
+    assert!(record.contains("/.agents/skills/two/"), "{record}");
+    p.write(".agents/skills/.skillcask-installed", &record.replace("/.agents/skills/two/\n", ""));
+    let away = "move it away (or delete it), then run `skillcask install`";
+
+    let out = p.expect(&["doctor"], 1);
+    assert!(out.contains(".agents/skills/one: modified (acme/one); `skillcask install --force=one` replaces it\n"), "{out}");
+    assert!(out.contains(&format!(".agents/skills/two: modified (acme/two); not installed by skillcask on this machine: {away}")), "{out}");
+    let out = p.expect(&["audit", "--json"], 1);
+    assert!(out.contains("\"message\":\"modified after skillcask installed it; `skillcask install --force=one` replaces it\""), "{out}");
+    assert!(out.contains(&format!("differs from skills.lock and was not installed by skillcask on this machine; {away}")), "{out}");
+
+    // What the lines say is what happens: the forced run stops at the other folder with exit 1, and once that
+    // is moved away the command the first line names goes through.
+    let out = p.expect(&["install", "--force=one,two"], 1);
+    assert!(out.contains(".agents/skills/two exists and was not installed by skillcask on this machine"), "{out}");
+    std::fs::remove_dir_all(p.path().join(".agents/skills/two")).unwrap();
+    p.ok(&["install", "--force=one"]);
+    p.ok(&["doctor"]);
+}
+
 #[test]
 fn other_commands_leave_an_edited_skill_they_do_not_change() {
     let s = Server::start();
