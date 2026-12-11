@@ -224,6 +224,9 @@ import Testing
         let probe = try Invocation(.installHelp, in: .personal, capabilities: minimum)
         #expect(probe.argv == ["install", "--help"])
         #expect(probe.isReadOnly && !probe.isMutation && !probe.needsNetwork)
+        #expect(
+            GuardedClient(ProcessRunner(executable: URL(fileURLWithPath: "/usr/bin/true"))).limit(for: probe)
+                == .seconds(10))
         #expect(try Invocation(.installHelp, in: project, capabilities: minimum).argv == ["install", "--help"])
         #expect(throws: CLIError.self) {
             try Invocation(.installHelp, in: project, capabilities: minimum.adding(.force), force: ["a"])

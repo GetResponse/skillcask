@@ -421,8 +421,9 @@ them by number; the numbers have gaps.
   stopped, lists every skill the new run replaces (the ones an earlier yes covered and the ones
   the CLI listed), and says so when the CLI could not read the history of skills.lock and a
   listed skill may only be out of date. The yes runs the same command again with those names;
-  Cancel, or any dismissal that is no yes, runs nothing, reports nothing and forgets the run
-  (it stays in Activity). A banner an earlier failure left goes when a run is refused, since
+  Cancel runs nothing, reports nothing and forgets the run (it stays in Activity). A dialog
+  that goes without either button leaves the run with no banner and no Retry; it is not asked
+  about again, and the next run replaces it. A banner an earlier failure left goes when a run is refused, since
   its Retry would no longer run what it reports. In that question a folder the CLI lists
   because it left skills.lock is neither asked about nor named, so the rerun keeps it as it
   does without the flag.

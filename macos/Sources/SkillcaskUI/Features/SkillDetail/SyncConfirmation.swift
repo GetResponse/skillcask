@@ -243,7 +243,7 @@ struct RefusedRunQuestion: ViewModifier {
                 .modifier(
                     SyncQuestionDialog(
                         question: run.question,
-                        isPresented: Binding(get: { run.question != nil }, set: { if !$0 { _ = run.closeQuestion() } }),
+                        isPresented: Binding(get: { run.question != nil }, set: { if !$0 { run.closeQuestion() } }),
                         onConfirm: { question in
                             if let onConfirm {
                                 onConfirm(question)

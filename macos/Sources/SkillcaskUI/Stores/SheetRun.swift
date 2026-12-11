@@ -232,28 +232,12 @@ import SkillcaskCore
         question = nil
     }
 
-    /// How long a button's action may come after SwiftUI set a dialog's binding back. Longer than any hand-over
-    /// between the two inside one click, short enough that a dismissal without a button is settled at once.
-    public nonisolated static let answerGrace: Duration = .milliseconds(300)
-
     /// The question left the screen (SwiftUI set its binding back, for a button or Esc). It stays the one last
-    /// asked, so the button's own action still finds it; when none has answered it within `answerGrace`, the
-    /// dismissal was no yes and counts as Cancel, so nothing can answer it later. Returns that check.
-    @discardableResult public func closeQuestion() -> Task<Void, Never>? {
+    /// asked, so the button's own action still finds it, whenever it comes. Left unanswered, it is forgotten when
+    /// the sheet's next run begins: until then only the button of that dialog, which is gone, could match it.
+    public func closeQuestion() {
         question = nil
-        guard asked != nil else { return nil }
-        askedCount += 1
-        let count = askedCount
-        return Task {
-            try? await Task.sleep(for: Self.answerGrace)
-            if self.askedCount == count, self.asked != nil, self.question == nil {
-                self.cancelQuestion()
-            }
-        }
     }
-
-    /// Tells one dismissal from the next (`closeQuestion()`).
-    @ObservationIgnored private var askedCount = 0
 
     // MARK: - Batch
 
@@ -384,6 +368,9 @@ import SkillcaskCore
             return false
         }
         self.runner = runner
+        // A question nobody answered belongs to an earlier run.
+        asked = nil
+        question = nil
         startToken += 1
         stopAfterCurrent = false
         phase = .running(title: title)

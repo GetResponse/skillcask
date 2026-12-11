@@ -445,14 +445,14 @@ import SkillcaskDomain
     /// (`ActionRunner.refusalCount`), which covers a run started elsewhere (Remove, from its alert).
     public func askRefused(runner: ActionRunner) {
         guard let refused = runner.refusedRun else { return }
-        if let asked = askedSync, asked.kind == .refused, presentation?.id == asked.request.id {
-            return
-        }
+        // Asked once: a question that left the screen without an answer is not put up again.
+        guard !refused.asked else { return }
         let question = SyncQuestion.refused(refused.skills, confirmed: refused.force, rerunning: refused.title)
         guard isCurrent(refused.store), present(question, in: refused.store.scope, as: .refused) else {
             runner.reportRefusal()
             return
         }
+        runner.markRefusalAsked()
     }
 
     /// The message of a run that did not start because the scope could not be read for local changes.
@@ -570,22 +570,12 @@ import SkillcaskDomain
     }
 
     /// The confirmation left the screen (SwiftUI set its binding back, for a button or Esc): the presentation is
-    /// dropped. The question stays the one last asked, so the button's own action still finds it.
-    ///
-    /// The question about a refused run (`askRefused(runner:)`) must not outlive a dismissal that is no answer
-    /// (nothing shows the refusal any more, and it could be asked again): with `runner`, such a question counts
-    /// as cancelled when no button's action has answered it within `SheetRun.answerGrace`. Returns that check.
-    @discardableResult public func closeSyncQuestion(runner: ActionRunner? = nil) -> Task<Void, Never>? {
+    /// dropped. The question stays the one last asked, so the button's own action still finds it, whenever it
+    /// comes. A question about a refused run that no button answers leaves that run inert
+    /// (`ActionRunner.markRefusalAsked()`).
+    public func closeSyncQuestion() {
         if let request = syncRequest {
             dismiss(request)
-        }
-        guard let runner, let asked = askedSync, asked.kind == .refused else { return nil }
-        let id = asked.request.id
-        return Task {
-            try? await Task.sleep(for: SheetRun.answerGrace)
-            if self.askedSync?.request.id == id, self.presentation?.id != id {
-                self.cancelSync(runner: runner)
-            }
         }
     }
 

@@ -635,9 +635,9 @@ import Testing
         #expect(await mutations() == [["install"], ["install", "--force=pdf"]])
     }
 
-    /// The dialog left the screen and no button answered (Esc as SwiftUI may deliver it, a dismissal from code): it
-    /// counts as Cancel, so the refusal is neither left without a word nor asked again.
-    @Test(.timeLimit(.minutes(1))) func aDismissalThatIsNoYesDropsTheRefusal() async throws {
+    /// The dialog left the screen and no button answered (a dismissal from code): nothing of the refusal is left
+    /// to act on. No banner, no Retry, no second question; the next run replaces it. No deadline decides it.
+    @Test(.timeLimit(.minutes(1))) func aDismissalWithoutAButtonLeavesTheRefusalInert() async throws {
         await scriptScope()
         await client.script(Self.sync, in: scope, .error(Self.refusal(["pdf"])))
         await scriptScope(edited: ["pdf"])
@@ -646,19 +646,31 @@ import Testing
         let runner = ActionRunner(queue: app.queue)
         await app.sync(store, runner: runner)?.value
         let question = try #require(app.syncQuestion)
-        let settled: Task<Void, Never>? = app.closeSyncQuestion(runner: runner)
-        #expect(app.presentation == nil && runner.refusedRun != nil, "the button's action may still come")
-        await settled?.value
-        #expect(runner.refusedRun == nil && runner.failedSync == nil && runner.banner == nil)
+        #expect(runner.refusedRun?.asked == true)
+        app.closeSyncQuestion()
+        #expect(app.presentation == nil && runner.banner == nil && runner.toast == nil)
+        #expect(runner.failedSync == nil && runner.failedRestore == nil, "a Retry could pick the refused run up")
+        let plain: Task<Void, Never>? = runner.retry()
+        #expect(plain == nil, "the refused run was re-run without its question")
+        let retried: Task<Void, Never>? = app.retry(runner: runner)
+        #expect(retried == nil)
         app.askRefused(runner: runner)
-        #expect(app.syncQuestion == nil && app.presentation == nil)
-        let late: Task<Void, Never>? = app.confirmSync(question, runner: runner)
-        #expect(late == nil, "a yes after the dismissal settled ran")
+        #expect(app.presentation == nil && runner.banner == nil, "asked a second time")
         #expect(await mutations() == [["install"]])
+
+        // The next run replaces the leftover: the old question's yes then finds nothing.
+        await scriptScope()
+        await client.lines(Self.sync, in: scope, [])
+        await scriptScope()
+        await app.sync(store, runner: runner)?.value
+        #expect(runner.refusedRun == nil && runner.toast?.tone == .success)
+        let late: Task<Void, Never>? = app.confirmSync(question, runner: runner)
+        #expect(late == nil, "a yes to a question of an earlier run ran")
+        #expect(await mutations() == [["install"], ["install"]])
     }
 
-    /// SwiftUI sets the binding back before the button's action runs: the yes that follows still runs, and the
-    /// dismissal's check then finds the question answered.
+    /// SwiftUI sets the binding back before the button's action runs: the yes that follows still runs, however
+    /// much later it comes.
     @Test(.timeLimit(.minutes(1))) func theYesAfterTheBindingWasSetBackStillRuns() async throws {
         await scriptScope()
         await client.script(Self.sync, in: scope, .error(Self.refusal(["pdf"])))
@@ -670,15 +682,21 @@ import Testing
         let question = try #require(app.syncQuestion)
         await client.lines(Self.sync, in: scope, [])
         await scriptScope()
-        let settled: Task<Void, Never>? = app.closeSyncQuestion(runner: runner)
+        app.closeSyncQuestion()
+        for _ in 0..<20 {
+            await Task.yield()
+        }
+        #expect(runner.refusedRun != nil, "the refusal was dropped before the button's action came")
         await app.confirmSync(question, runner: runner)?.value
-        await settled?.value
         #expect(await mutations() == [["install"], ["install", "--force=pdf"]])
         #expect(runner.toast?.tone == .success && runner.banner == nil)
+        let twice: Task<Void, Never>? = app.confirmSync(question, runner: runner)
+        #expect(twice == nil)
     }
 
-    /// The same for a sheet's question: dismissed without an answer, it is cancelled and a late yes runs nothing.
-    @Test(.timeLimit(.minutes(1))) func aSheetsDismissalThatIsNoYesCancelsTheQuestion() async throws {
+    /// The same for a sheet's question: set back, its yes still runs; left unanswered, it is forgotten when the
+    /// sheet's next run begins, so the yes of the gone dialog then runs nothing.
+    @Test(.timeLimit(.minutes(1))) func aSheetsUnansweredQuestionEndsWithItsNextRun() async throws {
         await client.script(Self.update, in: scope, .error(Self.refusal(["pdf"])))
         await scriptScope(edited: ["pdf"])
         let store = scopeStore(Self.guarded)
@@ -690,10 +708,19 @@ import Testing
             .value
         let question = try #require(run.question)
         #expect(question.refusedRun == "Updating pdf…")
-        await run.closeQuestion()?.value
+        run.closeQuestion()
+        #expect(run.question == nil && run.phase == .idle && run.failure == nil && runner.banner == nil)
+        await client.lines(Self.update, in: scope, [])
+        await scriptScope()
+        await run.start(
+            Self.update, title: "Updating pdf…", outcome: { _ in "Updated pdf" }, in: store, runner: runner,
+            onSuccess: {})?
+            .value
+        #expect(run.phase == .succeeded)
         let late: Task<Void, Never>? = run.confirm(question)
-        #expect(late == nil && run.question == nil && run.phase == .idle)
-        #expect(await mutations() == [["update", "--", "anthropics/skills"]])
+        #expect(late == nil, "a yes to the question of an earlier run ran")
+        let plain = ["update", "--", "anthropics/skills"]
+        #expect(await mutations() == [plain, plain])
     }
 
     /// A sheet's second refusal lists what the first yes covered too, and the rerun sends exactly that list.

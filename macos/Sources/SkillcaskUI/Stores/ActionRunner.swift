@@ -122,7 +122,7 @@ import SkillcaskDomain
         var isIntegrity = false
         /// Set when the CLI refused the run over skills edited in place (exit 6, D76): the list it printed, and
         /// the failure as a banner would word it. No banner is shown for it; see `refusedRun`.
-        var refusal: (skills: ModifiedSkills, message: UserMessage, id: UUID)?
+        var refusal: (skills: ModifiedSkills, message: UserMessage, id: UUID, asked: Bool)?
     }
 
     @ObservationIgnored private var failedRun: FailedRun?
@@ -215,7 +215,9 @@ import SkillcaskDomain
     /// `force` names the edited skills the new run may replace (`--force=`); nil names the ones the failed run
     /// was given. `AppStore.retry(runner:)` passes what its own question listed, read just before.
     @discardableResult public func retry(force: [String]? = nil) -> Task<Void, Never>? {
-        guard let failedRun, !failedRun.isIntegrity, let store = failedRun.store, !isRunning else { return nil }
+        // A refused run is run again only by the yes to its question (`retryReplacing(_:)`, which answers it first).
+        guard let failedRun, !failedRun.isIntegrity, failedRun.refusal == nil, let store = failedRun.store, !isRunning
+        else { return nil }
         outcome = nil
         return Task {
             await run(
@@ -238,7 +240,17 @@ import SkillcaskDomain
     public var refusedRun: RefusedRun? {
         guard let failedRun, let refusal = failedRun.refusal, let store = failedRun.store, current == nil
         else { return nil }
-        return RefusedRun(store: store, skills: refusal.skills, force: failedRun.force, title: failedRun.title)
+        return RefusedRun(
+            store: store, skills: refusal.skills, force: failedRun.force, title: failedRun.title,
+            asked: refusal.asked)
+    }
+
+    /// The question about `refusedRun` is up (`AppStore.askRefused(runner:)`): it is asked once. When its dialog
+    /// goes without a button's action (a dismissal from code), the refusal stays as it is: asked, so never asked
+    /// again; no banner and no Retry (`retry(force:)`, `failedSync`, `failedRestore`); answered only by the yes
+    /// of that very question; and gone when the next window run starts. No timing decides any of it.
+    public func markRefusalAsked() {
+        failedRun?.refusal?.asked = true
     }
 
     /// A window run the CLI refused over skills edited in place.
@@ -250,6 +262,8 @@ import SkillcaskDomain
         public let force: [String]
         /// The run's title ("Syncing with skills.lock…"), which says what runs again.
         public let title: String
+        /// Its question was put up already (`markRefusalAsked()`).
+        public let asked: Bool
 
         /// Every skill the run replaces when it is run again after a yes: the ones it was told before, then the
         /// ones that stopped it. The question lists exactly these (`SyncQuestion.refused`).
@@ -308,7 +322,9 @@ import SkillcaskDomain
     }
 
     private func failedInstall(frozen: Bool) -> ScopeStore? {
-        guard let failedRun, !failedRun.isIntegrity, failedRun.command == .install(frozen: frozen), current == nil
+        // Not a refused run: its question is its only way on (`refusedRun`).
+        guard let failedRun, !failedRun.isIntegrity, failedRun.refusal == nil,
+            failedRun.command == .install(frozen: frozen), current == nil
         else { return nil }
         return failedRun.store
     }
@@ -726,7 +742,7 @@ import SkillcaskDomain
                     if banner?.isIntegrity != true {
                         dismissBanner()
                     }
-                    failedRun?.refusal = (refused, message, id)
+                    failedRun?.refusal = (refused, message, id, false)
                     refusalCount += 1
                 } else {
                     outcome = .banner(message, id: id)

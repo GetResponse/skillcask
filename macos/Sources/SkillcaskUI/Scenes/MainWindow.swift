@@ -210,7 +210,7 @@ struct SyncQuestionHost: ViewModifier {
                         question: app.syncQuestion,
                         isPresented: Binding(
                             get: { app.syncQuestion != nil },
-                            set: { if !$0 { app.closeSyncQuestion(runner: runner) } }),
+                            set: { if !$0 { app.closeSyncQuestion() } }),
                         onConfirm: { app.confirmSync($0, runner: runner) },
                         onCancel: { app.cancelSync(runner: runner) }))
         }
