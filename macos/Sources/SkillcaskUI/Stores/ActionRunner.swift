@@ -218,7 +218,12 @@ import SkillcaskDomain
         // A refused run is run again only by the yes to its question (`retryReplacing(_:)`, which answers it first).
         guard let failedRun, !failedRun.isIntegrity, failedRun.refusal == nil, let store = failedRun.store, !isRunning
         else { return nil }
-        outcome = nil
+        // The failed run's own banner goes with its toast. An integrity banner is another run's here (this one is
+        // not an integrity failure) and stays until dismissed: a refused run leaves it up beside its question.
+        toast = nil
+        if banner?.isIntegrity != true {
+            dismissBanner()
+        }
         return Task {
             await run(
                 failedRun.command, title: failedRun.title, failure: failedRun.failure, outcome: { _ in "" },
@@ -728,8 +733,10 @@ import SkillcaskDomain
         if let error {
             let message = ErrorCopy.message(for: error, title: failure)
             let refused = ModifiedSkills(error)
-            if refused != nil {
+            if case .failed(code: .modified, _, _, _, _) = error {
                 // Only a CLI with the guard exits 6, whatever its version says: from here on it is sent `--force=`.
+                // On the code alone, also when the list does not read: the banner then says that Sync asks, and
+                // the yes to Sync has to reach the CLI as `--force=`, or it is refused again.
                 store.learnForce()
             }
             switch origin {

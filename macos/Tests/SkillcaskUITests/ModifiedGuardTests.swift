@@ -12,8 +12,13 @@ import Testing
 /// folders the CLI listed, whose yes runs it again and whose no reports nothing. Everything here is state: the
 /// dialogs are not pressed.
 @Suite @MainActor struct ModifiedGuardTests {
-    let client = FakeCLIClient()
+    let client: FakeCLIClient
     let scope = Scope.project(URL(fileURLWithPath: "/tmp/modified-guard-tests"))
+
+    init(client: FakeCLIClient = FakeCLIClient()) {
+        self.client = client
+    }
+
     static let sync = Invocation.Command.install(frozen: false)
     static let restore = Invocation.Command.install(frozen: true)
     static let update = Invocation.Command.update(packages: ["anthropics/skills"])
@@ -610,6 +615,90 @@ import Testing
         app.cancelSync(runner: runner)
         #expect(runner.banner == nil && runner.failedSync == nil && runner.refusedRun == nil)
         #expect(await mutations() == [["install"], ["install"]])
+    }
+
+    /// An integrity banner stays until dismissed: a refused run leaves it up, and so does the yes to its question,
+    /// whose run ends beside it.
+    @Test(.timeLimit(.minutes(1))) func theYesToARefusedRunKeepsAnIntegrityBanner() async throws {
+        await scriptScope()
+        await client.script(
+            Self.sync, in: scope,
+            .error(.failed(code: .integrity, message: "acme/pdf: hash mismatch", hint: nil, stderr: "")))
+        await scriptScope()
+        let app = makeApp(Self.guarded)
+        let store = try appStore(of: app)
+        let runner = ActionRunner(queue: app.queue)
+        await app.sync(store, runner: runner)?.value
+        let integrity = try #require(runner.banner)
+        #expect(integrity.isIntegrity)
+
+        await scriptScope()
+        await client.script(Self.sync, in: scope, .error(Self.refusal(["pdf"])))
+        await scriptScope(edited: ["pdf"])
+        await app.sync(store, runner: runner)?.value
+        let question = try #require(app.syncQuestion, "the refusal did not ask")
+        #expect(runner.banner == integrity, "the refusal took the integrity banner down")
+
+        await client.lines(Self.sync, in: scope, ["installed pdf (acme/pdf 1.0.0)"])
+        await scriptScope()
+        await app.confirmSync(question, runner: runner)?.value
+        #expect(await mutations() == [["install"], ["install"], ["install", "--force=pdf"]])
+        #expect(runner.banner == integrity, "the yes took the integrity banner down")
+        #expect(runner.toast?.tone == .success)
+        runner.dismissBanner()
+        #expect(runner.banner == nil)
+    }
+
+    /// Exit 6 is not the last word: the checks behind the guard (`requires`, exit 4; the downloads, exit 3) run
+    /// only in the forced run, whose failure is reported like any other and asks nothing more.
+    @Test(.timeLimit(.minutes(1))) func theForcedRunCanStillFail() async throws {
+        for code in [ExitCode.integrity, .network] {
+            let client = FakeCLIClient()
+            let suite = ModifiedGuardTests(client: client)
+            await suite.scriptScope()
+            await client.script(Self.sync, in: scope, .error(Self.refusal(["pdf"])))
+            await suite.scriptScope(edited: ["pdf"])
+            let app = suite.makeApp(Self.guarded)
+            let store = try suite.appStore(of: app)
+            let runner = ActionRunner(queue: app.queue)
+            await app.sync(store, runner: runner)?.value
+            let question = try #require(app.syncQuestion, "the refusal did not ask")
+
+            await client.script(
+                Self.sync, in: scope, .error(.failed(code: code, message: "acme/pdf: no", hint: nil, stderr: "")))
+            await suite.scriptScope(edited: ["pdf"])
+            await app.confirmSync(question, runner: runner)?.value
+            #expect(await suite.mutations() == [["install"], ["install", "--force=pdf"]])
+            #expect(app.syncQuestion == nil && runner.refusedRun == nil, "\(code): asked again")
+            #expect(runner.toast == nil && runner.banner?.isIntegrity == (code == .integrity))
+            #expect(runner.activity.first?.ending == .failed(code))
+        }
+    }
+
+    /// Exit 6 says the CLI has the guard also when its list does not read: the banner sends the user to Sync, and
+    /// the yes to Sync's question then reaches the CLI as `--force=`.
+    @Test(.timeLimit(.minutes(1))) func anUnreadRefusalStillTeachesTheFlag() async throws {
+        await scriptScope()
+        await client.script(
+            Self.sync, in: scope,
+            .error(.failed(code: .modified, message: "some skills were edited", hint: nil, stderr: "")))
+        await scriptScope(edited: ["pdf"])
+        let app = makeApp(Self.old)
+        let store = try appStore(of: app)
+        let runner = ActionRunner(queue: app.queue)
+        await app.sync(store, runner: runner)?.value
+        #expect(app.syncQuestion == nil && runner.refusedRun == nil, "a list that does not read asks nothing")
+        #expect(runner.banner?.action == ErrorCopy.modifiedUnreadAction)
+        #expect(store.capabilities.supports(.force) && app.capabilities?.supports(.force) == true)
+
+        await scriptScope(edited: ["pdf"])
+        await app.sync(store, runner: runner)?.value
+        let question = try #require(app.syncQuestion, "Sync did not ask about the edited skill")
+        #expect(question.forced == ["pdf"])
+        await client.lines(Self.sync, in: scope, ["installed pdf (acme/pdf 1.0.0)"])
+        await scriptScope()
+        await app.confirmSync(question, runner: runner)?.value
+        #expect(await mutations() == [["install"], ["install", "--force=pdf"]])
     }
 
     /// After the yes the refusal is answered at once: asking again before the new run's task has started shows
