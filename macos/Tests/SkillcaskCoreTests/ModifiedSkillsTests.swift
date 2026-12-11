@@ -122,9 +122,12 @@ import Testing
             "\"{}: modified ({}); {}\"",
             "\"{}: not installed ({}); run `skillcask install`\"",
             "message: \"not installed\".into()",
-            "\"kept {}: modified or not installed by skillcask\"",
+            "\"kept {shown}: modified or not installed by skillcask\\n  skillcask no longer manages it{force}\"",
             // `ModifiedSkills.historyUnread` reads this line by its start.
-            "the git history of skills.lock could not be read, so a version it pinned before",
+            "\"\\n  the git history of skills.lock could not be read, {why}\"",
+            "\"\\n  the git history of skills.lock could not be read in full (a partial clone?), {why}\"",
+            "\"\\n  the git history of skills.lock could not be read in full (a shallow clone), {why}; `git fetch --unshallow` \\",
+            "let why = \"so a version it pinned before cannot be told from an edit\";",
         ] {
             #expect(commands.contains(phrase), "src/commands.rs no longer prints \(phrase)")
         }
