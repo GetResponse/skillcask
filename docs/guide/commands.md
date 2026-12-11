@@ -56,10 +56,15 @@ anything and lists the folders; copy what you want to keep, then `install --forc
 `skills.lock` pins (`--force=<skill>,…` for some of them only). `add`, `update` and `remove` stop
 the same way only for an edited skill they would change themselves; any other one they leave as it
 is, with a warning that names the command to put it back, and take `--force` too. With `--force`
-the edited folder of a skill that left the lock is deleted as well; the refusal lists it. A folder
+the edited folder of a skill that left the lock is deleted as well; the refusal lists it, and
+`--force` prints a line for each edited folder it replaced or deleted. Without it that folder is
+kept with a warning: skillcask no longer manages it, and it stays as a skill of your own. A folder
 counts as edited when it is no version `skills.lock` pinned in the git history of any branch or
-the stash, so an older version left by a `git pull` or a branch switch is replaced as before,
-while outside a git repository or in a shallow clone an untouched skill can be refused once.
+the newest stash, so an older version left by a `git pull` or a branch switch is replaced, and
+one of a skill that left the lock deleted, as before, while outside a git repository or in a
+shallow or partial clone an untouched skill can be refused once (the refusal says the history is
+missing or short). A command that failed after it wrote `skills.lock` can be run again: the
+folders it did not get to are not taken for edited.
 Files named `.DS_Store`, `Thumbs.db` and `desktop.ini` are not an edit. An agent is told to ask
 you before it passes `--force`. Not covered yet: where skillcask copies instead of links (Windows
 without symlink permission), an edit made in an agent's copy is still replaced.

@@ -779,7 +779,8 @@ fn scan(dir: &Path, prefix: &str, publish_root: Option<&Path>, tidy: bool, out: 
     for entry in std::fs::read_dir(dir).ctx(dir.display())? {
         let entry = entry.ctx(dir.display())?;
         let name = entry.file_name().into_string().map_err(|n| crate::error::Error::new(IO, format!("non-UTF-8 file name {n:?}")))?;
-        let meta = entry.path().symlink_metadata().ctx(format!("{name:?}"))?;
+        let rel = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
+        let meta = entry.path().symlink_metadata().ctx(format!("{rel:?}"))?;
         let ft = meta.file_type();
         // Before the empty-directory check: a directory that holds nothing else is empty.
         if tidy && ft.is_file() && CLUTTER.contains(&name.as_str()) {
@@ -789,7 +790,6 @@ fn scan(dir: &Path, prefix: &str, publish_root: Option<&Path>, tidy: bool, out: 
         if publish_root.is_some() && name.starts_with('.') {
             continue;
         }
-        let rel = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };
         if ft.is_dir() {
             scan(&entry.path(), &rel, publish_root, tidy, out)?;
         } else if ft.is_file() {

@@ -429,3 +429,211 @@ fn outside_a_repository_the_refusal_says_the_history_is_missing() {
     let out = p.expect(&["install"], 6);
     assert!(out.contains("the git history of skills.lock could not be read"), "{out}");
 }
+
+/// A version pinned only on a branch whose lock change the merge discarded (`-s ours`, the branch
+/// deleted after) is still one the lock pinned, whatever `log.diffMerges` the user set.
+#[test]
+fn a_version_pinned_on_a_discarded_branch_is_out_of_date() {
+    for diff_merges in [None, Some("dense-combined")] {
+        let s = Server::start();
+        s.package(
+            "acme/one",
+            vec![Ver { version: "1.0.0", time: Some(ago(300)), zip: zipball(&[("SKILL.md", &skill_md("one"))]), extra: None }],
+        );
+        let p = Project::new(&s);
+        p.manifest(&s, "\"acme/one\" = \"^1.0\"\n");
+        p.ok(&["install"]);
+        commit(&p, "1.0.0");
+        let main = git(p.path(), &["branch", "--show-current"]).trim().to_string();
+        release_one_1_1(&s);
+        g(&p, &["checkout", "-q", "-b", "side"]);
+        p.ok(&["update"]);
+        commit(&p, "1.1.0");
+        g(&p, &["checkout", "-q", &main]);
+        g(&p, &["merge", "-q", "-s", "ours", "side", "-m", "merge"]);
+        g(&p, &["branch", "-q", "-D", "side"]);
+        if let Some(v) = diff_merges {
+            g(&p, &["config", "log.diffMerges", v]);
+        }
+        assert!(p.read(ONE).ends_with("v2") && p.read("skills.lock").contains("1.0.0"));
+        p.ok(&["install", "--frozen"]);
+        assert_eq!(p.read(ONE), skill_md("one"), "{diff_merges:?}");
+    }
+}
+
+#[test]
+fn in_a_shallow_clone_the_refusal_says_the_history_is_short() {
+    let s = Server::start();
+    let p = pulled_a_newer_lock(&s, true);
+    let origin = tempfile::tempdir().unwrap();
+    git(origin.path(), &["clone", "-q", "--bare", &p.path().to_string_lossy(), "o.git"]);
+    std::fs::remove_dir_all(p.path().join(".git")).unwrap();
+    git(p.path(), &["init", "-q"]);
+    git(p.path(), &["fetch", "-q", "--depth", "1", &origin.path().join("o.git").to_string_lossy(), "HEAD"]);
+    git(p.path(), &["reset", "-q", "--hard", "FETCH_HEAD"]);
+    let out = p.expect(&["install"], 6);
+    assert!(out.contains(".agents/skills/one (acme/one 1.1.0)"), "{out}");
+    assert!(out.contains("\n  the git history of skills.lock could not be read in full (a shallow clone)"), "{out}");
+}
+
+/// The folder `remove` keeps is no longer skillcask's: the warning says so and what `--force` does.
+#[test]
+fn remove_says_an_edited_folder_it_keeps_is_no_longer_managed() {
+    let s = Server::start();
+    let p = two_packages(&s);
+    p.write(ONE, "edited");
+    let out = p.ok(&["remove", "acme/one"]);
+    assert!(
+        out.contains(
+            "warning: kept .agents/skills/one: modified or not installed by skillcask\n  skillcask no longer manages it; --force=one would have deleted it"
+        ),
+        "{out}"
+    );
+    assert_eq!(p.read(ONE), "edited");
+    // It is a hand-written skill now: linked, not ignored, no name `--force` knows.
+    assert!(p.exists(".claude/skills/one") && !p.read(".gitignore").contains("/.agents/skills/one/"));
+    assert!(p.ok(&["install", "--force=one"]).contains("--force=one: no installed skill has that name"));
+}
+
+/// A pulled lock without a package: its untouched folder holds a tree the lock pinned, so it goes
+/// like any other, and a refusal for another skill does not list it.
+#[test]
+fn an_untouched_folder_that_left_the_lock_is_deleted() {
+    let s = Server::start();
+    let p = two_packages(&s);
+    commit(&p, "both");
+    let other = clone_of(&p, &s);
+    other.ok(&["remove", "acme/two"]);
+    p.write("skills.toml", &other.read("skills.toml"));
+    p.write("skills.lock", &other.read("skills.lock"));
+    commit(&p, "without two");
+    p.write(ONE, "edited");
+    let out = p.expect(&["install"], 6);
+    assert!(out.contains("1 skill(s) modified") && !out.contains("skills/two"), "{out}");
+    p.write(ONE, &skill_md("one"));
+    let out = p.ok(&["install"]);
+    assert!(!out.contains("kept") && out.contains("removed two"), "{out}");
+    assert!(!p.exists(".agents/skills/two"));
+}
+
+/// An agent's log must show every edit `--force` overwrote, also of a skill the command does not change.
+#[test]
+fn force_names_each_modified_folder_it_replaces_or_deletes() {
+    let s = Server::start();
+    let p = two_packages(&s);
+    p.write(ONE, "edited");
+    p.write(".agents/skills/two/SKILL.md", "edited too");
+    let out = p.ok(&["remove", "--force", "acme/one"]);
+    assert!(out.contains("replaced modified .agents/skills/two\n") && out.contains("deleted modified .agents/skills/one\n"), "{out}");
+    assert_eq!(p.read(".agents/skills/two/SKILL.md"), skill_md("two"));
+    assert!(!p.exists(".agents/skills/one"));
+}
+
+/// git stops at the first version of the lock a partial clone does not hold; what it printed
+/// before that is kept, and those are the versions this machine had checked out.
+#[cfg(unix)]
+#[test]
+fn a_partial_clone_keeps_the_history_it_holds() {
+    let s = Server::start();
+    s.simple("acme/one", "1.0.0", "one");
+    s.simple("acme/two", "1.0.0", "two");
+    let p = Project::new(&s);
+    p.manifest(&s, "\"acme/two\" = \"^1.0\"\n");
+    p.ok(&["install"]);
+    commit(&p, "two");
+    p.manifest(&s, "\"acme/one\" = \"^1.0\"\n\"acme/two\" = \"^1.0\"\n");
+    p.ok(&["install"]);
+    commit(&p, "one 1.0.0");
+    g(&p, &["tag", "before"]);
+    release_one_1_1(&s);
+    let other = clone_of(&p, &s);
+    other.ok(&["update"]);
+    p.write("skills.lock", &other.read("skills.lock"));
+    commit(&p, "one 1.1.0");
+    g(&p, &["tag", "now"]);
+    // A blobless clone that checked out the last two commits: the first lock's blob is missing.
+    let origin = tempfile::tempdir().unwrap();
+    git(origin.path(), &["clone", "-q", "--bare", &p.path().to_string_lossy(), "o.git"]);
+    git(&origin.path().join("o.git"), &["config", "uploadpack.allowFilter", "true"]);
+    std::fs::remove_dir_all(p.path().join(".git")).unwrap();
+    git(p.path(), &["init", "-q"]);
+    git(p.path(), &["remote", "add", "origin", &format!("file://{}", origin.path().join("o.git").display())]);
+    git(p.path(), &["fetch", "-q", "--filter=blob:none", "origin", "refs/tags/*:refs/tags/*"]);
+    git(p.path(), &["reset", "-q", "--hard", "before"]);
+    git(p.path(), &["reset", "-q", "--hard", "now"]);
+
+    p.write(ONE, "edited");
+    let out = p.expect(&["install"], 6);
+    assert!(out.contains("\n  the git history of skills.lock could not be read in full (a partial clone?)"), "{out}");
+    p.write(ONE, &skill_md("one"));
+    let out = p.ok(&["install", "--frozen"]);
+    assert!(out.contains("installed one (acme/one 1.1.0)"), "{out}");
+}
+
+const PENDING: &str = ".agents/skills/.skillcask-pending";
+
+fn tree_of(lock: &str) -> String {
+    lock.split("tree-sha256 = \"").nth(1).unwrap()[..64].to_string()
+}
+
+/// A command wrote the lock and died before the store followed. No history holds the old tree
+/// (the lock was never committed), so its note is what tells the folder from an edit.
+#[test]
+fn the_trees_of_an_unfinished_command_are_out_of_date_not_edited() {
+    let s = Server::start();
+    s.simple("acme/one", "1.0.0", "one");
+    let p = Project::new(&s);
+    p.manifest(&s, "\"acme/one\" = \"^1.0\"\n");
+    p.ok(&["install"]);
+    assert!(!p.exists(PENDING));
+    let old = tree_of(&p.read("skills.lock"));
+    release_one_1_1(&s);
+    let other = clone_of(&p, &s);
+    other.ok(&["update"]);
+    p.write("skills.lock", &other.read("skills.lock"));
+    p.write(PENDING, &format!("not a hash\n{old}\n"));
+
+    // An edit is still an edit.
+    p.write(ONE, "edited");
+    p.expect(&["install"], 6);
+    assert_eq!(p.read(ONE), "edited");
+    p.write(ONE, &skill_md("one"));
+    let out = p.ok(&["install"]);
+    assert!(out.contains("installed one (acme/one 1.1.0)"), "{out}");
+    assert!(!p.exists(PENDING), "cleared once the store follows the lock");
+}
+
+/// The whole path, where a folder can be made immovable: `update` fails after it wrote the lock,
+/// and running again installs instead of calling the untouched folder modified.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_update_that_fails_after_writing_the_lock_can_be_run_again() {
+    let s = Server::start();
+    s.simple("acme/one", "1.0.0", "one");
+    let p = Project::new(&s);
+    p.global_manifest(&s, "\"acme/one\" = \"^1.0\"\n");
+    p.global(&["install"], 0);
+    release_one_1_1(&s);
+    let dir = p.home().join(".agents/skills/one");
+    let flag = |f: &str| assert!(std::process::Command::new("chflags").arg(f).arg(&dir).status().unwrap().success());
+    flag("uchg");
+    let failed = p.run(&["--global", "update"]);
+    flag("nouchg");
+    assert_eq!(failed.status.code(), Some(5), "{}", String::from_utf8_lossy(&failed.stderr));
+    assert!(p.home().join(PENDING).exists());
+    let out = p.global(&["update"], 0);
+    assert!(out.contains("installed one (acme/one 1.1.0)") && !out.contains("modified"), "{out}");
+    assert!(!p.home().join(PENDING).exists());
+}
+
+#[test]
+fn the_warning_for_a_skill_left_in_place_names_the_global_scope() {
+    let s = Server::start();
+    s.simple("acme/one", "1.0.0", "one");
+    let p = Project::new(&s);
+    p.global_manifest(&s, "\"acme/one\" = \"^1.0\"\n");
+    p.global(&["install"], 0);
+    std::fs::write(p.home().join(ONE), "edited").unwrap();
+    let out = p.global(&["update"], 0);
+    assert!(out.contains("warning: kept ~/.agents/skills/one: modified; `skillcask --global install --force=one` replaces it"), "{out}");
+}

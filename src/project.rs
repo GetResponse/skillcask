@@ -563,17 +563,69 @@ pub fn installed_here(s: &Scope) -> Result<Option<BTreeSet<String>>> {
     Ok(Some(store_lines(&read_block_file(&path, &shown)?.block)))
 }
 
+/// What git gave of the lock's history.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum HistoryRead {
+    Full,
+    /// git failed part-way: the hashes it printed before are kept.
+    Partial,
+    /// Not installed, not a repository, or nothing printed before it failed.
+    None,
+}
+
 /// Every `tree-sha256` that skills.lock had in the git history of any ref (branches, remote
-/// branches, the stash); `None` when git cannot say: not installed, or not a repository.
-/// `-m` shows what a merge resolved by hand, `--text` what `-diff` or `binary` in .gitattributes
-/// would hide, and no external diff or textconv program of the user's configuration runs.
+/// branches, the newest stash), and whether git read all of it.
+/// `--cc` shows what a merge resolved by hand and `--full-history` the commits of a branch whose
+/// lock change the merge discarded; spelled out, so `log.diffMerges` changes nothing. `-U0` trims
+/// the context, `--text` shows what `-diff` or `binary` in .gitattributes would hide, and no
+/// external diff or textconv program of the user's configuration runs.
 /// In a partial clone git would fetch the lock's old blobs on demand; it must not reach the
-/// network or ask for a password here, so it fails instead (git 2.44 and newer; older ones ignore
-/// the variable and fetch).
-pub fn lock_history_hashes(s: &Scope) -> Option<BTreeSet<String>> {
-    let args = ["log", "--all", "-m", "-p", "--text", "--no-ext-diff", "--no-textconv", "--format=", "--", crate::lock::FILE];
-    let o = git(s).args(args).env("GIT_NO_LAZY_FETCH", "1").env("GIT_TERMINAL_PROMPT", "0").output().ok().filter(|o| o.status.success())?;
-    Some(parse_lock_hashes(&String::from_utf8_lossy(&o.stdout)))
+/// network or ask for a password here, so it stops at the first version it does not have (git
+/// 2.44 and newer; older ones ignore the variable and fetch). What it printed until then stays:
+/// each hash is one the lock pinned, and the versions checked out on this machine come first.
+pub fn lock_history_hashes(s: &Scope) -> (BTreeSet<String>, HistoryRead) {
+    let args =
+        ["log", "--all", "--cc", "--full-history", "-U0", "--text", "--no-ext-diff", "--no-textconv", "--format=", "--", crate::lock::FILE];
+    let Ok(o) = git(s).args(args).env("GIT_NO_LAZY_FETCH", "1").env("GIT_TERMINAL_PROMPT", "0").output() else {
+        return (BTreeSet::new(), HistoryRead::None);
+    };
+    let hashes = parse_lock_hashes(&String::from_utf8_lossy(&o.stdout));
+    let read = match (o.status.success(), hashes.is_empty()) {
+        (true, _) => HistoryRead::Full,
+        (false, false) => HistoryRead::Partial,
+        (false, true) => HistoryRead::None,
+    };
+    (hashes, read)
+}
+
+/// Whether the repository is a shallow clone, whose history of the lock is cut short.
+pub fn shallow(s: &Scope) -> bool {
+    let o = git(s).args(["rev-parse", "--is-shallow-repository"]).env("GIT_NO_LAZY_FETCH", "1").env("GIT_TERMINAL_PROMPT", "0").output();
+    o.is_ok_and(|o| o.status.success() && o.stdout.trim_ascii() == b"true")
+}
+
+const PENDING: &str = ".skillcask-pending";
+
+/// Trees the lock pinned before a command that wrote it and did not finish installing (D76).
+/// Machine-local and ignored like the record; a line that is not a hash is skipped.
+pub fn pending_trees(s: &Scope) -> BTreeSet<String> {
+    let text = std::fs::read_to_string(s.root.join(STORE).join(PENDING)).unwrap_or_default();
+    text.lines().filter(|l| l.len() == 64 && l.bytes().all(|b| b.is_ascii_hexdigit())).map(String::from).collect()
+}
+
+/// Empty `trees`, or no store to hold folders of them: the file is removed.
+pub fn write_pending_trees(s: &Scope, trees: &BTreeSet<String>) -> Result<()> {
+    let path = s.root.join(STORE).join(PENDING);
+    let shown = s.show(&format!("{STORE}/{PENDING}"));
+    if trees.is_empty() || !s.root.join(STORE).is_dir() {
+        if path.symlink_metadata().is_ok() {
+            std::fs::remove_file(path).ctx(shown)?;
+        }
+        return Ok(());
+    }
+    no_symlink(s, &format!("{STORE}/{PENDING}"))?;
+    let text: String = trees.iter().map(|l| format!("{l}\n")).collect();
+    write_atomic_io(&path, text.as_bytes()).ctx(shown)
 }
 
 fn parse_lock_hashes(log: &str) -> BTreeSet<String> {

@@ -40,9 +40,9 @@ pub struct Ctx {
     pub restore: bool,
     /// One per run: it holds the HTTP client and what the registries answered.
     registry: OnceCell<Registry>,
-    /// Every `tree-sha256` skills.lock had in git, read once and only when a store dir differs;
-    /// `None` inside when git could not say.
-    history: OnceCell<Option<BTreeSet<String>>>,
+    /// Every `tree-sha256` skills.lock had in git or before an unfinished command, read once and
+    /// only when a store dir differs; and how much of the history git could read.
+    history: OnceCell<(BTreeSet<String>, project::HistoryRead)>,
     /// `--force` names were checked: `preflight` runs twice.
     force_checked: std::cell::Cell<bool>,
 }
@@ -104,11 +104,27 @@ impl Ctx {
         self.force.as_ref().is_some_and(|names| names.is_empty() || names.iter().any(|n| n == skill))
     }
 
-    /// The global lock is not in git and changes only through commands on this machine.
+    /// The global lock is not in git and changes only through commands on this machine. In both
+    /// scopes the trees of a command that wrote the lock and did not finish installing count too.
     fn history(&self) -> &BTreeSet<String> {
-        static NONE: BTreeSet<String> = BTreeSet::new();
-        let read = || if self.s.global { Some(BTreeSet::new()) } else { project::lock_history_hashes(&self.s) };
-        self.history.get_or_init(read).as_ref().unwrap_or(&NONE)
+        let read = || {
+            let (mut hashes, read) =
+                if self.s.global { (BTreeSet::new(), project::HistoryRead::Full) } else { project::lock_history_hashes(&self.s) };
+            hashes.extend(project::pending_trees(&self.s));
+            (hashes, read)
+        };
+        &self.history.get_or_init(read).0
+    }
+
+    /// Writes skills.lock, first noting the trees it pinned until now (D76): the store follows only
+    /// after this, and when the command dies in between (a failed move, a kill), the next one must
+    /// still take those folders for out of date, not for edited. `materialize` clears the note.
+    fn save_lock(&self, lock: &Lock, old: &Lock) -> Result<()> {
+        let new: BTreeSet<&str> = lock.skills().map(|(_, sk)| sk.tree_sha256.as_str()).collect();
+        let mut trees = project::pending_trees(&self.s);
+        trees.extend(old.skills().map(|(_, sk)| &sk.tree_sha256).filter(|h| !new.contains(h.as_str())).cloned());
+        project::write_pending_trees(&self.s, &trees)?;
+        lock.save(&self.s.config)
     }
 
     fn registry(&self) -> Result<&Registry> {
@@ -482,7 +498,7 @@ impl Ctx {
         let old_managed = project::block_managed(s)?;
         let locked = locked_names(lock)?;
         let locals = project::local_names(s, &m.local)?;
-        let kept = self.kept(lock, old, &old_managed);
+        let kept = self.kept(&self.unknown(lock, old, &old_managed));
         let hand = hand_written(s, lock, &old_managed.difference(&kept).cloned().collect(), &locals)?;
         for (at, source, n) in link_plan(m, &locked, &hand, &locals) {
             let removed = old_managed.contains(&n) && !kept.contains(&n) && !locked.contains_key(&n);
@@ -504,8 +520,19 @@ impl Ctx {
             "copy what you want to keep, then run again with --force (--force=<skill>,… for some) to replace them with what skills.lock pins"
                 .to_string()
         };
-        if !s.global && matches!(self.history.get(), Some(None)) {
-            hint += "\n  the git history of skills.lock could not be read, so a version it pinned before cannot be told from an edit";
+        let why = "so a version it pinned before cannot be told from an edit";
+        match self.history.get().map(|h| h.1).filter(|_| !s.global) {
+            Some(project::HistoryRead::None) => hint += &format!("\n  the git history of skills.lock could not be read, {why}"),
+            Some(project::HistoryRead::Partial) => {
+                hint += &format!("\n  the git history of skills.lock could not be read in full (a partial clone?), {why}")
+            }
+            Some(project::HistoryRead::Full) if project::shallow(s) => {
+                hint += &format!(
+                    "\n  the git history of skills.lock could not be read in full (a shallow clone), {why}; `git fetch --unshallow` \
+                     fetches the rest"
+                )
+            }
+            _ => {}
         }
         Err(Error::new(
             MODIFIED,
@@ -594,20 +621,29 @@ impl Ctx {
             .collect())
     }
 
-    /// Managed names no longer locked whose store dir is not what the old lock installed: modified,
-    /// or never installed by skillcask (the block is committed and shared). They are not deleted,
-    /// unless `--force` names one that skillcask installed on this machine (D76).
-    fn kept(&self, lock: &Lock, old: &Lock, old_managed: &BTreeSet<String>) -> BTreeSet<String> {
+    /// Managed names no longer locked whose store dir is neither what the old lock installed nor a
+    /// tree skills.lock held before (`history`, read only then): modified, or never installed by
+    /// skillcask (the block is committed and shared).
+    fn unknown(&self, lock: &Lock, old: &Lock, old_managed: &BTreeSet<String>) -> BTreeSet<String> {
         let s = &self.s;
-        let here = self.force.as_ref().and_then(|_| project::installed_here(s).ok().flatten()).unwrap_or_default();
+        let pinned = |disk: &StoreDir| disk.is(&self.history().iter().map(String::as_str).collect::<Vec<_>>());
         old_managed
             .iter()
             .filter(|n| locked_skill(lock, n).is_none())
             .filter(|n| project::store_dir(s, n).symlink_metadata().is_ok_and(|m| !m.file_type().is_symlink()))
-            .filter(|n| !(self.forced(n) && here.contains(*n)))
-            .filter(|n| locked_skill(old, n).is_none_or(|(_, sk)| !StoreDir::read(s, n).is(&[&sk.tree_sha256])))
+            .filter(|n| {
+                let disk = StoreDir::read(s, n);
+                !locked_skill(old, n).is_some_and(|(_, sk)| disk.is(&[&sk.tree_sha256])) && !pinned(&disk)
+            })
             .cloned()
             .collect()
+    }
+
+    /// Of `unknown`, the dirs not deleted: all but those `--force` names that skillcask installed on
+    /// this machine (D76).
+    fn kept(&self, unknown: &BTreeSet<String>) -> BTreeSet<String> {
+        let here = self.force.as_ref().and_then(|_| project::installed_here(&self.s).ok().flatten()).unwrap_or_default();
+        unknown.iter().filter(|n| !(self.forced(n) && here.contains(*n))).cloned().collect()
     }
 
     /// D76: a modified skill whose lock entry this command does not change stays as it is; only
@@ -616,14 +652,17 @@ impl Ctx {
         !self.restore && locked_skill(old, &sk.name).is_some_and(|(op, os)| op.version == p.version && os.tree_sha256 == sk.tree_sha256)
     }
 
-    /// Modified skills this command leaves in place.
-    fn left(&self, m: &Manifest, lock: &Lock, old: &Lock) -> Result<BTreeSet<String>> {
-        let states = self.stores(m, lock.skills(), lock, old)?;
-        Ok(states
-            .into_iter()
-            .filter(|(p, sk, state)| matches!(state, Store::Modified) && !self.forced(&sk.name) && self.leaves(p, sk, old))
-            .map(|(_, sk, _)| sk.name.clone())
-            .collect())
+    /// Modified skills this command leaves in place, and those `--force` replaces.
+    fn left(&self, m: &Manifest, lock: &Lock, old: &Lock) -> Result<(BTreeSet<String>, BTreeSet<String>)> {
+        let (mut left, mut replaced) = (BTreeSet::new(), BTreeSet::new());
+        for (p, sk, state) in self.stores(m, lock.skills(), lock, old)? {
+            match state {
+                Store::Modified if self.forced(&sk.name) => replaced.insert(sk.name.clone()),
+                Store::Modified if self.leaves(p, sk, old) => left.insert(sk.name.clone()),
+                _ => false,
+            };
+        }
+        Ok((left, replaced))
     }
 
     /// Names a rename must avoid: locked, project, in the store, or present in any target.
@@ -733,9 +772,10 @@ impl Ctx {
         for n in project::stale_local_links(s, &m.local, &locals)? {
             project::unlink(s, STORE, &n)?;
         }
-        let kept = self.kept(lock, old, &old_managed);
+        let unknown = self.unknown(lock, old, &old_managed);
+        let kept = self.kept(&unknown);
         let hand = hand_written(s, lock, &old_managed.difference(&kept).cloned().collect(), &locals)?;
-        let left = self.left(m, lock, old)?;
+        let (left, replaced) = self.left(m, lock, old)?;
         for n in &left {
             let run = format!("`skillcask {}install --force={n}`", if s.global { "--global " } else { "" });
             let how = if ui::agent() { format!("ask the user before {run} replaces it") } else { format!("{run} replaces it") };
@@ -815,24 +855,35 @@ impl Ctx {
                     std::fs::write(project::store_dir(s, &sk.name).join(skill::SKILL_MD), md).ctx(shown)?;
                 }
                 set_modes(&mut modes, &sk.name, &files);
+                // D76: an agent's log shows each edit `--force` overwrote.
+                if replaced.contains(&sk.name) {
+                    crate::ui::done("replaced", format!("modified {}", s.show(&format!("{STORE}/{}", sk.name))));
+                }
                 crate::ui::done("installed", format!("{} ({} {})", sk.name, p.name, p.version));
             }
         }
 
+        let here = if kept.is_empty() { BTreeSet::new() } else { project::installed_here(s)?.unwrap_or_default() };
         for n in old_managed.iter().filter(|n| !locked.contains_key(*n)) {
             for t in &m.targets {
                 project::unlink(s, t, n)?;
             }
             set_modes(&mut modes, n, &[]);
+            let shown = s.show(&format!("{STORE}/{n}"));
             if kept.contains(n) {
-                crate::ui::warn(format!("kept {}: modified or not installed by skillcask", s.show(&format!("{STORE}/{n}"))));
+                // Its name leaves the block and the record: from now on the folder is the user's.
+                let force = if here.contains(n) { format!("; --force={n} would have deleted it") } else { String::new() };
+                crate::ui::warn(format!("kept {shown}: modified or not installed by skillcask\n  skillcask no longer manages it{force}"));
                 continue;
             }
             let dir = project::store_dir(s, n);
             if dir.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
-                std::fs::remove_file(&dir).ctx(s.show(&format!("{STORE}/{n}")))?;
+                std::fs::remove_file(&dir).ctx(&shown)?;
             } else if dir.is_dir() {
-                std::fs::remove_dir_all(dir).ctx(s.show(&format!("{STORE}/{n}")))?;
+                std::fs::remove_dir_all(dir).ctx(&shown)?;
+            }
+            if unknown.contains(n) {
+                crate::ui::done("deleted", format!("modified {shown}"));
             }
             crate::ui::done("removed", n);
         }
@@ -864,6 +915,8 @@ impl Ctx {
         project::write_block(s, &project::block_lines(&managed, &m.targets, &copies))?;
         // Every locked skill is skillcask's: placed now, found intact and adopted, or left modified.
         project::write_installed_here(s, &managed)?;
+        // The store has followed the lock: nothing is left from before it was written.
+        project::write_pending_trees(s, &BTreeSet::new())?;
 
         let tracked = project::git_tracked(s, &managed_paths(&managed, &m.targets));
         if !tracked.is_empty() {
@@ -1947,7 +2000,7 @@ fn finish_add(ctx: &Ctx, m: &Manifest, plans: &[Planned]) -> Result<()> {
     for req in &reqs {
         manifest::write_skill(&ctx.s.config, ctx.s.global, req)?;
     }
-    lock.save(&ctx.s.config)?;
+    ctx.save_lock(&lock, &old)?;
     for (req, p) in reqs.iter().zip(plans) {
         crate::ui::done("added", format!("{} = {:?} ({})", req.name, req.constraint, p.c.version));
     }
@@ -2023,7 +2076,7 @@ pub fn remove(ctx: &Ctx, names: &[String]) -> Result<()> {
     }
     ctx.preflight(&view, &lock, &old)?;
     manifest::remove_skills(&ctx.s.config, ctx.s.global, names)?;
-    lock.save(&ctx.s.config)?;
+    ctx.save_lock(&lock, &old)?;
     ctx.materialize(&Manifest::load(&ctx.s.config, ctx.s.global)?, &lock, &old, prepared)
 }
 
@@ -2152,7 +2205,7 @@ fn settle_and_save(
     for r in &changed {
         manifest::write_skill(&ctx.s.config, ctx.s.global, r)?;
     }
-    lock.save(&ctx.s.config)?;
+    ctx.save_lock(lock, old)?;
     if changed.is_empty() { Ok(m) } else { Manifest::load(&ctx.s.config, ctx.s.global) }
 }
 
