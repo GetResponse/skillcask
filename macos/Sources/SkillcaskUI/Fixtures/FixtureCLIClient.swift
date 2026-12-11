@@ -55,6 +55,9 @@ public struct FixtureCLIClient: CLIClient {
         switch invocation.command {
         case .version:
             return answer(invocation, text: "skillcask 0.9.4 (fixture)\n")
+        case .installHelp:
+            // As 0.9.4 answers: no `--force`.
+            return answer(invocation, text: "Install exactly what skills.lock pins\n")
         case .status:
             return answer(invocation, fixture: "status.\(board)", exit: board == "api" ? 1 : 0)
         case .audit:

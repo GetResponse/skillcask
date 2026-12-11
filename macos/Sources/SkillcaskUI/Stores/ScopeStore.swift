@@ -25,8 +25,9 @@ import SkillcaskDomain
     public let scope: Scope
     /// The CLI seam this store (and `ActionRunner`, for this scope) talks through.
     public let client: any CLIClient
-    /// What the located CLI can do; every `Invocation` of this scope carries it.
-    public let capabilities: Capabilities
+    /// What the located CLI can do; every `Invocation` of this scope carries it. It grows only by what the binary
+    /// itself gave away (`learnForce()`).
+    public private(set) var capabilities: Capabilities
     private let textReader: TextReader
     /// Settings read on open (`checkUpdatesOnOpen`); nil in tests that need none.
     private let settings: SettingsStore?
@@ -247,6 +248,18 @@ import SkillcaskDomain
     public func refresh() async {
         await refresh(keeping: nil, recording: .refresh)
     }
+
+    /// The CLI refused a run of this scope over skills edited in place (exit 6, D76), which only a CLI with
+    /// `--force` does: the fallback for a probe of the binary that did not answer (`AppStore.probe`). The app
+    /// is told (`onLearnedForce`) and hands it to every scope's store, since it is true of the binary.
+    func learnForce() {
+        guard !capabilities.supports(.force) else { return }
+        capabilities = capabilities.adding(.force)
+        onLearnedForce?()
+    }
+
+    /// Set by `AppStore`: `learnForce()` learned something.
+    @ObservationIgnored var onLearnedForce: (@MainActor () -> Void)?
 
     /// The read a run that may replace edited files waits for before it decides whether to ask (Q15): the offline
     /// trio, now, whatever the snapshot's age. `freshness` only says when the snapshot was read, not that nothing

@@ -20,6 +20,9 @@ import Foundation
 public struct GuardedClient: CLIClient {
     /// How long a read that stays on disk may take.
     public static let readTimeout: Duration = .seconds(120)
+    /// How long `install --help` may take: the question whether the CLI has `--force` (D76), asked while the app
+    /// starts. No answer in that time means no flag.
+    public static let probeTimeout: Duration = .seconds(10)
     /// How long a read that talks to registries may take (`Invocation.needsNetwork`).
     public static let networkReadTimeout: Duration = .seconds(15 * 60)
 
@@ -46,6 +49,10 @@ public struct GuardedClient: CLIClient {
         // `self-check` makes one request for one small file: D35 gives it the 2 minutes of a read on disk.
         if invocation.command == .selfCheck {
             return readTimeout
+        }
+        // The help of a command is printed at once; the app's start waits for it (`AppStore.probe`).
+        if invocation.command == .installHelp {
+            return min(readTimeout, Self.probeTimeout)
         }
         return invocation.needsNetwork ? networkReadTimeout : readTimeout
     }

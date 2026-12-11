@@ -124,6 +124,24 @@ public enum ErrorCopy {
             return "after \(ActivityCopy.clock(Date(timeIntervalSinceReferenceDate: minute), timeZone: timeZone))"
         }
     }
+    /// Invented (no board shows it): the CLI refused to replace skills edited in place (exit 6, spec D76), in
+    /// place of its list: `pdf was edited after it was installed, so nothing was changed.`, `pdf and review were
+    /// edited after they were installed, so nothing was changed.`
+    public static func modifiedTitle(_ skills: [String]) -> String {
+        skills.count == 1
+            ? "\(skills[0]) was edited after it was installed, so nothing was changed."
+            : "\(OutcomeCopy.list(skills)) were edited after they were installed, so nothing was changed."
+    }
+    /// Invented, with `modifiedTitle`: the next run asks whether to replace them.
+    public static let modifiedAction = "Copy what you want to keep, then try again."
+    /// Invented: the action of an exit 6 whose list the app could not read, in place of the CLI's `--force` hint.
+    /// Sync asks about every skill the app sees as changed on disk and replaces the ones its question lists.
+    public static let modifiedUnreadAction =
+        "Details lists the skills. Copy what you want to keep, then Sync: it asks before it replaces them."
+    /// Invented: the same after a run that is no Sync (Update, Add, Remove), where "then Sync" alone would leave
+    /// out the run the user asked for.
+    public static let modifiedUnreadOtherAction =
+        "Details lists the skills. Copy what you want to keep, then Sync, which asks before it replaces them, and try this again."
     public static let cancelled = "Cancelled."
     /// S13, CLI missing (Onboarding board, short form).
     public static let binaryMissingTitle = "Skillcask needs its command-line tool."
@@ -203,6 +221,10 @@ public enum ErrorCopy {
     /// The hints whose wording carries a name (a block file, the manifest and lock of a merge conflict), reworded
     /// by pattern so the names stay and the command does not: `src/commands.rs` doctor, `src/lock.rs` parse.
     static func rewordedByPattern(_ hint: String) -> String? {
+        // `status` with a modified skill among its problems (`src/commands.rs` `status_hint`): Sync asks about it.
+        if hint.hasPrefix("run skillcask install; ") {
+            return rewordedHints["run skillcask install"]
+        }
         if let match = hint.wholeMatch(of: #/skillcask --global doctor --fix repairs links and (?<file>.+)/#) {
             return "Repair fixes the links and \(match.file)."
         }
@@ -320,6 +342,15 @@ public enum ErrorCopy {
             return UserMessage(
                 title: title, action: hintAction, details: transcript, severity: policy ? .warning : .error,
                 monoFragment: policy ? policyMonoFragment(message) : nil)
+        case .modified:
+            // Shown only where the question about these skills cannot be asked (a batch item, another sheet up).
+            // Not worded as the app reads it: the CLI's sentence, without its hint to type a flag.
+            guard let skills = ModifiedSkills(message: message) else {
+                return UserMessage(title: title, action: modifiedUnreadAction, details: transcript, severity: .warning)
+            }
+            return UserMessage(
+                title: modifiedTitle(skills.replaced), action: modifiedAction, details: transcript,
+                severity: .warning)
         case .file, .other:
             return UserMessage(title: title, action: hintAction, details: transcript)
         }

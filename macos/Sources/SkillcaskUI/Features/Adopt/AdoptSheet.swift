@@ -113,6 +113,7 @@ struct AdoptSheet: View {
         .frame(width: Size.adoptSheet.width, height: Size.adoptSheet.height)
         .background(Color.surfaceWindow)
         .interactiveDismissDisabled(!run.canClose)
+        .modifier(RefusedRunQuestion(run: run))
     }
 
     // MARK: - Derived

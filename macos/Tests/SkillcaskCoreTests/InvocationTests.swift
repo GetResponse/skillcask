@@ -14,6 +14,53 @@ import Testing
         try Invocation(command, in: scope ?? project, capabilities: capabilities ?? caps).argv
     }
 
+    // MARK: - --force (D76)
+
+    func forced(
+        _ command: Invocation.Command, _ force: [String], in scope: Scope? = nil, capabilities: Capabilities? = nil
+    ) throws -> Invocation {
+        try Invocation(command, in: scope ?? project, capabilities: capabilities ?? all, force: force)
+    }
+
+    /// The names go as one `--force=a,b` argument right after the verb, before `--`; never the bare flag.
+    @Test(arguments: [
+        (Invocation.Command.install(frozen: false), ["install", "--force=pdf,review-pr"]),
+        (.install(frozen: true), ["install", "--force=pdf,review-pr", "--frozen"]),
+        (.update(packages: ["acme/one"]), ["update", "--force=pdf,review-pr", "--", "acme/one"]),
+        (.remove(packages: ["acme/one"]), ["remove", "--force=pdf,review-pr", "--", "acme/one"]),
+        (
+            .add(spec: "github:o/r", repository: nil, adopt: true, rename: [:], skills: []),
+            ["add", "--force=pdf,review-pr", "--adopt", "--", "github:o/r"]
+        ),
+        (.addMany(specs: ["a/b", "c/d"], repository: nil), ["add", "--force=pdf,review-pr", "--", "a/b", "c/d"]),
+    ])
+    func forceNamesItsSkills(command: Invocation.Command, expected: [String]) throws {
+        let invocation = try forced(command, ["pdf", "review-pr"])
+        #expect(invocation.argv == expected)
+        #expect(try forced(command, ["pdf", "review-pr"], in: .personal).argv == ["-g"] + expected)
+        #expect(invocation.displayCommand == "skillcask " + expected.joined(separator: " "))
+        let plain = try forced(command, [])
+        #expect(!plain.argv.contains { $0.hasPrefix("--force") }, "no names, no flag")
+        #expect(plain.command == invocation.command, "the flag is not part of the command")
+    }
+
+    /// A CLI without the flag is never sent it, and nothing but skill names goes into it: an empty name would
+    /// read as the bare flag's "every skill", a comma as two names.
+    @Test func forceIsRefusedWhereItCannotGo() {
+        let install = Invocation.Command.install(frozen: false)
+        #expect(throws: CLIError.unsupported(feature: "--force")) {
+            try forced(install, ["pdf"], capabilities: Capabilities(version: Version(0, 15, 0)))
+        }
+        for names in [[""], ["pdf", ""], ["a,b"], ["a b"], ["a\nb"]] {
+            #expect(throws: CLIError.invalidInvocation("--force needs skill names")) { try forced(install, names) }
+        }
+        for command in [Invocation.Command.status, .doctor(fix: true), .initialize, .diff(package: nil)] {
+            #expect(throws: CLIError.invalidInvocation("--force applies to install, update, add and remove")) {
+                try forced(command, ["pdf"])
+            }
+        }
+    }
+
     @Test(arguments: [
         (Invocation.Command.version, ["--version"]),
         (.status, ["status", "--json"]),
@@ -170,6 +217,22 @@ import Testing
         #expect(try Invocation(.outdated, in: project, capabilities: caps).needsNetwork)
     }
 
+    /// The question to the binary whether it has `--force` (D76): the help of `install`, which runs nothing of the
+    /// command, needs no project, no network and no scope flag, and is never sent `--force` itself.
+    @Test func theForceProbeIsTheHelpOfInstall() throws {
+        let minimum = Capabilities(version: Capabilities.minimum)
+        let probe = try Invocation(.installHelp, in: .personal, capabilities: minimum)
+        #expect(probe.argv == ["install", "--help"])
+        #expect(probe.isReadOnly && !probe.isMutation && !probe.needsNetwork)
+        #expect(
+            GuardedClient(ProcessRunner(executable: URL(fileURLWithPath: "/usr/bin/true"))).limit(for: probe)
+                == .seconds(10))
+        #expect(try Invocation(.installHelp, in: project, capabilities: minimum).argv == ["install", "--help"])
+        #expect(throws: CLIError.self) {
+            try Invocation(.installHelp, in: project, capabilities: minimum.adding(.force), force: ["a"])
+        }
+    }
+
     /// The reads that run under `GuardedClient.readTimeout`: no mutation, and not `search --remember`, which
     /// writes config.toml.
     @Test func readOnlyCommandsAreTheOnesWithATimeout() throws {
@@ -177,7 +240,7 @@ import Testing
             .status, .audit, .outdated, .doctor(fix: false), .info(.skill("a")), .info(.package("a/b")),
             .search(query: "q", skillsSh: nil, remember: false), .diff(package: nil),
             .diffTo(package: "a/b", version: "1.0"), .projects(roots: [URL(fileURLWithPath: "/tmp")]),
-            .config(key: "search.skills-sh"), .configList, .selfCheck,
+            .config(key: "search.skills-sh"), .configList, .selfCheck, .installHelp,
         ]
         for command in reads {
             #expect(try Invocation(command, in: project, capabilities: all).isReadOnly, "\(command)")

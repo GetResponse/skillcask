@@ -16,6 +16,12 @@ public struct Capabilities: Hashable, Sendable {
         /// run `skillcask-<name>` from `PATH` (`src/main.rs` `plugin`), so asking them would start whatever
         /// `skillcask-self-check` lies there. `SelfCheckGate` also lets the bundled CLI through.
         case selfCheck
+        /// `--force=<skill>,…` on `install`, `update`, `add` and `remove` (D76): the CLI refuses to replace a skill
+        /// edited in place (exit 6, `ExitCode.modified`) unless the flag names it. An older CLI replaces such a
+        /// skill unasked and takes the flag for an error, so it is never sent there (`Invocation.force`). No
+        /// version turns it on (`shipped`): the binary is asked (`CLIClient.knowsForce(via:)`, once when it is
+        /// located), since a build between two releases reports the version of the release before it.
+        case force
     }
 
     /// The oldest CLI the app drives: 0.9.4 has every `--json` document the app reads (D32, D40–D42), `status
@@ -46,6 +52,12 @@ public struct Capabilities: Hashable, Sendable {
 
     public func supports(_ feature: Feature) -> Bool {
         features.contains(feature)
+    }
+
+    /// The same CLI, known to have `feature` as well: for a feature the binary itself answered for (its help lists
+    /// `--force`, or it exited 6), whatever its version says.
+    public func adding(_ feature: Feature) -> Capabilities {
+        Capabilities(version: version, features: features.union([feature]))
     }
 
     public var isTooOld: Bool {

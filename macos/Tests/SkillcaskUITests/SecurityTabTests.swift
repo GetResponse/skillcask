@@ -127,7 +127,7 @@ import Testing
     static func edited() throws -> AuditDocument.Finding {
         try finding(
             "modified", ".agents/skills/jira-syntax", nil,
-            "modified after skillcask installed it; run `skillcask install` to restore")
+            "modified after skillcask installed it; `skillcask install --force=jira-syntax` replaces it")
     }
 
     static func missing() throws -> AuditDocument.Finding {

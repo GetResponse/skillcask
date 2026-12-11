@@ -115,6 +115,7 @@ struct AddSkillSheet: View {
         )
         .background(Color.surfaceWindow)
         .interactiveDismissDisabled(isRunning)
+        .modifier(RefusedRunQuestion(run: visit.run, onConfirm: { visit.confirmRefused($0) }))
         .task { search.begin() }
         .onDisappear { visit.disappeared(runner: runner) }
         .onChange(of: visit.run.isRunning) { _, isRunning in

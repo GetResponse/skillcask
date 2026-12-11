@@ -82,7 +82,8 @@ import Testing
         #expect(app.cli == .ready(Capabilities(version: Version(0, 9, 4))))
         #expect(!app.isOnboarding)
         #expect(app.selectedScope == .personal)
-        #expect(await client.commands == [.version, .version])
+        // A binary that passes the gate is also asked whether it has `--force` (D76), once.
+        #expect(await client.commands == [.version, .version, .installHelp])
     }
 
     @Test func tryAgainThatStillFailsKeepsTheSheet() async {
@@ -111,7 +112,7 @@ import Testing
         await first.value
         #expect(!app.isRedetecting)
         #expect(app.isReady)
-        #expect(await client.commands == [.version, .version])
+        #expect(await client.commands == [.version, .version, .installHelp])
     }
 
     // MARK: - Locate…

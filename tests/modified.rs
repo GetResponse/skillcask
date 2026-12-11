@@ -74,6 +74,34 @@ fn install_refuses_an_edited_skill_until_forced() {
     p.ok(&["status"]);
 }
 
+/// `install` refuses an edited skill, so what `status`, `doctor` and `audit` say about one names `--force`.
+#[test]
+fn status_doctor_and_audit_name_force_for_a_modified_skill() {
+    let s = Server::start();
+    let mut p = two_packages(&s);
+    p.write(ONE, "edited");
+    let run = "`skillcask install --force=one` replaces it";
+    let status = "hint: run skillcask install; a skill edited in place is replaced only with --force=<skill>";
+    assert!(p.expect(&["status"], 1).contains(status));
+    assert!(p.expect(&["status", "--json"], 1).contains(status));
+    let out = p.expect(&["doctor"], 1);
+    assert!(out.contains(&format!(".agents/skills/one: modified (acme/one); {run}")), "{out}");
+    let out = p.expect(&["audit", "--json"], 1);
+    assert!(out.contains(&format!("\"message\":\"modified after skillcask installed it; {run}\"")), "{out}");
+
+    p.env.push(("SKILLCASK_AGENT".into(), "1".into()));
+    let ask = "ask the user before `skillcask install --force=one` replaces it";
+    assert!(p.expect(&["doctor"], 1).contains(&format!(".agents/skills/one: modified (acme/one); {ask}")));
+    assert!(p.expect(&["status"], 1).contains("hint: run skillcask install; ask the user before adding --force=<skill>"));
+    p.env.pop();
+
+    // A skill that is only missing keeps the plain hint: `install` puts it back.
+    p.ok(&["install", "--force=one"]);
+    std::fs::remove_dir_all(p.path().join(".agents/skills/one")).unwrap();
+    let out = p.expect(&["status"], 1);
+    assert!(out.contains("hint: run skillcask install\n") || out.ends_with("hint: run skillcask install"), "{out}");
+}
+
 #[test]
 fn a_skill_the_lock_pinned_before_is_out_of_date_not_edited() {
     let s = Server::start();
@@ -116,6 +144,27 @@ fn update_replaces_a_version_from_the_history() {
     );
     p.ok(&["update"]);
     assert!(p.read(ONE).ends_with("v3"));
+}
+
+/// `install --force=one` refuses while `two` is edited as well, so each line's command names both, and
+/// that command is the one that works.
+#[test]
+fn the_hint_names_every_modified_skill() {
+    let s = Server::start();
+    let p = two_packages(&s);
+    p.write(ONE, "edited");
+    p.write(".agents/skills/two/SKILL.md", "edited");
+    let run = "`skillcask install --force=one,two` replaces it and 1 other modified skill";
+    let out = p.expect(&["doctor"], 1);
+    assert!(out.contains(&format!(".agents/skills/one: modified (acme/one); {run}")), "{out}");
+    assert!(out.contains(&format!(".agents/skills/two: modified (acme/two); {run}")), "{out}");
+    let out = p.expect(&["audit", "--json"], 1);
+    assert_eq!(out.matches(&format!("\"message\":\"modified after skillcask installed it; {run}\"")).count(), 2, "{out}");
+
+    p.expect(&["install", "--force=one"], 6);
+    p.ok(&["install", "--force=one,two"]);
+    assert_eq!(p.read(ONE), skill_md("one"));
+    p.ok(&["doctor"]);
 }
 
 #[test]
@@ -232,6 +281,8 @@ fn the_global_scope_has_no_history() {
     let out = p.global(&["install"], 6);
     assert!(out.contains("~/.agents/skills/one (acme/one 1.0.0)"), "{out}");
     assert_eq!(std::fs::read_to_string(&skill).unwrap(), "edited");
+    let out = p.global(&["doctor"], 1);
+    assert!(out.contains("~/.agents/skills/one: modified (acme/one); `skillcask --global install --force=one` replaces it"), "{out}");
     p.global(&["install", "--force"], 0);
     assert_eq!(std::fs::read_to_string(&skill).unwrap(), skill_md("one"));
 }

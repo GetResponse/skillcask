@@ -305,6 +305,19 @@ public enum ReviewUpdateCopy {
         return [names.joined(separator: "\n"), overwriteNote].joined(separator: "\n\n")
     }
 
+    /// The question's message with a CLI that leaves the edited skills of packages it does not update (D76): the
+    /// edited skills of the updated packages, then the warning. Invented.
+    public static func overwriteOwnMessage(_ restores: [LockRestore]) -> String {
+        [DetailCopy.restoreLines(restores).joined(separator: "\n"), overwriteOwnNote].joined(separator: "\n\n")
+    }
+
+    /// Its warning. The yes names these skills to the CLI (`--force=`), which replaces one the new version still
+    /// has and deletes one it no longer has (`src/commands.rs` `kept`); the app cannot tell which before the
+    /// run, so the warning covers both. Invented.
+    public static let overwriteOwnNote =
+        "Update replaces the edited files with the version skills.lock pins, and removes a skill the new version "
+        + "no longer has. Your changes are not kept; copy them first if you need them."
+
     /// The question's confirming button: the sheet button's own word.
     public static let overwriteConfirm = ReviewUpdateCopy.update
 

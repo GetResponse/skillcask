@@ -398,6 +398,44 @@ them by number; the numbers have gaps.
   or the onboarding sheet came up during the read runs nothing and says so in a toast; and a
   scope whose store went away during the read is dropped without a word, nothing of it being on
   screen.
+- With a CLI that has the guard of spec D76 (`Capabilities.Feature.force`: it refuses to replace
+  a skill edited in place, exit 6, unless `--force` names it), the points left open above close.
+  Whether the CLI has it is asked of the binary, not read from its version (a build between two
+  releases reports the release before it): once per located binary the app runs `install --help`,
+  which runs nothing of the command, and looks for the flag; the answer holds for every scope. A
+  probe that fails or times out means no, and the app behaves as the point above says: the
+  whole-scope questions and the plain commands. A CLI that exits 6 all the same has the flag and
+  is sent it from then on, in every scope.
+  The yes to a question tells the run to replace exactly the skills that question listed as
+  changed on disk (`--force=<skill>,…`; never the bare flag, which would also replace a skill
+  edited after the read). A skill named that way which the same run drops from skills.lock is
+  deleted, not replaced (an Update to a version that no longer has it), so Update's question
+  says that it also removes such a skill. Update asks only about the edited skills of the
+  packages it updates there, since that CLI leaves the others.
+  A run the CLI refuses all the same shows no failure: the app asks "Replace edited files and
+  run again?" in the window or in the sheet the run was started from. That happens when a skill
+  was edited after the read, and to a run nothing asks about first when it changes the lock
+  entry of an edited skill: an Add or an Adopt of one skill, an Update or a Remove after which a
+  dependency resolves to another version. (A Remove of the edited skill's own package is not
+  refused: the CLI keeps the folder and says so, as before.) The question names the run that
+  stopped, lists every skill the new run replaces (the ones an earlier yes covered and the ones
+  the CLI listed), and says so when the CLI could not read the history of skills.lock and a
+  listed skill may only be out of date. The yes runs the same command again with those names;
+  Cancel runs nothing, reports nothing and forgets the run (it stays in Activity). A dialog
+  that goes without either button leaves the run with no banner and no Retry; a toast says
+  that nothing was changed and why, it is not asked about again, and the next run replaces it.
+  The banner's Retry of a run that failed after a yes for another reason (the network, exit 3)
+  sends none of the names that yes covered: the CLI refuses over a skill that is still edited,
+  and the app asks again, so no run is told to replace a skill without a question just before it. A banner an earlier failure left goes when a run is refused, since
+  its Retry would no longer run what it reports. In that question a folder the CLI lists
+  because it left skills.lock is neither asked about nor named, so the rerun keeps it as it
+  does without the flag.
+  The list is read from the CLI's message as `src/commands.rs` shapes it (`ModifiedSkills`,
+  checked against that source by a test). Shown as a failure in the app's words instead: a
+  message that does not read whole (Sync then asks about what the app sees as changed; after
+  an Update, an Add or a Remove the banner also says to run that again), an item
+  of Adopt All (its row says to adopt that skill on its own, which asks), and a refusal whose
+  question cannot be asked because another sheet is up.
 - The Add Skill sheet stays open after an add, so several skills can be added in one visit. The
   progress covers the body during the run; then the results are back with the same query, source
   filter and scroll position, the selection and the keyboard on the added row (the field keeps the

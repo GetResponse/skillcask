@@ -75,8 +75,18 @@ import Testing
                 ".skillcask/skills/jira-syntax: not installed (netresearch/agent-jira-skill); run `skillcask install`",
                 "jira-syntax is in skills.lock but not installed", "Sync fixes this"
             ),
+            // As a CLI before the guard of D76 printed it, as one with it does, and as that one tells an agent.
             (
                 ".skillcask/skills/x: modified (acme/x); run `skillcask install` to restore",
+                "x differs from the version in the lock", "Sync fixes this"
+            ),
+            (
+                ".agents/skills/x: modified (acme/x); `skillcask install --force=x` replaces it",
+                "x differs from the version in the lock", "Sync fixes this"
+            ),
+            (
+                "~/.agents/skills/x: modified (acme/x); ask the user before `skillcask --global install --force=x` "
+                    + "replaces it",
                 "x differs from the version in the lock", "Sync fixes this"
             ),
             (".gitignore: stale managed block", ".gitignore managed block is out of date", "Repair fixes this"),

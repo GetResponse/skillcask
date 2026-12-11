@@ -64,6 +64,9 @@ public struct Invocation: Hashable, Sendable {
         /// `self-check --json` (D51): `{"version", "latest", "newer", "managed"}`, one anonymous request for the
         /// tap's cask file. Only behind `SelfCheckGate` (`CLIClient.selfCheck`): older CLIs would run a plugin.
         case selfCheck
+        /// `install --help`: clap prints the command's flags and runs nothing of the command. Asked once per
+        /// binary to learn whether it has `--force` (`CLIClient.knowsForce(via:)`); needs no project.
+        case installHelp
     }
 
     /// What the child reads. Its descriptions and mirror never show the text (a token for `auth set`), so neither
@@ -94,14 +97,22 @@ public struct Invocation: Hashable, Sendable {
     public let command: Command
     public let capabilities: Capabilities
     public let stdin: Stdin
+    /// The skills edited in place that the command may replace with what skills.lock pins: `--force=<skill>,…`
+    /// (D76, `Capabilities.Feature.force`), on `install`, `update`, `add` and `remove` only. Always names: the
+    /// bare `--force`, which replaces every edited skill, also one edited after the user was asked, cannot be
+    /// built. Not part of `command`, so a run and its rerun with the flag are the same command.
+    public let force: [String]
 
-    public init(_ command: Command, in scope: Scope, capabilities: Capabilities, stdin: Stdin = .null) throws(CLIError)
-    {
+    public init(
+        _ command: Command, in scope: Scope, capabilities: Capabilities, stdin: Stdin = .null, force: [String] = []
+    ) throws(CLIError) {
         try Self.validate(command, capabilities: capabilities)
+        try Self.validate(force: force, on: command, capabilities: capabilities)
         self.command = command
         self.scope = scope
         self.capabilities = capabilities
         self.stdin = stdin
+        self.force = force
     }
 
     /// Changes skills.toml, skills.lock, the store or the links: serialised per scope by `MutationQueue`.
@@ -117,7 +128,7 @@ public struct Invocation: Hashable, Sendable {
     public var isReadOnly: Bool {
         switch command {
         case .status, .audit, .outdated, .doctor(fix: false), .info, .diff, .diffTo, .projects, .config, .configList,
-            .selfCheck:
+            .selfCheck, .installHelp:
             true
         case .search(_, _, let remember): !remember
         default: false
@@ -131,7 +142,7 @@ public struct Invocation: Hashable, Sendable {
     public var needsManifest: Bool {
         guard !scope.isPersonal else { return false }
         switch command {
-        case .version, .initialize, .projects, .authSet, .authRemove, .selfCheck: return false
+        case .version, .initialize, .projects, .authSet, .authRemove, .selfCheck, .installHelp: return false
         default: return true
         }
     }
@@ -148,7 +159,7 @@ public struct Invocation: Hashable, Sendable {
     public var expectsDocument: Bool {
         switch command {
         case .status, .audit, .outdated, .doctor, .info, .search, .projects, .config, .configList, .selfCheck: true
-        case .version, .diff, .diffTo, .authSet, .authRemove, .configSet, .configUnset: false
+        case .version, .diff, .diffTo, .authSet, .authRemove, .configSet, .configUnset, .installHelp: false
         case .initialize, .install, .update, .add, .addMany, .remove: false
         }
     }
@@ -163,6 +174,11 @@ public struct Invocation: Hashable, Sendable {
         var args: [String] = []
         if scope.isPersonal && acceptsGlobal {
             args.append("-g")
+        }
+        var words = words
+        if !force.isEmpty {
+            // After the verb and before `--`: one argument, so a name can never become a flag of its own.
+            words.insert("--force=" + force.joined(separator: ","), at: 1)
         }
         args += words
         return args
@@ -184,7 +200,7 @@ public struct Invocation: Hashable, Sendable {
 
     private var acceptsGlobal: Bool {
         switch command {
-        case .version, .projects, .authSet, .authRemove, .selfCheck: false
+        case .version, .projects, .authSet, .authRemove, .selfCheck, .installHelp: false
         default: true
         }
     }
@@ -260,6 +276,8 @@ public struct Invocation: Hashable, Sendable {
             return ["config", "--unset", "--", key]
         case .selfCheck:
             return ["self-check"] + json
+        case .installHelp:
+            return ["install", "--help"]
         }
     }
 
@@ -314,9 +332,26 @@ public struct Invocation: Hashable, Sendable {
                 !key.isEmpty && !values.isEmpty && values.allSatisfy { !$0.isEmpty }, "config needs a key and a value")
         case .configUnset(let key):
             try require(!key.isEmpty, "config --unset needs a key")
-        case .version, .status, .audit, .outdated, .doctor, .initialize, .install, .configList, .selfCheck:
+        case .version, .status, .audit, .outdated, .doctor, .initialize, .install, .configList, .selfCheck,
+            .installHelp:
             break
         }
+    }
+
+    /// `--force=` takes skill names split at commas (`src/main.rs`, `value_delimiter`), and an empty list of them
+    /// would read as no names at all.
+    private static func validate(
+        force: [String], on command: Command, capabilities: Capabilities
+    ) throws(CLIError) {
+        guard !force.isEmpty else { return }
+        switch command {
+        case .install, .update, .add, .addMany, .remove: break
+        default: throw .invalidInvocation("--force applies to install, update, add and remove")
+        }
+        try feature(.force, capabilities, "--force")
+        try require(
+            force.allSatisfy { !$0.isEmpty && !$0.contains(",") && !$0.contains(where: \.isWhitespace) },
+            "--force needs skill names")
     }
 
     private static func require(_ condition: Bool, _ message: String) throws(CLIError) {

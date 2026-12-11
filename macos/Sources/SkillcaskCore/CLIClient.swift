@@ -35,4 +35,25 @@ extension CLIClient {
         }
         return capabilities
     }
+
+    /// Whether the binary has `--force` (spec D76, `Capabilities.Feature.force`): `invocation` is `install --help`,
+    /// and the help of a CLI with the flag lists it on a line of its own (`--force[=<SKILL>...]`). Asking is free
+    /// of side effects on every CLI: clap prints the help before any code of the command runs. Anything but that
+    /// line on exit 0 (a failure, a timeout, another program's output) means no: the app then behaves as with a
+    /// CLI from before the guard, asking about the whole scope and sending the plain command.
+    public func knowsForce(via invocation: Invocation) async -> Bool {
+        guard let result = try? await run(invocation), case .exited(0) = result.status else { return false }
+        return Capabilities.helpListsForce(result.stdoutText)
+    }
+}
+
+extension Capabilities {
+    /// `help` (the stdout of `install --help`) has an option line that starts with `--force`.
+    public static func helpListsForce(_ help: String) -> Bool {
+        help.split(whereSeparator: \.isNewline)
+            .contains { line in
+                let option = line.drop(while: \.isWhitespace)
+                return option.hasPrefix("--force[=") || option.hasPrefix("--force ") || option == "--force"
+            }
+    }
 }

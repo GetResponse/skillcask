@@ -196,7 +196,8 @@ public struct MainWindow: View {
 /// sheets or the Remove alert, and the only dialog of its run, so none follows another. Pinned to the scope the run
 /// was asked for, like them: the yes starts the run there (`AppStore.confirmSync(_:runner:)`, with the question the
 /// dialog showed, so it does not matter whether SwiftUI sets the binding back before or after the button's action),
-/// Cancel or a dismissal runs nothing. Not private: the detail's host tests put it around the detail.
+/// Cancel or a dismissal runs nothing. It is also where the window asks about a run the CLI refused over skills
+/// edited in place (`AppStore.askRefused(runner:)`). Not private: the detail's host tests put it around the detail.
 struct SyncQuestionHost: ViewModifier {
     let app: AppStore
     let runner: ActionRunner
@@ -208,9 +209,14 @@ struct SyncQuestionHost: ViewModifier {
                     SyncQuestionDialog(
                         question: app.syncQuestion,
                         isPresented: Binding(
-                            get: { app.syncQuestion != nil }, set: { if !$0 { app.closeSyncQuestion() } }),
-                        onConfirm: { app.confirmSync($0, runner: runner) }, onCancel: { app.cancelSync() }))
+                            get: { app.syncQuestion != nil },
+                            set: { if !$0 { app.closeSyncQuestion(runner: runner) } }),
+                        onConfirm: { app.confirmSync($0, runner: runner) },
+                        onCancel: { app.cancelSync(runner: runner) }))
         }
+        // A window run the CLI refused over edited skills (exit 6, D76), whoever started it (Remove runs from its
+        // alert): the question about it.
+        .onChange(of: runner.refusalCount) { app.askRefused(runner: runner) }
     }
 }
 
