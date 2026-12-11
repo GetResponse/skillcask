@@ -146,6 +146,27 @@ fn update_replaces_a_version_from_the_history() {
     assert!(p.read(ONE).ends_with("v3"));
 }
 
+/// `install --force=one` refuses while `two` is edited as well, so each line's command names both, and
+/// that command is the one that works.
+#[test]
+fn the_hint_names_every_modified_skill() {
+    let s = Server::start();
+    let p = two_packages(&s);
+    p.write(ONE, "edited");
+    p.write(".agents/skills/two/SKILL.md", "edited");
+    let run = "`skillcask install --force=one,two` replaces it and 1 other modified skill";
+    let out = p.expect(&["doctor"], 1);
+    assert!(out.contains(&format!(".agents/skills/one: modified (acme/one); {run}")), "{out}");
+    assert!(out.contains(&format!(".agents/skills/two: modified (acme/two); {run}")), "{out}");
+    let out = p.expect(&["audit", "--json"], 1);
+    assert_eq!(out.matches(&format!("\"message\":\"modified after skillcask installed it; {run}\"")).count(), 2, "{out}");
+
+    p.expect(&["install", "--force=one"], 6);
+    p.ok(&["install", "--force=one,two"]);
+    assert_eq!(p.read(ONE), skill_md("one"));
+    p.ok(&["doctor"]);
+}
+
 #[test]
 fn other_commands_leave_an_edited_skill_they_do_not_change() {
     let s = Server::start();
@@ -260,6 +281,8 @@ fn the_global_scope_has_no_history() {
     let out = p.global(&["install"], 6);
     assert!(out.contains("~/.agents/skills/one (acme/one 1.0.0)"), "{out}");
     assert_eq!(std::fs::read_to_string(&skill).unwrap(), "edited");
+    let out = p.global(&["doctor"], 1);
+    assert!(out.contains("~/.agents/skills/one: modified (acme/one); `skillcask --global install --force=one` replaces it"), "{out}");
     p.global(&["install", "--force"], 0);
     assert_eq!(std::fs::read_to_string(&skill).unwrap(), skill_md("one"));
 }

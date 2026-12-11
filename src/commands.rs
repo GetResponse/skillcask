@@ -777,7 +777,7 @@ impl Ctx {
         let hand = hand_written(s, lock, &old_managed.difference(&kept).cloned().collect(), &locals)?;
         let (left, replaced) = self.left(m, lock, old)?;
         for n in &left {
-            crate::ui::warn(format!("kept {}: modified; {}", s.show(&format!("{STORE}/{n}")), force_hint(s, n)));
+            crate::ui::warn(format!("kept {}: modified; {}", s.show(&format!("{STORE}/{n}")), force_hint(s, n, &left)));
         }
 
         // `requires` is not covered by any hash; checked before anything is placed, it cannot make
@@ -1350,10 +1350,28 @@ enum Owned {
 }
 
 /// How to put back skill `n` when its folder differs from the lock (D76): the same words in the
-/// warning for a skill left in place and in `doctor` and `audit`. Plain `install` refuses an edited folder.
-fn force_hint(s: &Scope, n: &str) -> String {
-    let run = format!("`skillcask {}install --force={n}`", if s.global { "--global " } else { "" });
-    if ui::agent() { format!("ask the user before {run} replaces it") } else { format!("{run} replaces it") }
+/// warning for a skill left in place and in `doctor` and `audit`. Plain `install` refuses an edited folder,
+/// and so does `--force=` that leaves out another one: the command names all of `modified`, `n` among them,
+/// and says that it replaces the others too.
+fn force_hint(s: &Scope, n: &str, modified: &BTreeSet<String>) -> String {
+    let names = modified.iter().map(String::as_str).collect::<Vec<_>>().join(",");
+    let run = format!("`skillcask {}install --force={names}`", if s.global { "--global " } else { "" });
+    let does = match modified.iter().filter(|m| *m != n).count() {
+        0 => "replaces it".to_string(),
+        1 => "replaces it and 1 other modified skill".to_string(),
+        others => format!("replaces it and {others} other modified skills"),
+    };
+    if ui::agent() { format!("ask the user before {run} {does}") } else { format!("{run} {does}") }
+}
+
+/// The tree hash of every locked skill's store folder, None for one that is not there, and the names of
+/// those that differ from the lock: what `doctor` and `audit` call modified.
+fn trees_on_disk(s: &Scope, locked: &BTreeMap<String, (&Package, &LockedSkill)>) -> (BTreeMap<String, Option<String>>, BTreeSet<String>) {
+    let trees: BTreeMap<String, Option<String>> =
+        locked.iter().map(|(n, (_, sk))| (n.clone(), tree_on_disk(s, n, &[&sk.tree_sha256]))).collect();
+    let modified =
+        trees.iter().filter(|(n, h)| h.as_ref().is_some_and(|h| *h != locked[*n].1.tree_sha256)).map(|(n, _)| n.clone()).collect();
+    (trees, modified)
 }
 
 /// `status`'s hint for `bad` problems; with a modified skill among them it names `--force`, since
@@ -2601,13 +2619,12 @@ pub fn doctor(ctx: &Ctx, fix: bool, json: bool) -> Result<()> {
     }
 
     let before = open.len();
-    for (n, (p, sk)) in &locked {
-        match tree_on_disk(s, n, &[&sk.tree_sha256]) {
-            None => open.push(format!("{}: not installed ({}); run `skillcask install`", s.show(&format!("{STORE}/{n}")), p.name)),
-            Some(h) if h != sk.tree_sha256 => {
-                open.push(format!("{}: modified ({}); {}", s.show(&format!("{STORE}/{n}")), p.name, force_hint(s, n)))
-            }
-            Some(_) => {}
+    let (trees, modified) = trees_on_disk(s, &locked);
+    for (n, (p, _)) in &locked {
+        if trees[n].is_none() {
+            open.push(format!("{}: not installed ({}); run `skillcask install`", s.show(&format!("{STORE}/{n}")), p.name));
+        } else if modified.contains(n) {
+            open.push(format!("{}: modified ({}); {}", s.show(&format!("{STORE}/{n}")), p.name, force_hint(s, n, &modified)));
         }
     }
     if open.len() == before {
@@ -2688,22 +2705,23 @@ pub fn audit(ctx: &Ctx, json: bool, sarif: bool, advisories: bool) -> Result<()>
     skills.extend(hand.iter().map(|n| (n.clone(), None, None, "hand-written", format!("{STORE}/{n}"))));
     skills.extend(locals.iter().map(|n| (n.clone(), None, None, "project", format!("{}/{n}", m.local))));
 
+    let (trees, modified) = trees_on_disk(s, &locked);
     let mut report = Vec::new();
     let mut findings = Vec::new();
     for (name, p, sk, kind, dir) in &skills {
         let mut found = Vec::new();
         let mut reach = skill::Reach::default();
         let abs = s.root.join(dir);
-        if let Some(sk) = sk {
-            match tree_on_disk(s, name, &[&sk.tree_sha256]) {
-                None => found.push(Finding { rule: "modified", path: dir.clone(), line: None, message: "not installed".into() }),
-                Some(h) if h != sk.tree_sha256 => found.push(Finding {
+        if sk.is_some() {
+            if trees[name].is_none() {
+                found.push(Finding { rule: "modified", path: dir.clone(), line: None, message: "not installed".into() });
+            } else if modified.contains(name) {
+                found.push(Finding {
                     rule: "modified",
                     path: dir.clone(),
                     line: None,
-                    message: format!("modified after skillcask installed it; {}", force_hint(s, name)),
-                }),
-                Some(_) => {}
+                    message: format!("modified after skillcask installed it; {}", force_hint(s, name, &modified)),
+                });
             }
         }
         for e in skill::scan_dir(&abs).unwrap_or_default() {
