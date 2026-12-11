@@ -843,9 +843,10 @@ import Testing
         #expect(run.phase == .succeeded)
     }
 
-    /// The banner's Retry of a run that is no Sync re-runs it as it was, the names it was told to replace
-    /// included.
-    @Test(.timeLimit(.minutes(1))) func aRetryOfAnotherRunSendsItsForceAgain() async throws {
+    /// The banner's Retry of a run that is no Sync sends none of the names the failed run was told to replace: that
+    /// yes is as old as the failure, and a skill edited since would be replaced unasked. The CLI refuses over what
+    /// is still edited, and the app asks again before it forces.
+    @Test(.timeLimit(.minutes(1))) func aRetryOfAnotherRunForcesNothingUnasked() async throws {
         let remove = Invocation.Command.remove(packages: ["acme/review-pr"])
         await client.script(
             remove, in: scope, .error(.failed(code: .network, message: "no route to host", hint: nil, stderr: "")))
@@ -857,11 +858,83 @@ import Testing
             remove, title: "Removing review-pr…", failure: "Couldn’t remove review-pr.",
             outcome: { _ in "Removed review-pr" }, in: store, force: ["pdf"])
         #expect(end != .succeeded && runner.banner != nil)
+
+        await client.script(remove, in: scope, .error(Self.refusal(["pdf"])))
+        await scriptScope(edited: ["pdf"])
+        await app.retry(runner: runner)?.value
+        let plain = ["remove", "--", "acme/review-pr"]
+        let forced = ["remove", "--force=pdf", "--", "acme/review-pr"]
+        #expect(await mutations() == [forced, plain], "the Retry sent the old names again")
+        let question = try #require(app.syncQuestion, "the refused Retry did not ask")
+        #expect(question.forced == ["pdf"] && runner.banner == nil)
+
         await client.lines(remove, in: scope, ["removed review-pr"])
         await scriptScope()
-        await app.retry(runner: runner)?.value
-        let sent = ["remove", "--force=pdf", "--", "acme/review-pr"]
-        #expect(await mutations() == [sent, sent])
+        await app.confirmSync(question, runner: runner)?.value
+        #expect(await mutations() == [forced, plain, forced])
         #expect(runner.banner == nil && app.syncQuestion == nil)
+    }
+
+    /// The question about a refused run left the screen and no button answered: a toast says that nothing was
+    /// changed and why. The refusal stays inert, and a no that still comes takes the toast down.
+    @Test(.timeLimit(.minutes(1))) func aDismissalWithoutAButtonSaysWhatHappened() async throws {
+        await scriptScope()
+        await client.script(Self.sync, in: scope, .error(Self.refusal(["pdf"])))
+        await scriptScope(edited: ["pdf"])
+        let app = makeApp(Self.guarded)
+        let store = try appStore(of: app)
+        let runner = ActionRunner(queue: app.queue)
+        await app.sync(store, runner: runner)?.value
+        _ = try #require(app.syncQuestion)
+        app.closeSyncQuestion(runner: runner)
+        let toast = try #require(runner.toast, "the run ended without a word")
+        #expect(toast.tone == .warning && toast.text == ErrorCopy.modifiedTitle(["pdf"]))
+        #expect(toast.id == runner.activity.first?.id, "Details does not lead to the run's row")
+        #expect(app.presentation == nil && runner.banner == nil && runner.refusedRun?.asked == true)
+        app.closeSyncQuestion(runner: runner)
+        #expect(runner.toast == toast)
+
+        app.cancelSync(runner: runner)
+        #expect(runner.toast == nil && runner.refusedRun == nil)
+        #expect(await mutations() == [["install"]])
+    }
+
+    /// A yes that arrives after the binding was set back still runs, and its run's toast replaces the notice. A
+    /// button that answers first leaves nothing to say.
+    @Test(.timeLimit(.minutes(1))) func aLateYesReplacesTheNoticeOfADismissal() async throws {
+        await scriptScope()
+        await client.script(Self.sync, in: scope, .error(Self.refusal(["pdf"])))
+        await scriptScope(edited: ["pdf"])
+        let app = makeApp(Self.guarded)
+        let store = try appStore(of: app)
+        let runner = ActionRunner(queue: app.queue)
+        await app.sync(store, runner: runner)?.value
+        let question = try #require(app.syncQuestion)
+        app.closeSyncQuestion(runner: runner)
+        #expect(runner.toast?.tone == .warning)
+        await client.lines(Self.sync, in: scope, ["installed pdf (acme/pdf 1.0.0)"])
+        await scriptScope()
+        await app.confirmSync(question, runner: runner)?.value
+        #expect(await mutations() == [["install"], ["install", "--force=pdf"]])
+        #expect(runner.toast?.tone == .success)
+        app.closeSyncQuestion(runner: runner)
+        #expect(runner.toast?.tone == .success, "a close after the answer said something")
+    }
+
+    /// An exit 6 whose list does not read sends the user to Sync. After a run that is no Sync the banner also
+    /// says to run that again, since Sync alone is not what was asked for.
+    @Test(.timeLimit(.minutes(1))) func anUnreadRefusalOfAnotherRunNamesThatRunToo() async throws {
+        let unread = CLIError.failed(code: .modified, message: "some skills were edited", hint: nil, stderr: "")
+        await client.script(Self.update, in: scope, .error(unread))
+        await scriptScope(edited: ["pdf"])
+        let app = makeApp(Self.guarded)
+        let store = try appStore(of: app)
+        let runner = ActionRunner(queue: app.queue)
+        let end: ActionRunner.RunEnd? = await runner.run(
+            Self.update, title: "Updating skills…", failure: "Couldn’t update skills.", outcome: { _ in "Updated" },
+            in: store)
+        #expect(end != .succeeded && runner.refusedRun == nil)
+        #expect(runner.banner?.action == ErrorCopy.modifiedUnreadOtherAction)
+        #expect(ErrorCopy.modifiedUnreadOtherAction != ErrorCopy.modifiedUnreadAction)
     }
 }

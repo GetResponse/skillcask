@@ -315,7 +315,9 @@ import SkillcaskDomain
     /// The banner's Retry: a failed Sync or "Reinstall from lock" is decided as a new one is, since a skill may
     /// have been edited since it was started: the scope of the failed run is read again, then the Retry asks
     /// (`SyncQuestion.scopeSync`, `SyncQuestion.restore`) or, with nothing changed on disk, runs. Every other
-    /// failed run is re-run as it was, at once (`ActionRunner.retry()`). When the Retry cannot run after the read,
+    /// failed run is re-run at once and told to replace nothing (`ActionRunner.retry()`): names a question listed
+    /// before the failure are not sent again, the CLI refuses over a skill that is still edited, and that refusal
+    /// is asked about (`askRefused(runner:)`). When the Retry cannot run after the read,
     /// a toast says why, so the banner and its Retry stay: the read failed, another run is in flight, or the failed
     /// run is no longer the last failure. Returns as `sync(_:runner:of:)` does.
     @discardableResult public func retry(runner: ActionRunner) -> Task<Void, Never>? {
@@ -572,10 +574,14 @@ import SkillcaskDomain
     /// The confirmation left the screen (SwiftUI set its binding back, for a button or Esc): the presentation is
     /// dropped. The question stays the one last asked, so the button's own action still finds it, whenever it
     /// comes. A question about a refused run that no button answers leaves that run inert
-    /// (`ActionRunner.markRefusalAsked()`).
-    public func closeSyncQuestion() {
+    /// (`ActionRunner.markRefusalAsked()`), and `runner` says so in a toast
+    /// (`ActionRunner.sayRefusalUnanswered()`), which a button's action that still comes takes down.
+    public func closeSyncQuestion(runner: ActionRunner? = nil) {
         if let request = syncRequest {
             dismiss(request)
+        }
+        if askedSync?.kind == .refused {
+            runner?.sayRefusalUnanswered()
         }
     }
 

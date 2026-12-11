@@ -138,6 +138,10 @@ public enum ErrorCopy {
     /// Sync asks about every skill the app sees as changed on disk and replaces the ones its question lists.
     public static let modifiedUnreadAction =
         "Details lists the skills. Copy what you want to keep, then Sync: it asks before it replaces them."
+    /// Invented: the same after a run that is no Sync (Update, Add, Remove), where "then Sync" alone would leave
+    /// out the run the user asked for.
+    public static let modifiedUnreadOtherAction =
+        "Details lists the skills. Copy what you want to keep, then Sync, which asks before it replaces them, and try this again."
     public static let cancelled = "Cancelled."
     /// S13, CLI missing (Onboarding board, short form).
     public static let binaryMissingTitle = "Skillcask needs its command-line tool."

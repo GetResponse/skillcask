@@ -212,9 +212,12 @@ import SkillcaskDomain
     /// returns nil when nothing has failed since the last success, when the scope's store is gone, or while another
     /// run is in flight; otherwise it returns the new run's task.
     ///
-    /// `force` names the edited skills the new run may replace (`--force=`); nil names the ones the failed run
-    /// was given. `AppStore.retry(runner:)` passes what its own question listed, read just before.
-    @discardableResult public func retry(force: [String]? = nil) -> Task<Void, Never>? {
+    /// `force` names the edited skills the new run may replace (`--force=`): what a question listed just before
+    /// (`AppStore.retry(runner:)`, `retryReplacing(_:)`). Without one it is nothing, also when the failed run was
+    /// given names: that yes is as old as the failed run, and a skill edited since would be replaced unasked. The
+    /// CLI then refuses the new run over whatever is still edited, and that refusal is asked about
+    /// (`refusedRun`).
+    @discardableResult public func retry(force: [String] = []) -> Task<Void, Never>? {
         // A refused run is run again only by the yes to its question (`retryReplacing(_:)`, which answers it first).
         guard let failedRun, !failedRun.isIntegrity, failedRun.refusal == nil, let store = failedRun.store, !isRunning
         else { return nil }
@@ -228,7 +231,7 @@ import SkillcaskDomain
             await run(
                 failedRun.command, title: failedRun.title, failure: failedRun.failure, outcome: { _ in "" },
                 report: failedRun.report, emphasis: failedRun.emphasis, tone: failedRun.tone, in: store,
-                announce: failedRun.announce, force: force ?? failedRun.force)
+                announce: failedRun.announce, force: force)
         }
     }
 
@@ -256,6 +259,16 @@ import SkillcaskDomain
     /// of that very question; and gone when the next window run starts. No timing decides any of it.
     public func markRefusalAsked() {
         failedRun?.refusal?.asked = true
+    }
+
+    /// The question about `refusedRun` left the screen: a toast says that the run changed nothing and why, with
+    /// Details on its Activity row, so a dialog that went without a button's action does not end the run without
+    /// a word. The refusal stays inert as above. A button's action that comes after takes the toast down again:
+    /// the yes when its run starts (`retry(force:)`), the no in `dropRefusal()`. Nothing when no asked refusal
+    /// waits, which is the case once a button has answered.
+    public func sayRefusalUnanswered() {
+        guard let refusal = failedRun?.refusal, refusal.asked, current == nil else { return }
+        toast = ToastMessage(id: refusal.id, text: refusal.message.reason ?? refusal.message.title, tone: .warning)
     }
 
     /// A window run the CLI refused over skills edited in place.
@@ -293,6 +306,11 @@ import SkillcaskDomain
         store.capabilities.supports(.force) ? force : []
     }
 
+    /// Sync or "Reinstall from lock": the runs after which "then Sync" names what the user just ran.
+    nonisolated static func isInstall(_ command: Invocation.Command) -> Bool {
+        if case .install = command { true } else { false }
+    }
+
     /// `names` after `force`, each name once, in order.
     nonisolated static func merged(_ force: [String], _ names: [String]) -> [String] {
         var seen: Set<String> = []
@@ -301,7 +319,10 @@ import SkillcaskDomain
 
     /// The no to that question: the refused run is forgotten, and nothing is reported as a failure.
     public func dropRefusal() {
-        if failedRun?.refusal != nil {
+        if let refusal = failedRun?.refusal {
+            if toast?.id == refusal.id {
+                toast = nil
+            }
             failedRun = nil
         }
     }
@@ -566,7 +587,8 @@ import SkillcaskDomain
                 id: id, title: title, failure: failureTitle, command: ActionCopy.unbuilt, startedAt: Date(),
                 duration: .zero, status: nil, error: error, transcript: [], outcomeText: report, origin: origin,
                 announce: announce, store: store,
-                record: .init(isMutation: false, expectsDocument: false, emphasis: emphasis, tone: tone))
+                record: .init(isMutation: false, expectsDocument: false, emphasis: emphasis, tone: tone),
+                isInstall: Self.isInstall(command))
             onEnd?(end, id)
             return end
         }
@@ -701,7 +723,7 @@ import SkillcaskDomain
             id: id, title: title, failure: failure, command: running.command, startedAt: running.startedAt,
             duration: duration,
             status: status, error: verdict, transcript: running.lines, outcomeText: outcomeText, origin: origin,
-            announce: announce, store: store, record: record)
+            announce: announce, store: store, record: record, isInstall: Self.isInstall(invocation.command))
         if case .succeeded = end, case .success(let run) = result, let onStdout {
             onStdout(Self.stdoutLines(of: run, streamed: running.lines))
         }
@@ -718,7 +740,7 @@ import SkillcaskDomain
         status: ExitStatus?,
         error: CLIError?, transcript: [OutputLine], outcomeText: (String, [OutputLine]) -> String, origin: Origin,
         announce: Bool,
-        store: ScopeStore, record: Record
+        store: ScopeStore, record: Record, isInstall: Bool
     ) -> RunEnd {
         current = nil
         let transcript = Self.transcript(transcript, of: error)
@@ -731,7 +753,10 @@ import SkillcaskDomain
                 omittedLines: record.omittedLines, isMutation: record.isMutation,
                 expectsDocument: record.expectsDocument, environmentOverrides: record.environmentOverrides))
         if let error {
-            let message = ErrorCopy.message(for: error, title: failure)
+            var message = ErrorCopy.message(for: error, title: failure)
+            if !isInstall, message.action == ErrorCopy.modifiedUnreadAction {
+                message.action = ErrorCopy.modifiedUnreadOtherAction
+            }
             let refused = ModifiedSkills(error)
             if case .failed(code: .modified, _, _, _, _) = error {
                 // Only a CLI with the guard exits 6, whatever its version says: from here on it is sent `--force=`.

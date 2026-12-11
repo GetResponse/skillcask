@@ -422,14 +422,18 @@ them by number; the numbers have gaps.
   the CLI listed), and says so when the CLI could not read the history of skills.lock and a
   listed skill may only be out of date. The yes runs the same command again with those names;
   Cancel runs nothing, reports nothing and forgets the run (it stays in Activity). A dialog
-  that goes without either button leaves the run with no banner and no Retry; it is not asked
-  about again, and the next run replaces it. A banner an earlier failure left goes when a run is refused, since
+  that goes without either button leaves the run with no banner and no Retry; a toast says
+  that nothing was changed and why, it is not asked about again, and the next run replaces it.
+  The banner's Retry of a run that failed after a yes for another reason (the network, exit 3)
+  sends none of the names that yes covered: the CLI refuses over a skill that is still edited,
+  and the app asks again, so no run is told to replace a skill without a question just before it. A banner an earlier failure left goes when a run is refused, since
   its Retry would no longer run what it reports. In that question a folder the CLI lists
   because it left skills.lock is neither asked about nor named, so the rerun keeps it as it
   does without the flag.
   The list is read from the CLI's message as `src/commands.rs` shapes it (`ModifiedSkills`,
   checked against that source by a test). Shown as a failure in the app's words instead: a
-  message that does not read whole (Sync then asks about what the app sees as changed), an item
+  message that does not read whole (Sync then asks about what the app sees as changed; after
+  an Update, an Add or a Remove the banner also says to run that again), an item
   of Adopt All (its row says to adopt that skill on its own, which asks), and a refusal whose
   question cannot be asked because another sheet is up.
 - The Add Skill sheet stays open after an add, so several skills can be added in one visit. The
