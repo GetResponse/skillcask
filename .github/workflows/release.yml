@@ -418,12 +418,49 @@ jobs:
     env:
       TAG: ${{ needs.plan.outputs.tag }}
     steps:
+      # A published zip is never replaced: users may already have fetched it, and the cask pins its
+      # checksum. `state` is one of:
+      #   complete  zip and checksum are on the release: build nothing
+      #   build     neither is there: build, sign, notarize and attach both
+      # Anything else (an interrupted upload, one without the other) fails before the build and names
+      # every asset to delete. No upload in this job uses --clobber.
+      - name: Look for an already published app
+        id: state
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          zip="Skillcask-${TAG#v}-macos-universal.zip"
+          script=skillcask-app-installer.sh
+          # Not piped into jq: without pipefail a failed request would look like an empty release.
+          release=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets)
+          # Prints "uploaded" for a finished upload, another state for an interrupted one, and
+          # nothing for a missing asset.
+          asset() { printf '%s\n' "$release" | jq -r --arg name "$1" '.assets[] | select(.name == $name) | .state'; }
+          zip_state=$(asset "$zip")
+          sha_state=$(asset "$zip.sha256")
+          script_state=$(asset "$script")
+          state=complete
+          delete=
+          if [ "$zip_state" != uploaded ] || [ "$sha_state" != uploaded ]; then
+            state=build
+            if [ -n "$zip_state" ]; then delete="$delete $zip"; fi
+            if [ -n "$sha_state" ]; then delete="$delete $zip.sha256"; fi
+          fi
+          if [ -n "$script_state" ] && [ "$script_state" != uploaded ]; then delete="$delete $script"; fi
+          if [ -n "$delete" ]; then
+            echo "::error::the app is only partly on the release; delete$delete from the release, then rerun"
+            exit 1
+          fi
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          echo "installer=${script_state:-missing}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # The Xcode CI's macos-app job passes on.
       - run: sudo xcode-select -s /Applications/Xcode_26.6.app
+        if: steps.state.outputs.state != 'complete'
       - name: Fetch the released CLI
+        if: steps.state.outputs.state != 'complete'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -436,6 +473,7 @@ jobs:
           done
           lipo -create -output skillcask skillcask-aarch64-apple-darwin/skillcask skillcask-x86_64-apple-darwin/skillcask
       - name: Import the signing certificate
+        if: steps.state.outputs.state != 'complete'
         env:
           P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
           P12_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
@@ -453,6 +491,7 @@ jobs:
           security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
           rm "$RUNNER_TEMP/cert.p12"
       - name: Build and sign
+        if: steps.state.outputs.state != 'complete'
         env:
           SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
         run: |
@@ -463,6 +502,7 @@ jobs:
           fi
           SKILLCASK_CLI="$RUNNER_TEMP/cli/skillcask" macos/bundle.sh
       - name: Notarize and staple
+        if: steps.state.outputs.state != 'complete'
         env:
           P8: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
           KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
@@ -471,7 +511,7 @@ jobs:
           key="$RUNNER_TEMP/key.p8"
           (umask 077 && echo "$P8" | base64 --decode > "$key")
           cd macos/.build
-          zip=$(ls Skillcask-*-macos-universal.zip)
+          zip="Skillcask-${TAG#v}-macos-universal.zip"
           # --wait exits 0 on an Invalid submission too, so the status decides.
           xcrun notarytool submit "$zip" --key "$key" --key-id "$KEY_ID" --issuer "$ISSUER" \
             --wait --timeout 30m --output-format json > "$RUNNER_TEMP/notary.json"
@@ -488,12 +528,24 @@ jobs:
           rm "$zip"
           ditto -c -k --keepParent Skillcask.app "$zip"
           shasum -a 256 -b "$zip" > "$zip.sha256"
+      # One upload per asset, the checksum last: it is on the release only when the zip is. The script
+      # is the same on every run of a tag, so one that is already there stays.
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          STATE: ${{ steps.state.outputs.state }}
+          INSTALLER: ${{ steps.state.outputs.installer }}
         run: |
-          cp macos/install-app.sh "$RUNNER_TEMP/skillcask-app-installer.sh"
-          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" macos/.build/Skillcask-*-macos-universal.zip* "$RUNNER_TEMP/skillcask-app-installer.sh"
+          if [ "$INSTALLER" != uploaded ]; then
+            cp macos/install-app.sh "$RUNNER_TEMP/skillcask-app-installer.sh"
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "$RUNNER_TEMP/skillcask-app-installer.sh"
+          fi
+          if [ "$STATE" != complete ]; then
+            cd macos/.build
+            zip="Skillcask-${TAG#v}-macos-universal.zip"
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "$zip"
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "$zip.sha256"
+          fi
       - name: Remove the keychain and the API key
         if: always()
         run: |

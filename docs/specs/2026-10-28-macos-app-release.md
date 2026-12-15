@@ -39,8 +39,11 @@ one Homebrew install gives both the `skillcask` command and the app.
 Job `publish-macos-app` in `release.yml`, after `host`, on `macos-26` with the same Xcode as CI's
 `macos-app` job, in the `release` environment:
 
-1. Downloads the two darwin CLI archives from the release, checks their `.sha256` and joins the
-   binaries with `lipo`, so the app carries exactly the released CLI.
+1. Looks at the release. Zip and `.sha256` both there: nothing to build, and only a missing
+   installer script is attached (as in step 6). An unfinished upload, or only one of the two: the job
+   fails, replaces nothing and names every asset to delete. Neither there: downloads the two darwin
+   CLI archives from the release, checks their `.sha256` and joins the binaries with `lipo`, so the
+   app carries exactly the released CLI.
 2. Imports the Developer ID certificate into a temporary keychain.
 3. Runs `SKILLCASK_CLI=<universal cli> SIGN_IDENTITY="Developer ID Application: …" macos/bundle.sh`.
 4. `xcrun notarytool submit <zip> --key … --key-id … --issuer … --wait --output-format json` and
@@ -48,10 +51,11 @@ Job `publish-macos-app` in `release.yml`, after `host`, on `macos-26` with the s
    `notarytool log <id>`.
 5. `xcrun stapler staple Skillcask.app`, then deletes the zip from `bundle.sh` (made before the
    staple, so it has no ticket) and zips again with `ditto -c -k --keepParent`.
-6. Checks `spctl -a -vv` says `accepted` / `Notarized Developer ID`, then uploads
-   `Skillcask-X.Y.Z-macos-universal.zip` and its `.sha256` to the GitHub Release, with
-   `macos/install-app.sh` as `skillcask-app-installer.sh`, so
-   `releases/latest/download/skillcask-app-installer.sh` installs the app without Homebrew.
+6. Checks `spctl -a -vv` says `accepted` / `Notarized Developer ID`, then uploads to the GitHub
+   Release, one at a time and without `--clobber`: `macos/install-app.sh` as
+   `skillcask-app-installer.sh` unless it is already there, so
+   `releases/latest/download/skillcask-app-installer.sh` installs the app without Homebrew; then
+   `Skillcask-X.Y.Z-macos-universal.zip`; then its `.sha256`.
 7. Deletes the temporary keychain and the `.p8` file (`if: always()`).
 
 The import uses `security import`, not OpenSSL: Keychain exports the `.p12` with RC2-40, which
@@ -62,7 +66,8 @@ OpenSSL 3+ reads only with `-legacy`. Verified by hand on 0.10.0 with the curren
 It is a hand edit of `release.yml`, not a dist custom publish job (`publish-jobs = ["./…"]`): dist
 skips custom publish jobs on pre-releases, and a pre-release tag is how the job gets tested without
 publishing to Homebrew and npm. `announce` does not wait for it, so a failed notarization leaves the
-CLI release intact; rerun the job, or the whole run, once fixed.
+CLI release intact; once fixed, rerun the failed jobs, not the whole run: `host` would try to create
+the release again and fail.
 
 ### 2. Homebrew: a cask next to the formula
 
