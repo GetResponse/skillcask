@@ -106,7 +106,7 @@ fn packages_url(repo: &Repository) -> Result<Url> {
     Url::parse(&raw).map_err(|e| Error::new(MANIFEST, format!("repository {}: invalid url: {e}", repo.name)))
 }
 
-fn is_packagist(repo: &Repository) -> bool {
+pub fn is_packagist(repo: &Repository) -> bool {
     Url::parse(&repo.url).ok().and_then(|u| u.host_str().map(|h| h == "packagist.org" || h.ends_with(".packagist.org"))).unwrap_or(false)
 }
 

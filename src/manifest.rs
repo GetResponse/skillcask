@@ -85,6 +85,16 @@ pub fn template(global: bool) -> &'static str {
     if global { GLOBAL_TEMPLATE } else { TEMPLATE }
 }
 
+/// What a missing manifest starts as: the template, in a project with the `[repositories]` of the
+/// global manifest (D58), so `add`, `search` and `info` before `init` use the registries `init`
+/// would write.
+pub fn start(global: bool) -> Result<String> {
+    match crate::scope::config_dir().map(|d| d.join(FILE)).filter(|g| !global && g.is_file()) {
+        Some(g) => project_template(&std::fs::read_to_string(&g).ctx(g.display())?).ctx(g.display()),
+        None => Ok(template(global).into()),
+    }
+}
+
 /// D58: the project template with the `[repositories]` of the global manifest `global`, entries
 /// and their comments as written there; the template's when `global` has no such table.
 pub fn project_template(global: &str) -> Result<String> {
@@ -782,7 +792,7 @@ pub fn duration(s: &str) -> std::result::Result<SignedDuration, String> {
 pub fn edit(root: &Path, global: bool, f: impl FnOnce(&mut DocumentMut) -> Result<()>) -> Result<()> {
     let path = root.join(FILE);
     // A missing manifest starts as the template and is created only if the edit succeeds.
-    let text = if path.exists() { std::fs::read_to_string(&path).ctx(FILE)? } else { template(global).to_string() };
+    let text = if path.exists() { std::fs::read_to_string(&path).ctx(FILE)? } else { start(global)? };
     let mut doc: DocumentMut = text.parse().map_err(bad)?;
     f(&mut doc)?;
     parse(&doc.to_string(), global)?;
