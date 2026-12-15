@@ -46,6 +46,8 @@ Conventional Commits with a lowercase subject that states the outcome, e.g.
    `publish-homebrew-cask` then updates the cask `skillcask-app`. When the macOS arm64 runner is
    not acquired or notarization fails or times out, the CLI release stands: rerun the failed jobs
    (`gh run rerun <id> --failed`); for a rejection read the printed `notarytool log` first.
+   After an interrupted upload `publish-macos-app` may name assets to delete: delete exactly those
+   from the release (`gh release delete-asset vX.Y.Z <name>`), then rerun the same way.
    When `publish-macos-app` has finished, approve `publish-macos-pkg` the same way (a second
    review); it attaches the signed, notarized installer package for device-managed Macs. It fails,
    never skips, when a signing secret is missing in `release`. A failed package job leaves the
@@ -66,8 +68,12 @@ regenerating:
 - `publish-macos-app` is written by hand, not a dist custom publish job: dist skips those on
   pre-releases and gives them no `contents: write`. It keeps `environment: release`, where the
   signing secrets live. It imports its key non-extractable (`-x`), fails on an empty
-  `MACOS_SIGN_IDENTITY` (bundle.sh would sign ad hoc) and sets `GH_TOKEN` only on its two `gh`
-  steps. `publish-homebrew-cask` is hand-written too and writes the whole cask.
+  `MACOS_SIGN_IDENTITY` (bundle.sh would sign ad hoc) and sets `GH_TOKEN` only on the steps that
+  call `gh`. Its first step, `state`, looks at the release: a rerun builds nothing when the zip and
+  its `.sha256` are there, and fails before the build, naming every asset to delete, when an upload
+  is unfinished or only one of the two is there. It uploads the installer script (only when
+  missing), the zip and the `.sha256` in that order, one call each, never with `--clobber`.
+  `publish-homebrew-cask` is hand-written too and writes the whole cask.
 - `publish-macos-pkg` is hand-written too and runs `macos/pkg.sh` and `macos/Scripts/check-pkg.sh`:
   it keeps `environment: release`, needs `publish-macos-app`, compiles nothing and fails when its
   keychain holds a Developer ID Application certificate, so it signs with the Developer ID
