@@ -2058,7 +2058,8 @@ fn finish_add(ctx: &Ctx, m: &Manifest, plans: &[Planned]) -> Result<()> {
     }
     ctx.save_lock(&lock, &old)?;
     for (req, p) in reqs.iter().zip(plans) {
-        let same = m.skill(&req.name) == Some(req) && old.get(&req.name).is_some_and(|l| l.version == p.c.version);
+        let same =
+            moved.is_empty() && m.skill(&req.name) == Some(req) && old.get(&req.name).is_some_and(|l| Some(l) == lock.get(&req.name));
         crate::ui::done(if same { "unchanged" } else { "added" }, format!("{} = {:?} ({})", req.name, req.constraint, p.c.version));
     }
     for r in report {
