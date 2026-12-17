@@ -625,6 +625,8 @@ fn add_takes_several_specs_at_once() {
     s.put(&format!("/repos/acme/more/zipball/{sha}"), zipball(&[("skills/four/SKILL.md", &skill_md("four"))]));
     let out = p.ok(&["add", "github:acme/tools/three", "github:acme/more"]);
     assert_eq!(out.matches("added").count(), 2, "{out}");
+    let out = p.ok(&["add", "github:acme/more"]);
+    assert!(out.contains("unchanged acme/more") && !out.contains("added"), "a second add changes nothing: {out}");
     assert!(p.read("skills.toml").contains(r#"skills = ["one", "two", "three"]"#) && p.read("skills.toml").contains(r#""acme/more""#));
     assert!(p.exists(".agents/skills/three/SKILL.md") && p.exists(".agents/skills/four/SKILL.md"));
     p.ok(&["status"]);
