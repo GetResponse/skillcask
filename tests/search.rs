@@ -287,3 +287,26 @@ fn add_without_a_manifest_writes_the_global_repositories() {
     assert!(text.contains(&format!("fix = {{ type = \"composer\", url = \"{}\" }}", s.url("/packages.json"))), "{text}");
     assert!(text.contains("\"acme/one\""), "{text}");
 }
+
+/// Regression: the hint went through `search`, which read the metadata of every name containing
+/// the segment and stopped at 30, so on a larger registry it lost the suggestion and warned about a
+/// query nobody typed.
+#[test]
+fn add_suggests_by_the_exact_last_segment_without_reading_every_match() {
+    let s = Server::start();
+    let mut names: Vec<String> = (0..36).map(|i| format!("acme/a-task-{i:02}")).collect();
+    names.push("acme/task".into());
+    s.put("/gl/packages.json", json!({ "packages": [], "metadata-url": "/gl/p2/%package%.json", "available-packages": names }).to_string());
+    for n in &names {
+        s.put(
+            &format!("/gl/p2/{n}.json"),
+            json!({ "packages": { n: [{ "name": n, "version": "1.0.0", "type": "ai-agent-skill", "dist": { "type": "zip", "url": "/x.zip" } }] } })
+                .to_string(),
+        );
+    }
+    let p = Project::new(&s);
+    p.write("skills.toml", &format!("[repositories]\ngl = {{ type = \"composer\", url = \"{}\" }}\npackagist = false\n", s.url("/gl")));
+    let out = p.expect(&["add", "tasks/task"], 1);
+    assert!(out.contains("did you mean acme/task?") && !out.contains("narrow the query"), "{out}");
+    assert!(!s.log().iter().any(|l| l.contains("a-task-")), "{:?}", s.log());
+}

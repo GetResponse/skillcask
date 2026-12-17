@@ -1841,19 +1841,10 @@ fn plan_add(ctx: &Ctx, m: &Manifest, spec: &str, repository: Option<String>) -> 
 /// path in a registry's source for `acme/jira-task`. Not Packagist: its search is a separate service
 /// the failed lookup did not ask. Empty when searching fails.
 fn same_skill_name(ctx: &Ctx, m: &Manifest, name: &str) -> Vec<String> {
-    let last = name.rsplit('/').next().unwrap_or(name);
+    let short = name.rsplit('/').next().unwrap_or(name);
     let repos: Vec<_> = m.allowed_repositories().into_iter().filter(|r| !registry::is_packagist(r)).collect();
-    let Ok(hits) = ctx.registry().and_then(|r| r.search(&repos, last, &m.policy.deny_packages)) else {
-        return Vec::new();
-    };
-    let mut like: Vec<String> = hits
-        .into_iter()
-        .map(|h| h.name)
-        .filter(|n| n != name && n.rsplit('/').next() == Some(last) && manifest::valid_package_name(n))
-        .collect();
-    like.sort();
-    like.dedup();
-    like
+    let Ok(r) = ctx.registry() else { return Vec::new() };
+    r.named_like(&repos, short, &m.policy.deny_packages, 3).into_iter().filter(|n| n != name && manifest::valid_package_name(n)).collect()
 }
 
 /// `skillcask add github:…` for `name` (see `github_spec_of`) when `m` takes that GitHub

@@ -106,6 +106,10 @@ fn packages_url(repo: &Repository) -> Result<Url> {
     Url::parse(&raw).map_err(|e| Error::new(MANIFEST, format!("repository {}: invalid url: {e}", repo.name)))
 }
 
+fn is_skill(m: &serde_json::Map<String, Value>) -> bool {
+    m.get("type").and_then(Value::as_str) == Some("ai-agent-skill") || m.get("extra").and_then(|e| e.get("ai-agent-skill")).is_some()
+}
+
 pub fn is_packagist(repo: &Repository) -> bool {
     Url::parse(&repo.url).ok().and_then(|u| u.host_str().map(|h| h == "packagist.org" || h.ends_with(".packagist.org"))).unwrap_or(false)
 }
@@ -400,11 +404,10 @@ impl Registry {
         Ok(out)
     }
 
-    /// Names come from `available-packages`, inline `packages` or, on GitLab, `provider-includes`;
-    /// each match's metadata is read to keep skill packages only.
-    fn search_names(&self, repo: &Repository, query: &str, deny: &[String]) -> Result<Vec<Hit>> {
+    /// Every name the repository lists, sorted: `available-packages`, inline `packages` or, on
+    /// GitLab, `provider-includes`.
+    fn names(&self, repo: &Repository) -> Result<Vec<String>> {
         let root = self.root(repo)?;
-        let q = query.to_lowercase();
         let mut names: Vec<String> = root
             .1
             .get("available-packages")
@@ -426,6 +429,33 @@ impl Registry {
         }
         names.sort();
         names.dedup();
+        Ok(names)
+    }
+
+    /// Skill packages of `repos` named `<vendor>/<short>`, at most `limit`, for a hint: names are
+    /// compared before any metadata is read, so a common `short` costs at most `limit` requests.
+    /// A repository that fails is skipped without a word.
+    pub fn named_like(&self, repos: &[Repository], short: &str, deny: &[String], limit: usize) -> Vec<String> {
+        let mut out = Vec::new();
+        for repo in repos {
+            let Ok(names) = self.names(repo) else { continue };
+            for n in names.into_iter().filter(|n| n.split_once('/').is_some_and(|(_, s)| s == short) && !crate::policy::denied(deny, n)) {
+                if out.len() == limit {
+                    return out;
+                }
+                if !out.contains(&n) && self.metadata(repo, &n).ok().flatten().is_some_and(|(list, _)| list.iter().any(is_skill)) {
+                    out.push(n);
+                }
+            }
+        }
+        out
+    }
+
+    /// Each match's metadata is read to keep skill packages only.
+    fn search_names(&self, repo: &Repository, query: &str, deny: &[String]) -> Result<Vec<Hit>> {
+        let root = self.root(repo)?;
+        let q = query.to_lowercase();
+        let mut names = self.names(repo)?;
         names.retain(|n| n.contains(&q) && !crate::policy::denied(deny, n));
         // A match after the vendor first: a query that is the vendor matches every package.
         names.sort_by_key(|n| !n.split_once('/').map_or(n.as_str(), |(_, short)| short).contains(&q));
@@ -448,15 +478,9 @@ impl Registry {
         let mut out = Vec::new();
         for n in names {
             let Some((list, _)) = self.metadata(repo, &n)? else { continue };
-            let newest = list
-                .iter()
-                .filter(|m| {
-                    m.get("type").and_then(Value::as_str) == Some("ai-agent-skill")
-                        || m.get("extra").and_then(|e| e.get("ai-agent-skill")).is_some()
-                })
-                .max_by_key(|m| {
-                    ["version_normalized", "version"].iter().find_map(|k| m.get(*k).and_then(Value::as_str).and_then(Version::parse))
-                });
+            let newest = list.iter().filter(|m| is_skill(m)).max_by_key(|m| {
+                ["version_normalized", "version"].iter().find_map(|k| m.get(*k).and_then(Value::as_str).and_then(Version::parse))
+            });
             if let Some(m) = newest {
                 let extra = m.get("extra");
                 out.push(Hit {
