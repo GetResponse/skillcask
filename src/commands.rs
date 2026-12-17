@@ -143,7 +143,7 @@ impl Ctx {
         if self.s.config.join(manifest::FILE).exists() {
             Manifest::load(&self.s.config, self.s.global)
         } else {
-            manifest::layered(manifest::template(self.s.global), self.s.global)
+            manifest::layered(&manifest::start(self.s.global)?, self.s.global)
         }
     }
 
@@ -1716,11 +1716,7 @@ pub fn init(ctx: &Ctx) -> Result<()> {
     if path.exists() {
         bail!(MANIFEST, "{shown} already exists");
     }
-    let global = crate::scope::config_dir().map(|d| d.join(manifest::FILE)).filter(|g| !ctx.s.global && g.is_file());
-    let text = match global {
-        Some(g) => manifest::project_template(&std::fs::read_to_string(&g).ctx(g.display())?).ctx(g.display())?,
-        None => manifest::template(ctx.s.global).into(),
-    };
+    let text = manifest::start(ctx.s.global)?;
     std::fs::create_dir_all(&ctx.s.config).ctx(ctx.s.config.display())?;
     std::fs::write(&path, text).ctx(&shown)?;
     crate::ui::done("created", &shown);
@@ -1822,9 +1818,16 @@ fn plan_add(ctx: &Ctx, m: &Manifest, spec: &str, repository: Option<String>) -> 
             && existing.is_none()
             && e.hint.is_none()
             && e.msg.starts_with(&format!("package {name} not found in repositories"));
-        match github_hint(m, &name, typed.as_deref()).filter(|_| missing) {
-            Some(cmd) => e.hint(format!("if {name} is a GitHub repository, run {cmd}")),
-            None => e,
+        if !missing {
+            return e;
+        }
+        let like = same_skill_name(ctx, m, &name);
+        let like = (!like.is_empty())
+            .then(|| format!("did you mean {}? a package is named vendor/name, not by its path in a repository", like.join(", ")));
+        let github = github_hint(m, &name, typed.as_deref()).map(|cmd| format!("if {name} is a GitHub repository, run {cmd}"));
+        match [like, github].into_iter().flatten().collect::<Vec<_>>() {
+            h if h.is_empty() => e,
+            h => e.hint(h.join("; ")),
         }
     })?;
     let c = registry::select(&cands, &name, constraint.as_deref().unwrap_or("*"), m.min_release_age(&repo), Timestamp::now())?;
@@ -1832,6 +1835,16 @@ fn plan_add(ctx: &Ctx, m: &Manifest, spec: &str, repository: Option<String>) -> 
     let (skills, rename) = existing.map(|e| (e.skills, e.rename)).unwrap_or_default();
     let req = SkillReq { name, constraint, repository, skills, rename, ..Default::default() };
     Ok(Planned { req, repo, c, must_have: Vec::new() })
+}
+
+/// Packages of the allowed repositories whose name ends like `name`'s: `tasks/jira-task` taken from a
+/// path in a registry's source for `acme/jira-task`. Not Packagist: its search is a separate service
+/// the failed lookup did not ask. Empty when searching fails.
+fn same_skill_name(ctx: &Ctx, m: &Manifest, name: &str) -> Vec<String> {
+    let short = name.rsplit('/').next().unwrap_or(name);
+    let repos: Vec<_> = m.allowed_repositories().into_iter().filter(|r| !registry::is_packagist(r)).collect();
+    let Ok(r) = ctx.registry() else { return Vec::new() };
+    r.named_like(&repos, short, &m.policy.deny_packages, 3).into_iter().filter(|n| n != name && manifest::valid_package_name(n)).collect()
 }
 
 /// `skillcask add github:…` for `name` (see `github_spec_of`) when `m` takes that GitHub

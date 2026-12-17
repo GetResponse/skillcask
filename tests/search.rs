@@ -250,3 +250,63 @@ fn search_caps_fetched_metadata_and_says_how_to_narrow() {
     let out = p.ok(&["search", "x"]);
     assert!(out.contains("35 packages match; only the first 30 are checked; narrow the query"), "{out}");
 }
+
+/// Regression: a project without `skills.toml` searched only Packagist and GitHub, not the
+/// registry of the global manifest that `init` would have copied (D58), and `add` of a name taken
+/// from the registry's source path said only "not found".
+#[test]
+fn a_project_without_a_manifest_uses_the_global_repositories() {
+    let s = Server::start();
+    let p = beta_project(&s);
+    std::fs::remove_file(p.path().join("skills.toml")).unwrap();
+    let dir = p.home().join(".config/skillcask");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("skills.toml"),
+        format!("[repositories]\ngl = {{ type = \"composer\", url = \"{}\" }}\npackagist = false\ngithub = false\n", s.url("/gl")),
+    )
+    .unwrap();
+
+    let out = p.ok(&["search", "--no-skills-sh", "beta"]);
+    assert!(out.contains("acme/beta  beta desc"), "{out}");
+
+    let out = p.expect(&["add", "skills/beta"], 1);
+    assert!(out.contains("package skills/beta not found in repositories gl"), "{out}");
+    assert!(out.contains("did you mean acme/beta?"), "{out}");
+    assert!(!p.exists("skills.toml"));
+}
+
+#[test]
+fn add_without_a_manifest_writes_the_global_repositories() {
+    let s = Server::start();
+    s.simple("acme/one", "1.0.0", "one");
+    let p = Project::new(&s);
+    p.global_manifest(&s, "");
+    p.ok(&["add", "acme/one"]);
+    let text = p.read("skills.toml");
+    assert!(text.contains(&format!("fix = {{ type = \"composer\", url = \"{}\" }}", s.url("/packages.json"))), "{text}");
+    assert!(text.contains("\"acme/one\""), "{text}");
+}
+
+/// Regression: the hint went through `search`, which read the metadata of every name containing
+/// the segment and stopped at 30, so on a larger registry it lost the suggestion and warned about a
+/// query nobody typed.
+#[test]
+fn add_suggests_by_the_exact_last_segment_without_reading_every_match() {
+    let s = Server::start();
+    let mut names: Vec<String> = (0..36).map(|i| format!("acme/a-task-{i:02}")).collect();
+    names.push("acme/task".into());
+    s.put("/gl/packages.json", json!({ "packages": [], "metadata-url": "/gl/p2/%package%.json", "available-packages": names }).to_string());
+    for n in &names {
+        s.put(
+            &format!("/gl/p2/{n}.json"),
+            json!({ "packages": { n: [{ "name": n, "version": "1.0.0", "type": "ai-agent-skill", "dist": { "type": "zip", "url": "/x.zip" } }] } })
+                .to_string(),
+        );
+    }
+    let p = Project::new(&s);
+    p.write("skills.toml", &format!("[repositories]\ngl = {{ type = \"composer\", url = \"{}\" }}\npackagist = false\n", s.url("/gl")));
+    let out = p.expect(&["add", "tasks/task"], 1);
+    assert!(out.contains("did you mean acme/task?") && !out.contains("narrow the query"), "{out}");
+    assert!(!s.log().iter().any(|l| l.contains("a-task-")), "{:?}", s.log());
+}
