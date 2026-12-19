@@ -59,7 +59,10 @@ impl Server {
         let ca_file = tmp.path().join("ca.pem");
         std::fs::write(&ca_file, ca_cert.pem()).unwrap();
 
-        let config = rustls::ServerConfig::builder()
+        // aws-lc-rs, the provider ureq 3.6 uses; builder() is deprecated from rustls 0.23.49.
+        let config = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_no_client_auth()
             .with_single_cert(vec![leaf_cert.der().clone()], rustls::pki_types::PrivateKeyDer::Pkcs8(leaf_key.serialize_der().into()))
             .unwrap();
