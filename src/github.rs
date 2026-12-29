@@ -50,13 +50,14 @@ pub fn is_api_host(url: &url::Url) -> bool {
 /// How to authenticate to the API in use: `GITHUB_TOKEN` reaches the trusted host only.
 pub fn token_hint() -> String {
     let Ok(u) = url::Url::parse(&api()) else { return "GITHUB_TOKEN".into() };
-    if on_trusted_host(&u) {
-        return "GITHUB_TOKEN".into();
-    }
+    if on_trusted_host(&u) { "GITHUB_TOKEN".into() } else { stored_token_hint(&u) }
+}
+
+fn stored_token_hint(u: &url::Url) -> String {
     let host = u.host_str().unwrap_or_default();
     format!(
         "a token for {host} (`skillcask auth set {} --username oauth2`, or github-oauth in auth.json)",
-        u.origin().ascii_serialization()
+        crate::http::host_arg(&u.origin().ascii_serialization())
     )
 }
 
@@ -91,9 +92,10 @@ pub fn is_sha(r: &str) -> bool {
 
 fn get(http: &Http, name: &str, path: &str) -> Result<Value> {
     let url = format!("{}{path}", repository(name).url);
-    http.get_json(&url)?.ok_or_else(|| {
+    http.json_or_missing(&url)?.map_err(|m| {
         // GitHub answers 404, not 401, for a private repository read without a token.
-        let hint = if http.has_credential(&url) { String::new() } else { format!("; private repositories need {}", token_hint()) };
+        let hint =
+            if m.elsewhere || http.has_credential(&url) { String::new() } else { format!("; private repositories need {}", token_hint()) };
         Error::new(MANIFEST, format!("GitHub: {name}: {path:?} not found (no such repository, ref or tag?{hint})"))
     })
 }
@@ -355,6 +357,13 @@ pub fn advisories(http: &Http, repository: &str, package: &str) -> Result<Option
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_token_hint_quotes_an_ipv6_host_in_the_command() {
+        let hint = |u: &str| stored_token_hint(&url::Url::parse(u).unwrap());
+        assert!(hint("https://[::1]:8443/api/v3").contains("`skillcask auth set \"https://[::1]:8443\" --username oauth2`"));
+        assert!(hint("https://ghe.example.com/api/v3").contains("`skillcask auth set https://ghe.example.com --username oauth2`"));
+    }
 
     #[test]
     fn discovers_outermost_skills() {

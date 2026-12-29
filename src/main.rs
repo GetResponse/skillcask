@@ -68,7 +68,7 @@ struct Cli {
 enum AuthCmd {
     /// Store a token for a host; asked without echo, or read from stdin when piped.
     Set {
-        /// host or host:port
+        /// host, host:port or an https:// URL
         host: String,
         /// PRIVATE-TOKEN sends a GitLab PRIVATE-TOKEN header, oauth2 a Bearer token, any other
         /// name HTTP Basic.
@@ -77,6 +77,7 @@ enum AuthCmd {
     },
     /// Remove the stored token of a host.
     Remove {
+        /// host, host:port or an https:// URL
         host: String,
         #[arg(long, default_value = credential::PRIVATE_TOKEN)]
         username: String,
@@ -437,14 +438,9 @@ fn run(cli: Cli) -> Result<(), Error> {
 
 fn auth(cmd: &AuthCmd) -> Result<(), Error> {
     let (AuthCmd::Set { host, username } | AuthCmd::Remove { host, username }) = cmd;
-    // Accepts a URL too; git's helpers key credentials by host and port.
-    let url = url::Url::parse(host).or_else(|_| url::Url::parse(&format!("https://{host}")));
-    let Some(key) = url
-        .ok()
-        .filter(|u| u.scheme() == "https")
-        .and_then(|u| Some(u.host_str()?.to_string() + &u.port().map(|p| format!(":{p}")).unwrap_or_default()))
-    else {
-        return Err(Error::new(MANIFEST, format!("invalid host {host:?}")));
+    let Some(key) = credential::host_key(host) else {
+        // Not repeated: a token pasted in the wrong place would end up in a log.
+        return Err(Error::new(MANIFEST, "invalid host").hint("give a host, host:port or https:// URL, without a password"));
     };
     match cmd {
         AuthCmd::Set { .. } => {
