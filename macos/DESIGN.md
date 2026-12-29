@@ -251,13 +251,15 @@ Code comments cite these by number.
   first" lists it last, after the installed skills. One with audit findings is an amber row
   ("1 finding"), counted like any other; its detail header still states only the state, as for a
   project skill. The Overview strip ends with a grey "11 untracked" (those without findings) and
-  says "All match the lock" only when there is none. The banner of My Skills without a project
+  says "All match the lock" only when there is none. In a narrow column its counts sit over the
+  checked time and wrap, each whole with its dot (all five need 449 pt or more; the 400 pt minimum
+  column has 352). The banner of My Skills without a project
   shows only when at least one skill is adoptable, in the info tone: "9 skills here can be adopted."
   Review applies the Untracked chip, selects the first adoptable row without findings (the first
   one with findings only when every adoptable row has some) and clears a search only when it hides
-  every such row. The
-  list scrolls to a row selected from outside it. The detail's strips are neutral; the adoptable
-  one promises updates, and security checks only when `audit` answered without the skill.
+  every such row. The list scrolls to a row selected from outside it, also when the row arrives
+  after the selection. The detail's strips are neutral; the adoptable one promises
+  updates, and security checks only when `audit` answered without the skill.
 
 ## Open questions
 

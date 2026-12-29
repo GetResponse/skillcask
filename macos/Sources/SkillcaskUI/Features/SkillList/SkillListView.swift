@@ -197,16 +197,20 @@ struct SkillListView: View {
             actions: actions, link: link)
     }
 
-    /// What the list scrolls to; with the scope, since two scopes can have the same skill selected.
+    /// What the list scrolls to; with the scope, since two scopes can have the same skill selected, and whether the
+    /// list has the row: a skill just added is selected before the refresh that brings its row.
     private struct ScrollTarget: Hashable {
         let scope: Scope
         let selection: SkillEntry.ID?
+        let hasRow: Bool
     }
 
     private func list(_ rows: [SkillEntry], state: ListState) -> some View {
         @Bindable var store = store
         let isOffline = state.isOffline
         let showsActions = !state.isRunning
+        let target = ScrollTarget(
+            scope: store.scope, selection: store.selection, hasRow: rows.contains { $0.id == store.selection })
         return ScrollViewReader { proxy in
             List(selection: $store.selection) {
                 ForEach(rows) { entry in
@@ -226,10 +230,10 @@ struct SkillListView: View {
             // A row selected from elsewhere (the Overview's Review, "Show caveman") can be off screen; without an
             // anchor a row in view stays where it is. A task that yields first, not `onChange`: Review's chip
             // also makes the header taller, and the scroll has to come after that layout.
-            .task(id: ScrollTarget(scope: store.scope, selection: store.selection)) {
+            .task(id: target) {
                 await Task.yield()
                 guard !Task.isCancelled else { return }
-                if let selection = store.selection {
+                if target.hasRow, let selection = target.selection {
                     proxy.scrollTo(selection)
                 }
             }

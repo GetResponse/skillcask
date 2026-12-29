@@ -55,6 +55,40 @@ import Testing
         #expect(table.numberOfRows == 41 && Self.showsLastRow(table))
     }
 
+    /// Add Skill selects the new skill before the refresh that brings its row: the list scrolls once the row is
+    /// there. Later refreshes, with the row or without it, leave the list where the user scrolled it.
+    @Test(.timeLimit(.minutes(1))) func aRowThatArrivesAfterItsSelectionIsScrolledTo() async throws {
+        let stores = Boot.fixtures(selecting: .personal, selection: nil)
+        let store = try #require(stores.app.store(for: .personal))
+        let before = try FlowTests.untracked(Array(Self.long.dropLast()), findings: [])
+        let after = try FlowTests.untracked(Self.long, findings: [])
+        store.preload(snapshot: before)
+        let (window, host) = Self.open(Self.list(store, stores))
+        defer { window.close() }
+        let table = try #require(Self.table(in: host))
+
+        store.selection = "z"
+        try await Self.settle(window, host, turns: 5) { false }
+        #expect(store.selection == "z" && table.numberOfRows == 40)
+        #expect(table.visibleRect.minY < Size.row, "no row to scroll to yet")
+
+        store.preload(snapshot: after, selection: "z")
+        try await Self.settle(window, host) { table.numberOfRows == 41 && Self.showsLastRow(table) }
+        #expect(table.numberOfRows == 41 && Self.showsLastRow(table))
+
+        table.scrollRowToVisible(0)
+        try await Self.settle(window, host, turns: 2) { false }
+        let top: CGFloat = table.visibleRect.minY
+        #expect(top < Size.row, "scrolled back to the top")
+        // The row stays, then goes away with its selection kept.
+        for (snapshot, count) in [(try FlowTests.untracked(Self.long, findings: ["a10"]), 41), (before, 40)] {
+            store.preload(snapshot: snapshot, selection: "z")
+            try await Self.settle(window, host, turns: 5) { false }
+            #expect(table.numberOfRows == count)
+            #expect(table.visibleRect.minY == top, "a refresh to \(count) rows moved the list")
+        }
+    }
+
     // MARK: - Host
 
     private static func list(_ store: ScopeStore, _ stores: Boot.Stores) -> AnyView {

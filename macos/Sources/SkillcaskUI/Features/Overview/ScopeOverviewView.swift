@@ -144,7 +144,9 @@ struct ScopeOverviewView: View {
     }
 
     /// The counts, then `Checked 4 min ago  Check Now` at the trailing end; the counts over the checked line when
-    /// the column is narrow (the board's `flex-wrap: wrap`). Loading: spinner, words and a skeleton bar.
+    /// the column is narrow (the board's `flex-wrap: wrap`), and on as many lines as they need: a count moves to
+    /// the next line whole, with its dot, and nothing else is drawn between two counts. Loading: spinner,
+    /// words and a skeleton bar.
     @ViewBuilder private func strip(_ strip: OverviewStrip) -> some View {
         Group {
             if strip.isLoading {
@@ -160,7 +162,7 @@ struct ScopeOverviewView: View {
                         checked(strip)
                     }
                     VStack(alignment: .leading, spacing: Spacing.xs) {
-                        HStack(spacing: Self.stripGap) { counts(strip) }
+                        FlowLayout(spacing: Self.stripGap, lineSpacing: Spacing.xs) { counts(strip) }
                         checked(strip)
                     }
                 }
