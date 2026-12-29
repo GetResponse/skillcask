@@ -2365,7 +2365,7 @@ fn nothing_checked(failed: &[(&str, &Error)]) -> Error {
     for (package, e) in &failed[1..] {
         let c = cause(e);
         if !seen.contains(&c) {
-            ui::warn(led_by(package, &e.msg));
+            ui::warn(led_by(package, &e.line()));
             seen.push(c);
         }
     }

@@ -394,6 +394,22 @@ fn only_the_first_failure_has_a_hint_line() {
 }
 
 #[test]
+fn when_no_package_can_be_checked_a_warning_carries_its_remedy() {
+    let (s, other) = (Server::start(), Server::start());
+    let p = refused_by_two(&s, &other, "");
+    for args in [&["outdated"][..], &["outdated", "--json"]] {
+        let (code, out, err) = run(&p, args);
+        assert_eq!((code, out.as_str()), (2, ""), "{err}");
+        let warning = err.lines().find(|l| l.starts_with("warning: corp/two: https://")).unwrap_or_else(|| panic!("{err}"));
+        assert!(warning.contains(REMEDY), "{err}");
+        // The `hint:` line belongs to the error that ends the command.
+        let (_, end) = err.split_once("\nerror: https://").unwrap_or_else(|| panic!("{err}"));
+        assert!(end.contains("one.json: HTTP 403") && end.contains("\n  hint: replace it in COMPOSER_AUTH"), "{err}");
+        assert_eq!((err.matches("  hint: ").count(), err.contains("s3cret")), (1, false), "{err}");
+    }
+}
+
+#[test]
 fn an_error_prints_no_credentials() {
     let s = Server::start();
     let mut p = behind(&s, &["acme/one", "acme/two"]);
