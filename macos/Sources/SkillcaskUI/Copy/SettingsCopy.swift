@@ -7,6 +7,7 @@ import SkillcaskCore
 ///
 /// Invented (no board draws them): `chosenInSettings`, `toolNotFound`, `chooseTool`, `skillsShNotSet`,
 /// `couldNotSaveSkillsSh`, `skillsShNotSaved`, `gitHubUnknown`, `gitHubSignedIn`, `signOut`, `unknownNote`,
+/// `gitHubTokenRefused`, `gitHubAccessDenied`, `removeToken`, `tokenOrder`, `tokenNote(_:scopes:)`,
 /// `couldNotSignIn`, `couldNotSignOut`, `redacted`, `tokenStored`, `tokenStoredByHelper`, `tokenNoteNeutral`,
 /// `credentialsNotSaved`, `refusedVariable`, `removeVariable` (the board's
 /// aria-label "Remove" with the name), `adoptedSummary(folders:bytes:)`'s singular and empty forms, `noAdopted`,
@@ -113,6 +114,44 @@ public enum SettingsCopy {
     public static let gitHubUnknown = "Unknown"
     /// This session stored a token. Invented.
     public static let gitHubSignedIn = "Signed in"
+    /// GitHub refused the token it was sent (HTTP 401). Invented.
+    public static let gitHubTokenRefused = "Token refused"
+    /// `auth remove` beside a refused token, which may be from an earlier session: not a Sign Out. Invented.
+    public static let removeToken = "Remove Token"
+    /// GitHub denied access (HTTP 403). Invented.
+    public static let gitHubAccessDenied = "Access denied"
+    /// Closes every note about a refusal: the token saved here is not the first the CLI sends. Invented.
+    static let tokenOrder = "A token from \(StripCopy.otherTokenSources) is sent before the one saved here."
+
+    /// Under a refused token or a denied access: what GitHub answered, for which `scopes` (sidebar names), since
+    /// another scope's checks may work, and what to do. Nil for the other states. Invented.
+    static func tokenNote(_ status: CLISettingsStore.TokenStatus, scopes: [String]) -> String? {
+        let place = AddSkillCopy.some(scopes)
+        let refused = "GitHub refused the token it was sent for \(place)"
+        let said: String
+        switch status {
+        case .refused(.stored):
+            said = refused + ". It may have expired or been revoked. Enter a new one below, or remove it."
+        case .refused(.again): said = refused + ", also after a new one was saved here."
+        case .refused(.elsewhere):
+            said = refused + ". It is not one saved here; git’s credential helper may hold another."
+        case .denied: said = "GitHub denied access for \(place). " + StripCopy.deniedCause
+        case .unknown, .signedIn, .signedOut: return nil
+        }
+        return said + " " + tokenOrder
+    }
+
+    /// The GitHub row's state.
+    public static func gitHubState(_ status: CLISettingsStore.TokenStatus) -> String {
+        switch status {
+        case .unknown: gitHubUnknown
+        case .signedIn: gitHubSignedIn
+        case .signedOut: signedOut
+        case .refused: gitHubTokenRefused
+        case .denied: gitHubAccessDenied
+        }
+    }
+
     public static let signIn = "Sign in to GitHub…"
     /// Runs `auth remove`. Invented.
     public static let signOut = "Sign Out"

@@ -2,7 +2,9 @@ import SkillcaskCore
 import SwiftUI
 
 /// Settings › Updates (Settings-States board, left window): the `Skillcask app` group (U5, D51) while the update check
-/// is on, then check-on-open, the GitHub sign-in state with the rate limit note, and the token field.
+/// is on, then check-on-open, the GitHub sign-in state with the rate limit note, and the token field. A token GitHub
+/// refused, or denied access with, is said to be (`CLISettingsStore.TokenStatus`), with the field to replace it and
+/// Remove Token unless this session removed it.
 ///
 /// The token lives only in this view's `token` while it is typed: Save copies it into the `auth set` run's stdin,
 /// empties the field before the run starts, and the field is emptied again when the tab goes away. It is never
@@ -38,7 +40,7 @@ struct UpdatesPane: View {
                     gitHubColumn
                 }
             }
-            if store.gitHub != .signedIn {
+            if status.showsTokenField {
                 SettingsGroup {
                     SettingsRow(label: SettingsCopy.gitHubToken, alignment: .top) {
                         tokenColumn
@@ -53,22 +55,18 @@ struct UpdatesPane: View {
         app.cliSettings
     }
 
-    private var stateLabel: String {
-        switch store.gitHub {
-        case .unknown: SettingsCopy.gitHubUnknown
-        case .signedIn: SettingsCopy.gitHubSignedIn
-        case .signedOut: SettingsCopy.signedOut
-        }
+    private var status: CLISettingsStore.TokenStatus {
+        store.tokenStatus
     }
 
     @ViewBuilder private var gitHubColumn: some View {
         VStack(alignment: .leading, spacing: Spacing.inline) {
             HStack(spacing: Spacing.s) {
-                Text(stateLabel)
+                Text(SettingsCopy.gitHubState(status))
                     .font(Font.Token.body)
                     .foregroundStyle(Color.textPrimary)
-                if store.gitHub == .signedIn {
-                    Button(SettingsCopy.signOut, action: signOut)
+                if store.showsRemoveToken {
+                    Button(status == .signedIn ? SettingsCopy.signOut : SettingsCopy.removeToken, action: signOut)
                         .controlSize(.small)
                         .disabled(app.cliContext == nil || store.isChangingToken)
                 } else {
@@ -80,7 +78,9 @@ struct UpdatesPane: View {
                         .controlSize(.small)
                 }
             }
-            switch store.gitHub {
+            switch status {
+            case .refused, .denied:
+                MessageStrip(.warning, text: store.tokenNote ?? "", density: .strip)
             case .signedIn:
                 SettingsCaption(
                     store.tokenStorage == .keychain ? SettingsCopy.tokenStored : SettingsCopy.tokenStoredByHelper)

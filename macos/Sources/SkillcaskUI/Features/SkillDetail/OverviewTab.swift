@@ -13,6 +13,7 @@ import SwiftUI
 /// "Available to" is built from `status.targets` and `doctor`'s per-target link problems (`AgentIndex`).
 struct OverviewTab: View {
     let content: OverviewContent
+    /// The last successful check for updates (`ScopeSnapshot.updatesCheckedAt`); nil draws no footnote.
     let checkedAt: Date?
     /// Selects a requiring skill (the dependency strip's "Show caveman").
     var onShowSkill: (String) -> Void = { _ in }
@@ -262,12 +263,11 @@ struct OverviewTab: View {
         .fixedSize()
     }
 
-    /// `Last checked 4 min ago from skills.lock. …`, `skills.lock` in mono (Main board).
+    /// `Updates last checked 4 min ago. …`
     private func footnote(_ date: Date) -> some View {
-        FailureBanner.styled(
-            DetailOverviewCopy.lastChecked(date), fragment: DetailOverviewCopy.lockFile, font: Font.Token.caption
-        )
-        .foregroundStyle(Color.textSecondary)
-        .fixedSize(horizontal: false, vertical: true)
+        Text(DetailOverviewCopy.lastChecked(date))
+            .font(Font.Token.caption)
+            .foregroundStyle(Color.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }

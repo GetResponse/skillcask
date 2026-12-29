@@ -1,3 +1,4 @@
+import Foundation
 import SkillcaskCore
 import SkillcaskDomain
 
@@ -36,6 +37,47 @@ public enum ShellCopy {
     public static let openInTerminal = "Open in Terminal"
     /// What VoiceOver reads for the Update All badge is `CountBadge`'s; the button's own help text.
     public static let updateAllHelp = "Update every package with a newer version inside its range"
+
+    /// A check for updates is in flight: Update All's help, a skill's header and the Versions callouts. Invented.
+    static let checkingForUpdates = "Checking for updates…"
+
+    /// Update All's help per state (`ToolbarRules.UpdateAllState`): what it does, or why it is disabled. The times
+    /// are clock times, not "4 min ago": a tooltip is not drawn again as time passes. Invented but
+    /// `updateAllHelp`.
+    static func updateAllHelp(
+        _ state: ToolbarRules.UpdateAllState, token: CLISettingsStore.RefusedToken = .stored,
+        timeZone: TimeZone = .current
+    ) -> String {
+        switch state {
+        case .available, .notLoaded: updateAllHelp
+        case .notChecked: "Updates not checked yet. Scope › \(checkSkillsForUpdates) looks for newer versions."
+        case .busy: "A command is running."
+        case .checking: checkingForUpdates
+        case .failed(let error): StripCopy.checkFailure(error, hadCheck: false, token: token)
+        case .upToDate(let date): "No newer versions\(asOf(date, timeZone: timeZone))."
+        case .waiting(let outside, let cooldown, let date):
+            "Nothing to update\(asOf(date, timeZone: timeZone)): "
+                + [
+                    outside == 0
+                        ? nil
+                        : outside == 1
+                            ? "1 package has a newer version outside its range"
+                            : "\(outside) packages have newer versions outside their ranges",
+                    cooldown == 0
+                        ? nil
+                        : cooldown == 1
+                            ? "1 package has a newer version inside the minimum release age"
+                            : "\(cooldown) packages have newer versions inside the minimum release age",
+                ]
+                .compactMap { $0 }.joined(separator: ", ") + "."
+        }
+    }
+
+    /// ` as of 30 Oct, 16:23`.
+    private static func asOf(_ date: Date, timeZone: TimeZone) -> String {
+        " as of \(Formatters.dayMonth(date, timeZone: timeZone)), \(Formatters.time(date, timeZone: timeZone))"
+    }
+
     public static let syncHelp = "Install exactly what skills.lock pins"
     /// Sync's help when a row needs sync: plain `install` resolves skills.toml and rewrites the lock. Invented.
     public static let resolveHelp = "Resolve skills.toml, update skills.lock and install"
@@ -86,6 +128,8 @@ public enum ShellCopy {
     public static let adopt = DetailCopy.adopt
     public static let revealInFinder = "Reveal in Finder"
     public static let scopeMenu = "Scope"
+    /// Scope › Check Skills for Updates runs `outdated`; the app menu's Check for Updates… is the app's own. Invented.
+    public static let checkSkillsForUpdates = "Check Skills for Updates"
     public static let repair = "Repair"
     public static let refresh = "Refresh"
     public static let viewMenu = "View"

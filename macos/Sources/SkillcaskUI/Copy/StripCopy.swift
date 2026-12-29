@@ -39,14 +39,65 @@ public enum StripCopy {
     /// The same strip when the whole refresh failed and the last snapshot stays (`ScopeStore.refreshError`).
     /// Invented.
     public static let refreshFailed = "Couldn’t refresh: this is what the last refresh read."
-    /// The same strip when `outdated` failed other than offline (`ScopeStore.checkError`). Invented.
-    public static let checkFailed = "Couldn’t check for updates: updates are from the last check."
+    /// The lead of every failed check but the rate limit's. Invented.
+    static let couldNotCheck = "Couldn’t check for updates"
+    /// The same strip when GitHub refused the token (HTTP 401) and it may be the stored one; its link is Open
+    /// Settings. Invented.
+    public static let checkTokenRefused =
+        couldNotCheck + ": GitHub refused the stored token. Replace or remove it in Settings."
+    /// The same after a token refused before was replaced in Settings this session: the CLI may be sending another
+    /// one. Invented.
+    public static let checkTokenRefusedAgain =
+        couldNotCheck + ": GitHub refused the token again. It may come from \(otherTokenSources), which is sent before "
+        + "the one saved in Settings."
+    /// The same after Settings removed its token this session: the refused one is another. git's credential helper
+    /// can still answer, with a login under another username or a token stored from a terminal. Invented.
+    public static let checkTokenRefusedElsewhere =
+        couldNotCheck + ": GitHub refused a token that is not saved in Settings. It may come from "
+        + "auth.json, COMPOSER_AUTH, GITHUB_TOKEN, GH_TOKEN or git’s credential helper."
+    /// The same strip for GitHub's HTTP 403, which a valid token gets too, and a request without one. Invented.
+    public static let checkAccessDenied =
+        couldNotCheck + ": GitHub denied access. " + deniedCause
+    /// Why GitHub answers 403. Invented.
+    static let deniedCause =
+        "The token it was sent, if any, may lack access to a repository or need SSO authorisation."
+    /// Where the CLI looks for a token before git's credential helper, which Settings writes to (`src/http.rs`
+    /// `Auth::load`). Invented.
+    static let otherTokenSources = "auth.json, COMPOSER_AUTH, GITHUB_TOKEN or GH_TOKEN"
+
+    /// The refusal's sentence for the token it may be about.
+    static func tokenRefused(_ token: CLISettingsStore.RefusedToken) -> String {
+        switch token {
+        case .stored: checkTokenRefused
+        case .again: checkTokenRefusedAgain
+        case .elsewhere: checkTokenRefusedElsewhere
+        }
+    }
+
     /// The same strip when `outdated` met GitHub's rate limit (D75): not offline, so the list has no strip. Invented.
     public static let checkRateLimited = "GitHub’s rate limit was reached: updates are from the last check."
+    /// `checkRateLimited` before any check succeeded. Invented.
+    public static let checkRateLimitedFirst = "GitHub’s rate limit was reached: updates could not be checked."
+    /// Closes the sentence of a failed check when an earlier one succeeded: the updates shown are that one's.
+    static let fromLastCheck = "Updates are from the last check."
 
-    /// The check-failed strip's sentence for `error`.
-    public static func checkFailure(_ error: CLIError) -> String {
-        GitHubRateLimit(error) == nil ? checkFailed : checkRateLimited
+    /// The failed-check strip's sentence for `error`: what happened, and that the updates shown are older only when
+    /// a check ever succeeded (`hadCheck`). `token` is what this session knows of a refused token
+    /// (`CLISettingsStore.refusedToken`).
+    public static func checkFailure(
+        _ error: CLIError, hadCheck: Bool, token: CLISettingsStore.RefusedToken = .stored
+    ) -> String {
+        let cause: String
+        switch CheckFailure(error) {
+        case .tokenRefused: return tokenRefused(token)
+        case .accessDenied: return checkAccessDenied
+        case .rateLimited: return hadCheck ? checkRateLimited : checkRateLimitedFirst
+        case .hostRefused(let host): cause = couldNotCheck + ": \(host) needs you to sign in."
+        case .hostDenied(let host): cause = couldNotCheck + ": \(host) denied access."
+        case .offline: cause = couldNotCheck + ": the network or a source can’t be reached."
+        case .other(let sentence): cause = couldNotCheck + ". " + sentence
+        }
+        return hadCheck ? cause + " " + fromLastCheck : cause
     }
 
     /// The partial-refresh strip's link once its details show. Invented (its other state is `OutcomeCopy.details`).

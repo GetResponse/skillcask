@@ -319,7 +319,8 @@ enum AddSkillSamples {
     static func apiSnapshot(
         dropOutdated package: String? = nil, _ edit: ([[String: Any]]) -> [[String: Any]]
     ) -> ScopeSnapshot {
-        ScopeSnapshot(
+        let checkedAt = Date(timeIntervalSinceNow: -4 * 60)
+        return ScopeSnapshot(
             status: DesignFixtures.decode(
                 StatusDocument.self, json: edited("status.api", key: "entries") { edit($0) }),
             audit: DesignFixtures.decode(AuditDocument.self, "audit.api"),
@@ -329,7 +330,7 @@ enum AddSkillSamples {
                 json: edited("outdated.api", key: "packages") { rows in
                     rows.filter { $0["package"] as? String != package }
                 }),
-            checkedAt: Date(timeIntervalSinceNow: -4 * 60))
+            checkedAt: checkedAt, updatesCheckedAt: checkedAt)
     }
 
     private static func edited(

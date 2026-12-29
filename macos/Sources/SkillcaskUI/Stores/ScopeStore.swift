@@ -94,8 +94,8 @@ import SkillcaskDomain
     public private(set) var refreshError: CLIError?
     /// Why the last `outdated` failed. Cleared by one that answers.
     public private(set) var checkError: CLIError?
-    /// The last `outdated` failed on the network: the list stays offline through local refreshes until a check
-    /// answers, or fails on GitHub's rate limit, which shows the network is back.
+    /// The last `outdated` failed on the network: the list stays offline through local refreshes until the next
+    /// check, which succeeds or fails for a reason of its own that the failed-check strip then names.
     private var checkFailedOffline = false
     /// The last refresh read `status` but `audit` or `doctor` failed: the findings or Health on screen are the
     /// previous ones (or missing on a first load), and the Overview header says so. Cleared by a refresh in which
@@ -125,6 +125,31 @@ import SkillcaskDomain
     public private(set) var detail: SkillDetail?
     public private(set) var isLoadingDetail = false
 
+    /// What a command told about the GitHub token, for Settings › Updates.
+    enum TokenAnswer: Hashable {
+        /// Who asked. The two do not speak for each other: `outdated` reads a Composer registry's metadata without
+        /// the GitHub token, which only the download of a package may need.
+        enum Source: Hashable {
+            /// A check for updates.
+            case check
+            /// A run that may download packages (`ActionRunner`).
+            case run
+        }
+
+        /// The command succeeded.
+        case succeeded(Source)
+        /// GitHub answered it with 401 or 403.
+        case failed(SignInFailure, Source)
+        /// The scope's documents are gone, and what its commands said with them.
+        case forgotten
+    }
+
+    /// Called with each `TokenAnswer` (`AppStore`). A check that ended any other way (offline, a timeout, a rate
+    /// limit) tells nothing about the token, so what was known of it stays.
+    @ObservationIgnored var onTokenAnswer: (@MainActor (TokenAnswer) -> Void)?
+    /// Counts token changes (`tokenChanged()`): a command started before one says nothing about the new token.
+    @ObservationIgnored private(set) var tokenGeneration = 0
+
     /// The last refresh started; `landedRefresh` compares to it.
     @ObservationIgnored private(set) var generation = 0
     /// The `generation` of the last refresh whose `status` answered: a snapshot newer than every refresh started
@@ -149,6 +174,10 @@ import SkillcaskDomain
         var audit: AuditDocument?
         var doctor: DoctorDocument?
         var outdated: OutdatedDocument?
+        /// When `outdated` answered; a local refresh never moves it, a failed check neither.
+        var outdatedAt: Date?
+        /// When `status` answered: the snapshot's read time, which a check for updates does not move.
+        var readAt: Date?
         /// The last Repair's `doctor --fix --json`: what it fixed and what it left. Only the refresh the Repair
         /// itself starts (`refreshAfterMutation(repair:)`) sets it, when that refresh lands; any other refresh that
         /// lands, and that one failing, clears it. So the Health popover says what was repaired (S12 "After
@@ -186,6 +215,12 @@ import SkillcaskDomain
     /// The last network command failed: what only `outdated` knows is hidden.
     public var isOffline: Bool {
         presentation == .offline
+    }
+
+    /// A check for updates may start: the scope has data and no refresh or check is in flight. Check Now and
+    /// Scope › Check Skills for Updates share it; a run does not hold it, since reads run beside one.
+    public var canCheckUpdates: Bool {
+        snapshot != nil && !isRefreshing && !isCheckingUpdates
     }
 
     /// The skills that require a dependency row (`ScopeSnapshot.requirerSkills(of:)`).
@@ -334,6 +369,7 @@ import SkillcaskDomain
         // findings and Health never blink out (and a Repair's document keeps its lifetime).
         if snapshot == nil, mine == generation, !Task.isCancelled, case .success(let document) = statusResult {
             documents.status = document
+            documents.readAt = now()
             rebuild()
         }
         let ((auditResult, auditTrace), (doctorResult, doctorTrace)) = await (audit, doctor)
@@ -358,6 +394,7 @@ import SkillcaskDomain
         switch statusResult {
         case .success(let document):
             documents.status = document
+            documents.readAt = now()
             // A failed `audit` or `doctor` keeps the document of the last refresh in which it answered, so findings,
             // Health and the SKILL.md paths do not vanish behind a passing failure; `partialFailure` says so.
             var failed: [PartialFailure.Read] = []
@@ -414,8 +451,14 @@ import SkillcaskDomain
         }
     }
 
-    /// Drops every document, the snapshot and the selection: the scope has no project to show.
+    /// Drops every document, the snapshot, the selection and the last check's failure: the scope has no project to
+    /// show. A check in flight asked about the project that is gone, so its answer is dropped too.
     private func forgetDocuments() {
+        checkGeneration += 1
+        isCheckingUpdates = false
+        checkError = nil
+        checkFailedOffline = false
+        onTokenAnswer?(.forgotten)
         documents = Documents()
         snapshot = nil
         agentIndex = .empty
@@ -437,6 +480,7 @@ import SkillcaskDomain
         let startedAt = Date()
         checkGeneration += 1
         let mine = checkGeneration
+        let token = tokenGeneration
         isCheckingUpdates = true
         defer {
             if mine == checkGeneration {
@@ -451,19 +495,20 @@ import SkillcaskDomain
         switch outcome {
         case .success(let document):
             documents.outdated = document
+            documents.outdatedAt = now()
             checkError = nil
             checkFailedOffline = false
             rebuild()
+            noteTokenSuccess(of: .check, sentAt: token)
         case .failure(.cancelled):
             break
         case .failure(let error):
+            // The refused token was replaced or removed while the check ran: its answer is about the old one.
+            if SignInFailure(error)?.isGitHub == true, token != tokenGeneration { break }
             checkError = error
-            if GitHubRateLimit(error) != nil {
-                // GitHub answered with its rate limit (D75, exit 3 or 2): online, and the Overview header names it.
-                checkFailedOffline = false
-            } else if case .failed(.network, _, _, _, _) = error {
-                checkFailedOffline = true
-            }
+            // Only the network exit is offline. Any other failure is named by the strip, which offline hides.
+            checkFailedOffline = CheckFailure(error) == .offline
+            noteTokenFailure(error, of: .check, sentAt: token)
             if snapshot != nil, checkFailedOffline {
                 presentation = .offline
             } else if snapshot != nil, presentation == .offline {
@@ -472,6 +517,29 @@ import SkillcaskDomain
                 presentation = Presentation.forFailedLoad(error)
             }
         }
+    }
+
+    /// The stored GitHub token was replaced or removed (Settings › Updates): a refusal of the old one no longer
+    /// holds, so the strip goes. Nothing is checked again (D53); an earlier check's updates and time stay.
+    func tokenChanged() {
+        tokenGeneration += 1
+        if SignInFailure(checkError)?.isGitHub == true {
+            checkError = nil
+        }
+    }
+
+    /// Tells Settings when `error`, of a check or of a run, is GitHub's refusal of the token or a
+    /// denied access. `generation` is `tokenGeneration` when the command started: an answer about a token replaced
+    /// or removed since is dropped.
+    func noteTokenFailure(_ error: CLIError, of source: TokenAnswer.Source, sentAt generation: Int) {
+        guard let failure = SignInFailure(error), failure.isGitHub, generation == tokenGeneration else { return }
+        onTokenAnswer?(.failed(failure, source))
+    }
+
+    /// The same for a command that succeeded.
+    func noteTokenSuccess(of source: TokenAnswer.Source, sentAt generation: Int) {
+        guard generation == tokenGeneration else { return }
+        onTokenAnswer?(.succeeded(source))
     }
 
     /// The refresh a finished mutation asks for: the offline trio, and `outdated` again only when it had
@@ -558,6 +626,11 @@ import SkillcaskDomain
         presentation = .noManifest
     }
 
+    /// Previews: the last check for updates failed.
+    func preload(checkError: CLIError) {
+        self.checkError = checkError
+    }
+
     /// Previews: the warning of a refresh that read `status` but not `audit` or `doctor`.
     func preload(partialFailure: PartialFailure) {
         self.partialFailure = partialFailure
@@ -566,10 +639,10 @@ import SkillcaskDomain
     }
 
     private func rebuild() {
-        guard let status = documents.status else { return }
+        guard let status = documents.status, let readAt = documents.readAt else { return }
         let built = ScopeSnapshot(
             status: status, audit: documents.audit, doctor: documents.repair ?? documents.doctor,
-            outdated: documents.outdated)
+            outdated: documents.outdated, checkedAt: readAt, updatesCheckedAt: documents.outdatedAt)
         snapshot = built
         reindexAgents()
         presentation = checkFailedOffline ? .offline : .ready

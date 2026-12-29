@@ -126,6 +126,9 @@ import SkillcaskDomain
     /// Settings' CLI-side state (S14: skills.sh in config.toml, the GitHub token); app-lifetime, so this session's
     /// sign-in survives closing the Settings window.
     public let cliSettings = CLISettingsStore()
+    /// The Settings window's selected tab: shared, so Open Settings can land on the tab that helps
+    /// (`showSettings(_:open:)`); ⌘, opens the one used last.
+    public var settingsTab = SettingsView.Tab.general
     /// The one mutation queue of the app, shared with `ActionRunner`.
     public let queue: MutationQueue
     /// Watches the selected scope's files and refreshes it when something outside the app changes them.
@@ -644,6 +647,7 @@ import SkillcaskDomain
         self.manifestExists = manifestExists
         self.folderExists = folderExists
         liveRefresh.app = self
+        followToken()
     }
 
     /// A ready app over a known client: tests and the fixture boot skip the location and the version gate. Every
@@ -671,6 +675,7 @@ import SkillcaskDomain
         self.client = client
         cli = .ready(capabilities)
         liveRefresh.app = self
+        followToken()
     }
 
     // MARK: - Derived
@@ -720,6 +725,11 @@ import SkillcaskDomain
         store.onManifestMissing = { [weak self] in
             Task { await self?.refreshSetUp() }
         }
+        store.onTokenAnswer = { [weak self, weak store] answer in
+            // A store dropped with its client or its project no longer speaks for the token.
+            guard let self, let store, self.stores[scope] === store else { return }
+            self.cliSettings.note(answer, in: scope)
+        }
         stores[scope] = store
         return store
     }
@@ -756,6 +766,21 @@ import SkillcaskDomain
     }
 
     // MARK: - Settings
+
+    /// Selects `tab`, then opens the Settings window with `open` (SwiftUI's `openSettings`), or brings it forward.
+    func showSettings(_ tab: SettingsView.Tab, open: () -> Void) {
+        settingsTab = tab
+        open()
+    }
+
+    /// A token saved or removed in Settings ends every scope's refusal of the old one.
+    private func followToken() {
+        cliSettings.onTokenChanged = { [weak self] in
+            for store in self?.stores.values.map({ $0 }) ?? [] {
+                store.tokenChanged()
+            }
+        }
+    }
 
     /// `environment` with Settings' table on top of its overrides.
     private static func policy(_ environment: EnvironmentPolicy, with settings: SettingsStore) -> EnvironmentPolicy {
@@ -801,6 +826,7 @@ import SkillcaskDomain
         binary = nil
         client = nil
         stores.removeAll()
+        cliSettings.forgetChecks()
         summaries.reset()
         cli = .locating
         await boot()
@@ -895,6 +921,7 @@ import SkillcaskDomain
                 self.client = client
                 // Built over the old client: dropped so every open scope's next command runs the chosen tool.
                 stores.removeAll()
+                cliSettings.forgetChecks()
                 summaries.reset()
                 bootError = nil
                 cli = .ready(capabilities)
@@ -1090,6 +1117,7 @@ import SkillcaskDomain
         settings.forget(project: url)
         missingFolders.remove(url.standardizedFileURL)
         stores.removeValue(forKey: scope)
+        cliSettings.note(.forgotten, in: scope)
         summaries.forget(scope)
         if selectedScope == scope {
             selectedScope = .personal

@@ -75,7 +75,7 @@ import Testing
         #expect(!state.isOffline && !store.isOffline)
         #expect(state.dimmedFilters.isEmpty)
         #expect(store.checkError == limit)
-        #expect(store.checkError.map(StripCopy.checkFailure) == StripCopy.checkRateLimited)
+        #expect(store.checkError.map { StripCopy.checkFailure($0, hadCheck: true) } == StripCopy.checkRateLimited)
         await store.refresh()
         #expect(!store.isOffline, "a local refresh keeps it online")
     }

@@ -20,7 +20,7 @@ struct NotSetUpColumn: View {
                     onDetails: { if let id = runner.bannerID { runner.showDetails(of: id) } },
                     onDismiss: { runner.dismissBanner() },
                     onRetry: { app.retry(runner: runner) },
-                    onSignIn: { openSettings() }, isRetrying: app.isRetrying
+                    onSignIn: { app.showSettings(.updates) { openSettings() } }, isRetrying: app.isRetrying
                 )
                 .padding(.horizontal, Spacing.s)
                 .padding(.top, Spacing.s)

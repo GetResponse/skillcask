@@ -36,6 +36,15 @@ struct ScopeToolbar: ToolbarContent {
         isSetUp && ToolbarRules.isLoaded(snapshot) && !runner.isRunning
     }
 
+    /// Update All's tooltip: what it does, or why there is nothing to do.
+    var updateAllHelp: String {
+        ShellCopy.updateAllHelp(
+            ToolbarRules.updateAllState(
+                isSetUp ? snapshot : nil, isBusy: runner.isRunning, isChecking: store?.isCheckingUpdates == true,
+                checkError: store?.checkError),
+            token: app.cliSettings.refusedToken)
+    }
+
     /// The Sync button's action: `AppStore.sync(_:runner:)`, which asks first when it would replace a skill
     /// changed on disk. A function of the toolbar's values, so a test presses it without a window toolbar.
     /// Returns what `AppStore.sync` does, for that test.
@@ -63,7 +72,7 @@ struct ScopeToolbar: ToolbarContent {
                     CountBadge(ToolbarRules.updateAllCount(snapshot), severity: .update)
                 }
             }
-            .help(ShellCopy.updateAllHelp)
+            .help(updateAllHelp)
             .disabled(!isIdle || !ToolbarRules.canUpdateAll(snapshot) || app.isPresenting)
             Button {
                 sync()

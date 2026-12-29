@@ -20,6 +20,7 @@ struct ScopeOverviewView: View {
 
     @Environment(ActionRunner.self) private var runner
     @Environment(AppStore.self) private var app
+    @Environment(\.openSettings) private var openSettings
 
     /// Two cards of the list column's minimum (300) with the grid gap and the column padding on both sides: the
     /// Overview board's 700 pt column (cards 321 wide) keeps two, the 960 pt window's 380 pt column drops to one.
@@ -133,8 +134,8 @@ struct ScopeOverviewView: View {
                 PartialRefreshStrip(StripCopy.refreshFailed, error: error)
             }
             // Offline already has the list's strip.
-            if let error = store.checkError, store.snapshot != nil, !store.isOffline, isSetUp {
-                PartialRefreshStrip(StripCopy.checkFailure(error), error: error)
+            if let notice = CheckFailureNotice(store, settings: app.cliSettings), isSetUp {
+                PartialRefreshStrip(notice) { app.showSettings(.updates) { openSettings() } }
             }
         }
         .padding(.top, Self.headerTopPadding)
@@ -202,7 +203,7 @@ struct ScopeOverviewView: View {
                         .font(Font.Token.calloutSemibold)
                         .foregroundStyle(Color.accent)
                         .fixedSize()
-                        .disabled(store.isRefreshing || store.isCheckingUpdates)
+                        .disabled(!store.canCheckUpdates)
                 }
             }
         }

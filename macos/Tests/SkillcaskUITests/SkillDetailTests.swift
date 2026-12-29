@@ -218,8 +218,8 @@ import Testing
         let now = Date()
         #expect(
             DetailOverviewCopy.lastChecked(now.addingTimeInterval(-4 * 60), now: now)
-                == "Last checked 4 min ago from skills.lock. Numbers come from the command-line tool, never estimated.")
-        #expect(DetailOverviewCopy.lastChecked(now, now: now).hasPrefix("Last checked just now from skills.lock."))
+                == "Updates last checked 4 min ago. Numbers come from the command-line tool, never estimated.")
+        #expect(DetailOverviewCopy.lastChecked(now, now: now).hasPrefix("Updates last checked just now."))
         #expect(DetailOverviewCopy.allowedRange(why: DesignFixtures.pdfInfo.why) == "^1.2")
     }
 

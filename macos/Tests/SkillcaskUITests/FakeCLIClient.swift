@@ -6,12 +6,12 @@ import SkillcaskCore
 actor Gate {
     private var isOpen = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
-    private var watchers: [CheckedContinuation<Void, Never>] = []
+    private var watchers: [UUID: CheckedContinuation<Void, Never>] = [:]
     private var arrivals = 0
 
     func wait() async {
         arrivals += 1
-        for watcher in watchers {
+        for watcher in watchers.values {
             watcher.resume()
         }
         watchers.removeAll()
@@ -21,12 +21,28 @@ actor Gate {
         await withCheckedContinuation { waiters.append($0) }
     }
 
-    /// Suspends until a caller is blocked in `wait()`.
+    /// Suspends until a caller is blocked in `wait()`, or the calling task is cancelled (a test past its time limit
+    /// whose command never started).
     func arrived() async {
         if arrivals > 0 {
             return
         }
-        await withCheckedContinuation { watchers.append($0) }
+        let id = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume()
+                } else {
+                    watchers[id] = continuation
+                }
+            }
+        } onCancel: {
+            Task { await self.stopWatching(id) }
+        }
+    }
+
+    private func stopWatching(_ id: UUID) {
+        watchers.removeValue(forKey: id)?.resume()
     }
 
     func open() {

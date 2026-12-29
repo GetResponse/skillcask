@@ -89,9 +89,9 @@ public struct SkillcaskCommands: Commands {
                     app?.request(.update(for: selected))
                 }
             }
-            .disabled(isPresenting || selected.map { DetailActions.updateTarget(of: $0) == nil } ?? true)
+            .disabled(isPresenting || !ToolbarRules.canUpdate(selected, isBusy: isBusy))
             Button(ShellCopy.updateAll) { app?.request(.updateAll) }
-                .disabled(isPresenting || !ToolbarRules.canUpdateAll(snapshot))
+                .disabled(isPresenting || !ToolbarRules.canUpdateAll(snapshot, isBusy: isBusy))
             Divider()
             Button(ShellCopy.remove) {
                 if let selected {
@@ -129,6 +129,13 @@ public struct SkillcaskCommands: Commands {
             .disabled(!ToolbarRules.canSync(snapshot) || isBusy || isPresenting)
             Button(ShellCopy.check) { start(.check) }
                 .disabled(snapshot == nil || isBusy || isPresenting)
+            // `outdated` for the scope, with any skill or tab selected; the app's own update is Check for Updates….
+            Button(ShellCopy.checkSkillsForUpdates) {
+                if let store {
+                    Task { await store.checkUpdates() }
+                }
+            }
+            .disabled(!isSetUp || store?.canCheckUpdates != true)
             Button(ShellCopy.repair) { start(.repair) }
                 .disabled(snapshot == nil || isBusy || isPresenting)
             Divider()

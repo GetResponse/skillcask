@@ -26,6 +26,8 @@ extension PreviewRegistry {
         // Details open. Invented (no board draws it).
         entry("partialRefresh") { OverviewSample(.partialRefresh) },
         entry("partialRefreshDetails") { OverviewSample(.partialRefreshDetails) },
+        // A check for updates GitHub refused the stored token of: the strip with Open Settings. Invented.
+        entry("tokenRefused") { OverviewSample(.tokenRefused) },
     ]
 
     private static func entry(_ state: String, _ make: @escaping @MainActor @Sendable () -> OverviewSample) -> Entry {
@@ -47,6 +49,7 @@ private struct OverviewSample: View {
         case repaired
         case partialRefresh
         case partialRefreshDetails
+        case tokenRefused
     }
 
     @State private var stores: Boot.Stores
@@ -85,6 +88,10 @@ private struct OverviewSample: View {
             let partial = app.store(for: Boot.apiScope)
             partial?.preload(partialFailure: DesignFixtures.partialFailure)
             store = partial
+        case .tokenRefused:
+            let refused = app.store(for: Boot.apiScope)
+            refused?.preload(checkError: DesignFixtures.tokenRefused)
+            store = refused
         }
         showsPartialDetails = kind == .partialRefreshDetails
         _stores = State(initialValue: stores)

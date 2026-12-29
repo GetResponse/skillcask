@@ -100,6 +100,19 @@ public enum ErrorCopy {
     public static let nothingWasChanged = "Nothing was changed."
     /// The sign-in action when the CLI gave no hint (Components board).
     public static let signInAction = "Add a GitHub token in Settings, then try again."
+    /// Invented: the sign-in action when GitHub refused the token (HTTP 401), which need not be the stored one.
+    public static let replaceTokenAction =
+        "Replace or remove the GitHub token in Settings, or where else it comes from (auth.json, COMPOSER_AUTH, "
+        + "GITHUB_TOKEN, GH_TOKEN or git’s credential helper), then try again."
+    /// Invented: the sign-in action when GitHub denied access (HTTP 403).
+    public static let deniedAction =
+        StripCopy.deniedCause + " Check it on GitHub, or use another token, then try again."
+    /// Invented: the sign-in action when another host answered 401 or 403; the GitHub token has no part in it.
+    public static func signInAction(host: String) -> String {
+        "Check your credentials for \(host) in auth.json, COMPOSER_AUTH or git’s credential helper, then try again."
+    }
+    /// Invented: the action when an `auth.json` or `COMPOSER_AUTH` does not read; the CLI's sentence names it.
+    public static let invalidCredentialsAction = "Correct it, then try again."
     /// The network action when the CLI gave no hint (AddSkill-States, ReviewUpdate-States).
     public static let networkAction = "Check your connection and try again."
     /// The integrity action when the CLI gave no hint (Components board).
@@ -270,7 +283,13 @@ public enum ErrorCopy {
             if let limit = GitHubRateLimit(error) {
                 return rateLimited(limit, details: details(stderr) ?? details(message))
             }
-            return failed(code: code, message: message, hint: hint, stderr: stderr)
+            var shown = failed(code: code, message: message, hint: hint, stderr: stderr)
+            if let failure = SignInFailure(error) {
+                // The CLI's own hint stands: it can name where the token came from.
+                shown.action = action(forHint: hint) ?? signInAction(for: failure)
+                shown.remedy = failure.isGitHub ? .signIn : nil
+            }
+            return shown
         case .cancelled:
             return UserMessage(title: cancelled, severity: .neutral)
         case .unreadableVersion(let output):
@@ -317,6 +336,14 @@ public enum ErrorCopy {
             var message = UserMessage(title: timedOutTitle, action: timedOutAction(after: limit), remedy: .retry)
             message.isTimeout = true
             return message
+        }
+    }
+
+    private static func signInAction(for failure: SignInFailure) -> String {
+        switch failure {
+        case .refused(let host): failure.isGitHub ? replaceTokenAction : signInAction(host: host)
+        case .denied(let host): failure.isGitHub ? deniedAction : signInAction(host: host)
+        case .invalidCredentials: invalidCredentialsAction
         }
     }
 

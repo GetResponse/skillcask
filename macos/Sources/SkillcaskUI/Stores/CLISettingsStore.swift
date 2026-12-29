@@ -47,6 +47,32 @@ import SkillcaskDomain
         case signedOut
     }
 
+    /// Which token a refusal (HTTP 401) can be about. The CLI sends one from `COMPOSER_AUTH`, an `auth.json` or
+    /// `GITHUB_TOKEN` before the one git's credential helper holds, the only one Settings changes.
+    public enum RefusedToken: Hashable, Sendable {
+        /// Nothing speaks against the stored one.
+        case stored
+        /// A token was refused, Settings saved a new one, and GitHub refuses again: the new one, or one sent before it.
+        case again
+        /// This session removed the stored one: another.
+        case elsewhere
+    }
+
+    /// What Settings › Updates shows of the token: this session's `GitHub` state, unless GitHub refused the token or
+    /// denied access, whoever stored the token and whenever.
+    public enum TokenStatus: Hashable, Sendable {
+        case unknown
+        case signedIn
+        case signedOut
+        /// GitHub refused the token in a command of a scope (HTTP 401), and no check of it succeeded since.
+        case refused(RefusedToken)
+        /// The same for a denied access (HTTP 403).
+        case denied
+
+        /// The token field shows: always, except beside a stored token nothing speaks against.
+        public var showsTokenField: Bool { self != .signedIn }
+    }
+
     /// Where `auth set` said it stored the token: the helper list it prints (`stored a N-character token for <host>
     /// with git's credential helper (<helpers>)`) names osxkeychain, or it does not.
     public enum TokenStorage: Hashable, Sendable {
@@ -55,7 +81,7 @@ import SkillcaskDomain
     }
 
     /// The host the CLI keys GitHub API tokens by (`github::API`), and the username that makes it a Bearer token.
-    public static let gitHubHost = "api.github.com"
+    public static let gitHubHost = SignInFailure.gitHubHost
     public static let gitHubUsername = "oauth2"
     /// The key `config` names the switch by (D48).
     public nonisolated static let skillsShKey = "search.skills-sh"
@@ -74,6 +100,19 @@ import SkillcaskDomain
     public private(set) var pendingSkillsSh: Bool?
     public private(set) var skillsShFailure: UserMessage?
     public private(set) var gitHub: GitHub = .unknown
+    /// Who met a refusal. Per scope and per kind of command (`ScopeStore.TokenAnswer.Source`), since only the same
+    /// one succeeding shows that the token works: another may succeed without trying it.
+    private struct Asker: Hashable {
+        let scope: Scope
+        let source: ScopeStore.TokenAnswer.Source
+    }
+
+    /// What GitHub answered with 401 or 403 (`ScopeStore.onTokenAnswer`).
+    private var refusals: [Asker: SignInFailure] = [:]
+    /// Who was refused with a token that was since replaced or removed here; empty once one of them succeeded.
+    private var refusedBefore: Set<Asker> = []
+    /// Called when a token was stored or removed; `AppStore` ends the scopes' refusals.
+    @ObservationIgnored var onTokenChanged: (@MainActor () -> Void)?
     /// `auth set` or `auth remove` is running.
     public private(set) var isChangingToken = false
     public private(set) var gitHubFailure: UserMessage?
@@ -125,7 +164,7 @@ import SkillcaskDomain
     /// Seeds the state a preview draws; later loads keep it.
     func preload(
         skillsSh: SkillsSh, gitHub: GitHub = .unknown, gitHubFailure: UserMessage? = nil,
-        tokenStorage: TokenStorage? = nil, tokenWarnings: [String] = []
+        tokenStorage: TokenStorage? = nil, tokenWarnings: [String] = [], refusals: [Scope: SignInFailure] = [:]
     ) {
         isPreloaded = true
         self.skillsSh = skillsSh
@@ -133,6 +172,8 @@ import SkillcaskDomain
         self.gitHubFailure = gitHubFailure
         self.tokenStorage = tokenStorage
         self.tokenWarnings = tokenWarnings
+        self.refusals = Dictionary(
+            uniqueKeysWithValues: refusals.map { (Asker(scope: $0.key, source: .check), $0.value) })
     }
 
     /// Reads the switch through `-g config --json -- search.skills-sh`. A read that fails (a broken config.toml)
@@ -323,6 +364,76 @@ import SkillcaskDomain
 
     // MARK: - GitHub token
 
+    public var tokenStatus: TokenStatus {
+        if !askers(refused: true).isEmpty { return .refused(refusedToken) }
+        if !refusals.isEmpty { return .denied }
+        return switch gitHub {
+        case .unknown: .unknown
+        case .signedIn: .signedIn
+        case .signedOut: .signedOut
+        }
+    }
+
+    /// Which token a refusal is about, as far as this session's Save and Sign Out tell.
+    var refusedToken: RefusedToken {
+        if gitHub == .signedOut { return .elsewhere }
+        return refusedBefore.isEmpty ? .stored : .again
+    }
+
+    /// The button that runs `auth remove`: a token is, or may be, stored. None is once this session removed it.
+    var showsRemoveToken: Bool {
+        switch tokenStatus {
+        case .signedIn: true
+        case .refused, .denied: gitHub != .signedOut
+        case .unknown, .signedOut: false
+        }
+    }
+
+    /// The note under the GitHub row while GitHub refuses the token or denies access; nil otherwise. It names the
+    /// scopes, so an older refusal of one is not read as the last word on the token.
+    var tokenNote: String? {
+        let status = tokenStatus
+        let refused = if case .refused = status { true } else { false }
+        let names = Set(askers(refused: refused).map { ShellCopy.name(of: $0.scope) })
+        return SettingsCopy.tokenNote(status, scopes: names.sorted())
+    }
+
+    /// Whom GitHub refused the token (HTTP 401), or denied access (403).
+    private func askers(refused: Bool) -> [Asker] {
+        refusals.filter { _, failure in
+            if case .refused = failure { refused } else { !refused }
+        }
+        .map(\.key)
+    }
+
+    /// What a command of `scope` learnt about the token.
+    func note(_ answer: ScopeStore.TokenAnswer, in scope: Scope) {
+        switch answer {
+        case .failed(let failure, let source):
+            refusals[Asker(scope: scope, source: source)] = failure
+        case .succeeded(let source):
+            let asker = Asker(scope: scope, source: source)
+            refusals[asker] = nil
+            if refusedBefore.contains(asker) {
+                refusedBefore = []
+            }
+        case .forgotten:
+            refusals = refusals.filter { $0.key.scope != scope }
+            refusedBefore = refusedBefore.filter { $0.scope != scope }
+        }
+    }
+
+    /// The scope stores were dropped, and their checks with them.
+    func forgetChecks() {
+        refusals = [:]
+    }
+
+    private func tokenChanged() {
+        refusedBefore.formUnion(askers(refused: true))
+        forgetChecks()
+        onTokenChanged?()
+    }
+
     /// `auth set api.github.com --username oauth2` with `token` on stdin only. The caller clears its field before
     /// calling; nothing here keeps the token past the run, and the message of a failure never contains it.
     /// Returns whether the CLI stored it.
@@ -343,6 +454,7 @@ import SkillcaskDomain
             gitHub = .signedIn
             tokenStorage = Self.storage(of: result)
             tokenWarnings = result.report.warnings.map { Self.mask(token, in: $0) }
+            tokenChanged()
             return true
         } catch {
             gitHubFailure = Self.redacting(
@@ -367,6 +479,7 @@ import SkillcaskDomain
             gitHub = .signedOut
             tokenStorage = nil
             tokenWarnings = []
+            tokenChanged()
         } catch {
             var message = ErrorCopy.message(for: error, title: SettingsCopy.couldNotSignOut)
             message.details = nil

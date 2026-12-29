@@ -34,7 +34,7 @@ import Testing
         let callout = try #require(content.callout)
         #expect(callout.kind == .warning)
         #expect(callout.symbol == "hourglass")
-        #expect(callout.link == "Read the changes…")
+        #expect(callout.link?.title == "Read the changes…")
         #expect(callout.title == "4.3.0 becomes available on 30 Oct 2026.")
         #expect(
             callout.text
@@ -66,7 +66,7 @@ import Testing
         let callout = try #require(content.callout)
         #expect(callout.kind == .ok)
         #expect(callout.symbol == nil)
-        #expect(callout.link == nil)
+        #expect(callout.link == .checkNow && callout.link?.title == "Check Now")
         #expect(callout.title == "3.1.0 is the newest version.")
         #expect(callout.text == "Checked 4 min ago.")
         #expect(content.rows.map(\.label) == ["Installed", "Allowed range", "Newest overall"])

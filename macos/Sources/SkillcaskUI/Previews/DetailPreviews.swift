@@ -50,6 +50,17 @@ extension PreviewRegistry {
                 entry: DesignFixtures.commitMessageOffline, info: nil, snapshot: DesignFixtures.apiOffline,
                 offline: true)
         },
+        // A check started with the skill selected, in the narrowest column: in flight, then refused. Invented.
+        entry("checking", width: Size.detailMinWidth) {
+            DetailSample(
+                entry: DesignFixtures.commitMessageOffline, info: nil, snapshot: DesignFixtures.apiOffline,
+                isChecking: true)
+        },
+        entry("checkFailed", width: Size.detailMinWidth) {
+            DetailSample(
+                entry: DesignFixtures.commitMessageOffline, info: nil, snapshot: DesignFixtures.apiOffline,
+                checkFailure: CheckFailureNotice(DesignFixtures.tokenRefused, hadCheck: false, token: .stored))
+        },
     ]
 
     private static func entry(
@@ -67,6 +78,8 @@ private struct DetailSample: View {
     var scope = Boot.apiScope
     var offline = false
     var check: AgentIndex.LinkCheck?
+    var isChecking = false
+    var checkFailure: CheckFailureNotice?
     @State private var tab = DetailTab.overview
 
     var body: some View {
@@ -75,13 +88,13 @@ private struct DetailSample: View {
                 entry: entry, isOffline: offline, selectedTab: $tab, requiredBy: snapshot.requirerSkills(of: entry),
                 allowedRange: info.flatMap { DetailOverviewCopy.allowedRange(why: $0.why) },
                 agents: DesignFixtures.agentIndex(snapshot, isGlobal: scope.isPersonal, check: check).reach(of: entry),
-                snapshot: snapshot)
+                snapshot: snapshot, onCheckUpdates: {}, isCheckingUpdates: isChecking, checkFailure: checkFailure)
             OverviewTab(
                 content: OverviewContent(
                     entry: entry, detail: detail, snapshot: snapshot, scope: scope, isOffline: offline,
                     agents: DesignFixtures.agentIndex(snapshot, isGlobal: scope.isPersonal, check: check)
                         .reach(of: entry)),
-                checkedAt: snapshot.checkedAt)
+                checkedAt: snapshot.updatesCheckedAt)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color.surfaceWindow)

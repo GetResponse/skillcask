@@ -36,6 +36,15 @@ extension PreviewRegistry {
                 tab: .updates, gitHub: .signedIn, tokenStorage: .otherHelper,
                 tokenWarnings: ["git's credential helper `store` keeps the token in plain text in ~/.git-credentials"])
         },
+        // GitHub refused the token at the last check for updates: said so, with the field to replace it. Invented.
+        entry("updatesTokenRefused", height: 400) {
+            SettingsSample(
+                tab: .updates, gitHub: .signedIn, tokenStorage: .keychain,
+                refusals: [Boot.apiScope: .refused(host: SignInFailure.gitHubHost)])
+        },
+        entry("updatesAccessDenied", height: 400) {
+            SettingsSample(tab: .updates, refusals: [Boot.apiScope: .denied(host: SignInFailure.gitHubHost)])
+        },
         entry("signInFailed", height: 420) {
             SettingsSample(
                 tab: .updates, gitHub: .unknown,
@@ -138,6 +147,7 @@ private struct SettingsSample: View {
         tab: SettingsView.Tab, configured: Bool = false, skillsSh: CLISettingsStore.SkillsSh = .on,
         gitHub: CLISettingsStore.GitHub = .unknown, token: String = "", failure: UserMessage? = nil,
         tokenStorage: CLISettingsStore.TokenStorage? = nil, tokenWarnings: [String] = [],
+        refusals: [Scope: SignInFailure] = [:],
         variables: [SettingsStore.EnvironmentVariable] = boardVariables, sheetOpen: Bool = false,
         global: GlobalSample.State? = nil
     ) {
@@ -149,7 +159,7 @@ private struct SettingsSample: View {
         stores.settings.checkUpdatesOnOpen = DesignFixtures.settings.checkOnOpen
         stores.app.cliSettings.preload(
             skillsSh: skillsSh, gitHub: gitHub, gitHubFailure: failure, tokenStorage: tokenStorage,
-            tokenWarnings: tokenWarnings)
+            tokenWarnings: tokenWarnings, refusals: refusals)
         stores.app.setEnvironmentVariables(variables)
         if let global {
             stores.app.cliSettings.preloadGlobal(global.document, refusal: global.refusal)

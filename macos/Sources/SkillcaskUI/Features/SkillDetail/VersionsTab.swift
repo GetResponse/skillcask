@@ -21,6 +21,9 @@ struct VersionsTab: View {
     let load: () async -> Void
     /// Opens the Review Update sheet for the package (the cooldown callout's "Read the changes…").
     let onReview: () -> Void
+    /// Runs the check for updates (the callout's Check Now), and whether it may start.
+    let onCheckUpdates: () -> Void
+    let canCheckUpdates: Bool
     /// Reveals the scope's skills.toml in Finder (the Allowed range row's link).
     let onRevealManifest: () -> Void
     let onEmptyClick: () -> Void
@@ -40,7 +43,9 @@ struct VersionsTab: View {
     init(
         content: VersionsContent, package: String, versions: [String]?, isLoading: Bool = false,
         loadError: CLIError? = nil, initiallyExpanded: Bool = false, load: @escaping () async -> Void = {},
-        onReview: @escaping () -> Void = {}, onRevealManifest: @escaping () -> Void = {},
+        onReview: @escaping () -> Void = {}, onCheckUpdates: @escaping () -> Void = {},
+        canCheckUpdates: Bool = true,
+        onRevealManifest: @escaping () -> Void = {},
         onEmptyClick: @escaping () -> Void = {}
     ) {
         self.content = content
@@ -50,6 +55,8 @@ struct VersionsTab: View {
         self.loadError = loadError
         self.load = load
         self.onReview = onReview
+        self.onCheckUpdates = onCheckUpdates
+        self.canCheckUpdates = canCheckUpdates
         self.onRevealManifest = onRevealManifest
         self.onEmptyClick = onEmptyClick
         _expandedPackage = State(initialValue: initiallyExpanded ? package : nil)
@@ -73,11 +80,15 @@ struct VersionsTab: View {
         let agents = store.snapshot?.targets?.entries.map(ShellCopy.agentName) ?? []
         self.init(
             content: VersionsContent(
-                model: model, versions: cached?.versions, agents: agents, checkedAt: store.snapshot?.checkedAt,
-                now: .now),
+                model: model, versions: cached?.versions, agents: agents,
+                checkedAt: store.snapshot?.updatesCheckedAt, now: .now,
+                offersCheck: DetailActions.offersCheck(entry, snapshot: store.snapshot),
+                isChecking: store.isCheckingUpdates),
             package: package, versions: cached?.versions, isLoading: store.loadingPackageInfo.contains(package),
             loadError: store.packageInfoErrors[package], load: { await store.loadPackageInfo(package) },
-            onReview: onReview, onRevealManifest: { Workspace.revealManifest(manifest, root: store.scope.root) },
+            onReview: onReview, onCheckUpdates: { Task { await store.checkUpdates() } },
+            canCheckUpdates: store.canCheckUpdates,
+            onRevealManifest: { Workspace.revealManifest(manifest, root: store.scope.root) },
             onEmptyClick: onEmptyClick)
     }
 
@@ -116,7 +127,10 @@ struct VersionsTab: View {
                 MessageStrip(
                     callout.kind, title: callout.title, text: callout.text, monoFragment: callout.mono,
                     symbol: callout.symbol, density: .strip,
-                    trailing: callout.link.map { .link($0, action: onReview) })
+                    trailing: callout.link.map { link in
+                        .link(link.title, action: link == .checkNow ? onCheckUpdates : onReview)
+                    },
+                    isTrailingEnabled: callout.link != .checkNow || canCheckUpdates)
             }
             if !content.rows.isEmpty {
                 rowsCard
