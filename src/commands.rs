@@ -2352,12 +2352,12 @@ pub fn led_by(package: &str, msg: &str) -> String {
 /// Before it come, as warnings, the failures with another cause and that nothing could be checked.
 fn nothing_checked(failed: &[(&str, &Error)]) -> Error {
     // Requests that fail alike at one server differ in the path of the URL that leads the message; one that
-    // was not sent repeats the failure of another.
+    // was not sent repeats the failure of another. The next step counts too: it depends on what was asked (D78).
     let cause = |e: &Error| {
         let msg = e.msg.split_once(crate::http::NOT_ASKED).map_or(e.msg.as_str(), |(_, failure)| failure);
         match msg.split_once(": ").and_then(|(u, why)| Some((url::Url::parse(u).ok()?, why))) {
-            Some((u, why)) if u.has_host() => (Some(u.origin()), why.to_string()),
-            _ => (None, msg.to_string()),
+            Some((u, why)) if u.has_host() => (Some(u.origin()), why.to_string(), e.hint.clone()),
+            _ => (None, msg.to_string(), e.hint.clone()),
         }
     };
     let first = failed[0].1;

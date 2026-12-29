@@ -410,6 +410,35 @@ fn when_no_package_can_be_checked_a_warning_carries_its_remedy() {
 }
 
 #[test]
+fn failures_at_one_server_with_another_remedy_are_all_told() {
+    // git and a registry refuse the same token with the same words, but what replaces it differs (D78).
+    let s = Server::start();
+    for n in ["acme/one", "acme/two"] {
+        s.simple(n, "1.0.0", n.split_once('/').unwrap().1);
+    }
+    let mut p = Project::new(&s);
+    let git = format!("{{ git = \"{}\", ref = \"main\" }}", s.url("/acme/git.git"));
+    p.manifest(&s, &format!("\"acme/git\" = {git}\n\"acme/one\" = \"^1.0\"\n\"acme/two\" = \"^1.0\"\n"));
+    let host = s.base.trim_start_matches("https://").to_string();
+    p.env.push(("COMPOSER_AUTH".into(), json!({ "bearer": { host: "s3cret" } }).to_string()));
+    for path in [&p2("acme/one"), &p2("acme/two"), "/acme/git.git/info/refs"] {
+        s.respond(path, 403, &[], "");
+    }
+    for args in [&["outdated"][..], &["outdated", "--json"]] {
+        let (code, out, err) = run(&p, args);
+        assert_eq!((code, out.as_str()), (2, ""), "{err}");
+        let warnings: Vec<&str> = err.lines().filter(|l| l.starts_with("warning: ")).collect();
+        // acme/two fails exactly as acme/one, so it is not told again.
+        assert_eq!(warnings.len(), 2, "{err}");
+        assert!(warnings[0].starts_with("warning: acme/one: https://") && warnings[0].contains(REMEDY), "{err}");
+        assert_eq!(warnings[1], "warning: none of 3 package(s) could be checked");
+        let (_, end) = err.split_once("\nerror: https://").unwrap_or_else(|| panic!("{err}"));
+        assert!(end.contains("/acme/git.git/info/refs") && end.contains("add `http-basic` for "), "{err}");
+        assert!(!warnings[0].contains("add `http-basic` for ") && !err.contains("s3cret"), "{err}");
+    }
+}
+
+#[test]
 fn an_error_prints_no_credentials() {
     let s = Server::start();
     let mut p = behind(&s, &["acme/one", "acme/two"]);
