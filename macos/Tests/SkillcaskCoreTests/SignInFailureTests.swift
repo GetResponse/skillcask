@@ -78,6 +78,19 @@ import Testing
         #expect(Self.read(quota) == nil, "a rate limit")
     }
 
+    /// A check that asks for the same repository again and succeeds shows that GitHub accepted the token.
+    @Test(.timeLimit(.minutes(1))) func namesTheRepositoryGitHubWasAskedFor() {
+        func repository(_ message: String) -> String? {
+            SignInFailure.gitHubRepository(of: .failed(code: .signIn, message: message, hint: nil, stderr: ""))
+        }
+        #expect(repository(Self.line()) == "acme/skills")
+        #expect(repository("acme/app: \(Self.line(Self.url + "?per_page=100&page=1"))") == "acme/skills")
+        #expect(repository(Self.line("https://api.github.com/repos/acme/my.skills/commits/main")) == "acme/my.skills")
+        #expect(repository(Self.line("https://api.github.com/repositories/42/tags")) == nil)
+        #expect(repository(Self.line("https://git.acme.example/repos/acme/skills/tags")) == nil)
+        #expect(SignInFailure.gitHubRepository(of: .cancelled) == nil)
+    }
+
     /// The contract: the words are still in the CLI source that prints them.
     @Test(.timeLimit(.minutes(1))) func theCLIStillPrintsTheWordsThisReads() throws {
         let root = URL(fileURLWithPath: #filePath)

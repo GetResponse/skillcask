@@ -39,6 +39,11 @@ public enum CLIError: Error, Hashable, Sendable {
 }
 
 extension CLIError {
+    /// What the CLI said to do; nil when it gave no hint, or never ran.
+    public var hint: String? {
+        if case .failed(_, _, let text, _, _) = self { text } else { nil }
+    }
+
     /// When a failed run ended. It travels with the failure but is not part of what the failure says: two failures
     /// with the same words compare equal (and hash alike) whenever they happened.
     public struct ReceivedAt: Hashable, Sendable {

@@ -42,7 +42,7 @@ struct ScopeToolbar: ToolbarContent {
             ToolbarRules.updateAllState(
                 isSetUp ? snapshot : nil, isBusy: runner.isRunning, isChecking: store?.isCheckingUpdates == true,
                 checkError: store?.checkError),
-            token: app.cliSettings.refusedToken)
+            token: store.map { app.cliSettings.refusedToken(in: $0.scope) } ?? .stored)
     }
 
     /// The Sync button's action: `AppStore.sync(_:runner:)`, which asks first when it would replace a skill

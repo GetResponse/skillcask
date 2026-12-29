@@ -35,9 +35,12 @@ enum CheckFailure: Hashable {
     }
 
     /// Open Settings beside the failure, only where the token stored there can help: GitHub's API answered 401 or
-    /// 403, or its rate limit is one a token lifts.
+    /// 403 and the CLI's hint, if it gave one, is what Settings does, or its rate limit is one a token lifts.
     static func offersSettings(_ error: CLIError) -> Bool {
-        SignInFailure(error)?.isGitHub == true || GitHubRateLimit(error)?.tokenLiftsIt == true
+        if SignInFailure(error)?.isGitHub == true {
+            return ErrorCopy.action(forHint: error.hint).map { $0 == ErrorCopy.saveTokenAction } ?? true
+        }
+        return GitHubRateLimit(error)?.tokenLiftsIt == true
     }
 }
 
@@ -57,6 +60,6 @@ public struct CheckFailureNotice: Hashable, Sendable {
     /// Nil without a failed check or a snapshot to show it over, and while offline, which the list's strip says.
     @MainActor init?(_ store: ScopeStore, settings: CLISettingsStore) {
         guard let error = store.checkError, let snapshot = store.snapshot, !store.isOffline else { return nil }
-        self.init(error, hadCheck: snapshot.updatesCheckedAt != nil, token: settings.refusedToken)
+        self.init(error, hadCheck: snapshot.updatesCheckedAt != nil, token: settings.refusedToken(in: store.scope))
     }
 }

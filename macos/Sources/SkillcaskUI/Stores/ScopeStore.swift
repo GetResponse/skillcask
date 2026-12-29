@@ -127,8 +127,8 @@ import SkillcaskDomain
 
     /// What a command told about the GitHub token, for Settings › Updates.
     enum TokenAnswer: Hashable {
-        /// Who asked. The two do not speak for each other: `outdated` reads a Composer registry's metadata without
-        /// the GitHub token, which only the download of a package may need.
+        /// Who asked. A check that succeeds does not speak for a run: `outdated` reads a Composer registry's metadata
+        /// without the GitHub token, which only the download of a package may need.
         enum Source: Hashable {
             /// A check for updates.
             case check
@@ -136,10 +136,11 @@ import SkillcaskDomain
             case run
         }
 
-        /// The command succeeded.
-        case succeeded(Source)
-        /// GitHub answered it with 401 or 403.
-        case failed(SignInFailure, Source)
+        /// GitHub accepted the token: a check succeeded that asked it for the repository it had refused a check
+        /// for. No run says this: its success does not tell whether it sent the token.
+        case accepted
+        /// GitHub answered with 401 or 403; `hint` is the CLI's, which can name where the token came from.
+        case failed(SignInFailure, hint: String?, Source)
         /// The scope's documents are gone, and what its commands said with them.
         case forgotten
     }
@@ -149,6 +150,8 @@ import SkillcaskDomain
     @ObservationIgnored var onTokenAnswer: (@MainActor (TokenAnswer) -> Void)?
     /// Counts token changes (`tokenChanged()`): a command started before one says nothing about the new token.
     @ObservationIgnored private(set) var tokenGeneration = 0
+    /// The GitHub repository a check was last refused for, until a check that asks for it succeeds.
+    @ObservationIgnored private var refusedRepository: String?
 
     /// The last refresh started; `landedRefresh` compares to it.
     @ObservationIgnored private(set) var generation = 0
@@ -458,6 +461,7 @@ import SkillcaskDomain
         isCheckingUpdates = false
         checkError = nil
         checkFailedOffline = false
+        refusedRepository = nil
         onTokenAnswer?(.forgotten)
         documents = Documents()
         snapshot = nil
@@ -499,7 +503,12 @@ import SkillcaskDomain
             checkError = nil
             checkFailedOffline = false
             rebuild()
-            noteTokenSuccess(of: .check, sentAt: token)
+            if token == tokenGeneration, let repository = refusedRepository,
+                document.packages.contains(where: { $0.package == repository })
+            {
+                refusedRepository = nil
+                onTokenAnswer?(.accepted)
+            }
         case .failure(.cancelled):
             break
         case .failure(let error):
@@ -508,6 +517,9 @@ import SkillcaskDomain
             checkError = error
             // Only the network exit is offline. Any other failure is named by the strip, which offline hides.
             checkFailedOffline = CheckFailure(error) == .offline
+            if SignInFailure(error)?.isGitHub == true {
+                refusedRepository = SignInFailure.gitHubRepository(of: error)
+            }
             noteTokenFailure(error, of: .check, sentAt: token)
             if snapshot != nil, checkFailedOffline {
                 presentation = .offline
@@ -533,13 +545,7 @@ import SkillcaskDomain
     /// or removed since is dropped.
     func noteTokenFailure(_ error: CLIError, of source: TokenAnswer.Source, sentAt generation: Int) {
         guard let failure = SignInFailure(error), failure.isGitHub, generation == tokenGeneration else { return }
-        onTokenAnswer?(.failed(failure, source))
-    }
-
-    /// The same for a command that succeeded.
-    func noteTokenSuccess(of source: TokenAnswer.Source, sentAt generation: Int) {
-        guard generation == tokenGeneration else { return }
-        onTokenAnswer?(.succeeded(source))
+        onTokenAnswer?(.failed(failure, hint: error.hint, source))
     }
 
     /// The refresh a finished mutation asks for: the offline trio, and `outdated` again only when it had

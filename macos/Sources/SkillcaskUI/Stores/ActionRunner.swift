@@ -740,9 +740,6 @@ import SkillcaskDomain
             duration: duration,
             status: status, error: verdict, transcript: running.lines, outcomeText: outcomeText, origin: origin,
             announce: announce, store: store, record: record, isInstall: Self.isInstall(invocation.command))
-        if case .succeeded = end, invocation.isMutation, invocation.needsNetwork {
-            store.noteTokenSuccess(of: .run, sentAt: running.tokenGeneration)
-        }
         if case .succeeded = end, case .success(let run) = result, let onStdout {
             onStdout(Self.stdoutLines(of: run, streamed: running.lines))
         }

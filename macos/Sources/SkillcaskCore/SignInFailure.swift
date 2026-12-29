@@ -49,4 +49,12 @@ public enum SignInFailure: Hashable, Sendable {
         case .invalidCredentials: false
         }
     }
+
+    /// The `owner/repo` whose API request `error` names, which is also the name of a GitHub package; nil for any other
+    /// address.
+    public static func gitHubRepository(of error: CLIError) -> String? {
+        guard case .failed(_, let message, _, _, _) = error else { return nil }
+        let request = #/https://api\.github\.com/repos/(?<name>[^/\s?#]+/[^/\s?#:]+)/.*/#
+        return message.prefix { !$0.isNewline }.firstMatch(of: request).map { String($0.name) }
+    }
 }

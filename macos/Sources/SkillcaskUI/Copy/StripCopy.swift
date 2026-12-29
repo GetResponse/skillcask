@@ -55,6 +55,8 @@ public enum StripCopy {
     public static let checkTokenRefusedElsewhere =
         couldNotCheck + ": GitHub refused a token that is not saved in Settings. It may come from "
         + "auth.json, COMPOSER_AUTH, GITHUB_TOKEN, GH_TOKEN or git’s credential helper."
+    /// The same when the CLI gave a hint, which follows: it knows which token it sent. Invented.
+    static let checkTokenRefusedHinted = couldNotCheck + ": GitHub refused the token it was sent."
     /// The same strip for GitHub's HTTP 403, which a valid token gets too, and a request without one. Invented.
     public static let checkAccessDenied =
         couldNotCheck + ": GitHub denied access. " + deniedCause
@@ -82,15 +84,16 @@ public enum StripCopy {
     static let fromLastCheck = "Updates are from the last check."
 
     /// The failed-check strip's sentence for `error`: what happened, and that the updates shown are older only when
-    /// a check ever succeeded (`hadCheck`). `token` is what this session knows of a refused token
-    /// (`CLISettingsStore.refusedToken`).
+    /// a check ever succeeded (`hadCheck`). For GitHub's 401 and 403 the CLI's hint is the instruction; without one
+    /// `token` is what this session knows of a refused token (`CLISettingsStore.refusedToken(in:)`).
     public static func checkFailure(
         _ error: CLIError, hadCheck: Bool, token: CLISettingsStore.RefusedToken = .stored
     ) -> String {
+        let hint = ErrorCopy.action(forHint: error.hint)
         let cause: String
         switch CheckFailure(error) {
-        case .tokenRefused: return tokenRefused(token)
-        case .accessDenied: return checkAccessDenied
+        case .tokenRefused: cause = hint.map { checkTokenRefusedHinted + " " + $0 } ?? tokenRefused(token)
+        case .accessDenied: cause = hint.map { checkAccessDenied + " " + $0 } ?? checkAccessDenied
         case .rateLimited: return hadCheck ? checkRateLimited : checkRateLimitedFirst
         case .hostRefused(let host): cause = couldNotCheck + ": \(host) needs you to sign in."
         case .hostDenied(let host): cause = couldNotCheck + ": \(host) denied access."

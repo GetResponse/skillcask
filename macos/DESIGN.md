@@ -346,10 +346,15 @@ them by number; the numbers have gaps.
   credential helper too: it can hold another login. HTTP 403 is not a refused token (a
   valid one may lack access or SSO authorisation, and a request without one can get it): "GitHub
   denied access." Another host is named, and an `auth.json` that does not read is the CLI's own
-  sentence. A hint the CLI gives is never replaced.
+  sentence.
+- When the CLI gives a hint with GitHub's 401 or 403 it knows which token it sent, so the hint is the
+  one instruction and nothing is guessed: "GitHub refused the token it was sent." (or "GitHub denied
+  access." and its cause), then the hint. One that starts with the command Settings runs
+  (`skillcask auth set api.github.com --username oauth2`) reads "Save a new token in Settings."; any
+  other stands as the CLI wrote it. The sentences above are for a CLI that gives none.
 - Open Settings, in that strip and in a failure banner, shows only where the GitHub token can help:
-  a 401 or 403 from `api.github.com`, or a rate limit a token lifts (a banner also keeps it for an
-  exit 2 whose message the app does not know). It lands on Settings › Updates
+  a 401 or 403 from `api.github.com`, unless a hint points elsewhere than Settings, or a rate limit a
+  token lifts (a banner also keeps it for an exit 2 whose message the app does not know). It lands on Settings › Updates
   (`AppStore.showSettings`); ⌘, opens the tab used last.
 - Update All's tooltip says what the button does while it has updates, else why it is disabled: a
   command is running, not checked yet, checking, the failed check's sentence, "No newer versions as
@@ -521,11 +526,19 @@ them by number; the numbers have gaps.
   and the token field, also when this session signed in. The note names the scopes it was for
   ("api, web and 3 more"), since a scope without GitHub packages checks fine with a bad token, and
   always says that a token from `auth.json`, `COMPOSER_AUTH`, `GITHUB_TOKEN` or `GH_TOKEN` is sent
-  before the one saved here. Only the same kind of command succeeding in that scope ends it: a check
-  for a check, an install, update or add for one of those, because a check of a Composer registry
-  never sends the token its downloads need. A failure for another reason (offline, a timeout, a rate
-  limit) does not end it. Saving or removing a token ends it and its strips in every scope and checks nothing
-  (D53); an answer about the old token that lands later is dropped.
+  before the one saved here; a hint of the CLI that points elsewhere than Settings, the same for all
+  of them, takes the place of that and of the advice.
+- What ends such a refusal: saving or removing a token, in every scope, with its strips; nothing is
+  checked (D53), and an answer about the old token that lands later is dropped. A refusal a check met
+  also ends when a later check of that scope succeeds and lists the repository GitHub refused, since
+  it asked GitHub for it again; without that repository it may have asked GitHub nothing. A refusal
+  an install, update or add met has no other end while the scope stays in the sidebar: no run's
+  success tells whether it sent the token (a Sync that matches the lock contacts no host), and a
+  check of a Composer registry never sends the token its downloads need. So the row can still say
+  "Token refused" after the token was put right outside the app; saving one here, or a relaunch,
+  clears it. A failure for another reason (offline, a timeout, a rate limit) ends nothing.
+- "Again" is per scope: only a scope refused before the token was replaced here says it, until such a
+  check of that scope succeeds. Another scope's success leaves it.
 
 ## Safety
 

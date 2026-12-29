@@ -104,6 +104,8 @@ public enum ErrorCopy {
     public static let replaceTokenAction =
         "Replace or remove the GitHub token in Settings, or where else it comes from (auth.json, COMPOSER_AUTH, "
         + "GITHUB_TOKEN, GH_TOKEN or git’s credential helper), then try again."
+    /// Invented: a hint that starts with the command Settings runs to store its token (`rewordedByPattern(_:)`).
+    static let saveTokenAction = "Save a new token in Settings."
     /// Invented: the sign-in action when GitHub denied access (HTTP 403).
     public static let deniedAction =
         StripCopy.deniedCause + " Check it on GitHub, or use another token, then try again."
@@ -238,6 +240,12 @@ public enum ErrorCopy {
         if hint.hasPrefix("run skillcask install; ") {
             return rewordedHints["run skillcask install"]
         }
+        // Only at the start: a hint about another source (`GITHUB_TOKEN`) can mention `skillcask auth set` later on.
+        if hint.hasPrefix(
+            "`skillcask auth set \(CLISettingsStore.gitHubHost) --username \(CLISettingsStore.gitHubUsername)`")
+        {
+            return saveTokenAction
+        }
         if let match = hint.wholeMatch(of: #/skillcask --global doctor --fix repairs links and (?<file>.+)/#) {
             return "Repair fixes the links and \(match.file)."
         }
@@ -287,7 +295,7 @@ public enum ErrorCopy {
             if let failure = SignInFailure(error) {
                 // The CLI's own hint stands: it can name where the token came from.
                 shown.action = action(forHint: hint) ?? signInAction(for: failure)
-                shown.remedy = failure.isGitHub ? .signIn : nil
+                shown.remedy = CheckFailure.offersSettings(error) ? .signIn : nil
             }
             return shown
         case .cancelled:

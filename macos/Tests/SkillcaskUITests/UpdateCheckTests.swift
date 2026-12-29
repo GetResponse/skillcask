@@ -28,6 +28,10 @@ import Testing
     static let current =
         #"{"packages":[{"package":"acme/pdf","locked":"1.2.0","within":"1.2.0","latest":"1.2.0"}],"behind":[]}"#
 
+    /// The same with the GitHub package `refused` and `denied` are about.
+    static let currentOnGitHub =
+        #"{"packages":[{"package":"acme/skills","locked":"1.0.0","within":"1.0.0","latest":"1.0.0"}],"behind":[]}"#
+
     func scriptTrio() async {
         await ScopeStoreTests.script(client, in: scope, status: ScopeStoreTests.status([("pdf", "1.2.0")]))
     }
@@ -117,13 +121,13 @@ import Testing
         let refusal =
             "Couldn’t check for updates: GitHub refused the stored token. Replace or remove it in Settings."
         #expect(StripCopy.checkFailure(Self.refused, hadCheck: false) == refusal)
-        #expect(StripCopy.checkFailure(Self.refused, hadCheck: true) == refusal)
+        #expect(StripCopy.checkFailure(Self.refused, hadCheck: true) == refusal + " Updates are from the last check.")
         #expect(
-            StripCopy.checkFailure(Self.refused, hadCheck: true, token: .again)
+            StripCopy.checkFailure(Self.refused, hadCheck: false, token: .again)
                 == "Couldn’t check for updates: GitHub refused the token again. It may come from auth.json, "
                 + "COMPOSER_AUTH, GITHUB_TOKEN or GH_TOKEN, which is sent before the one saved in Settings.")
         #expect(
-            StripCopy.checkFailure(Self.refused, hadCheck: true, token: .elsewhere)
+            StripCopy.checkFailure(Self.refused, hadCheck: false, token: .elsewhere)
                 == "Couldn’t check for updates: GitHub refused a token that is not saved in Settings. It may come "
                 + "from auth.json, COMPOSER_AUTH, GITHUB_TOKEN, GH_TOKEN or git’s credential helper.")
         #expect(
@@ -133,6 +137,14 @@ import Testing
         #expect(
             StripCopy.checkFailure(Self.malformed, hadCheck: false)
                 == "Couldn’t check for updates. COMPOSER_AUTH: invalid auth JSON.")
+        for token in [CLISettingsStore.RefusedToken.stored, .again, .elsewhere] {
+            for error in [Self.refused, Self.denied, Self.hinted(401), Self.hinted(403)] {
+                #expect(
+                    StripCopy.checkFailure(error, hadCheck: true, token: token)
+                        == StripCopy.checkFailure(error, hadCheck: false, token: token)
+                        + " Updates are from the last check.")
+            }
+        }
         let first = "Couldn’t check for updates: git.acme.example needs you to sign in."
         #expect(StripCopy.checkFailure(Self.registry, hadCheck: false) == first)
         #expect(StripCopy.checkFailure(Self.registry, hadCheck: true) == first + " Updates are from the last check.")
@@ -146,6 +158,54 @@ import Testing
         let errors = [Self.refused, Self.registry, Self.broken, Self.offline, ErrorCopyTests.secondaryLimit]
         for error in errors {
             #expect(!StripCopy.checkFailure(error, hadCheck: false).contains("last check"))
+        }
+    }
+
+    /// GitHub's answer when the CLI knows which token it sent.
+    static func hinted(_ status: Int, _ hint: String = "replace it in GITHUB_TOKEN; \(sentFirst)") -> CLIError {
+        .failed(
+            code: .signIn,
+            message: "https://api.github.com/repos/acme/skills/tags: HTTP \(status); check auth.json / COMPOSER_AUTH "
+                + "for api.github.com; the refused token came from GITHUB_TOKEN",
+            hint: hint, stderr: "")
+    }
+
+    static let sentFirst = "it is sent before a token stored with `skillcask auth set`"
+    static let setInSettings = "`skillcask auth set api.github.com --username oauth2`"
+
+    /// One instruction, the CLI's: what this session knows of the token is a guess beside it.
+    @Test func theCLIsHintReplacesTheGuess() {
+        let lead = "Couldn’t check for updates: GitHub refused the token it was sent. "
+        let denied =
+            "Couldn’t check for updates: GitHub denied access. The token it was sent, if any, may lack access to a "
+            + "repository or need SSO authorisation. "
+        let named = "Replace it in GITHUB_TOKEN; \(Self.sentFirst)."
+        for token in [CLISettingsStore.RefusedToken.stored, .again, .elsewhere] {
+            #expect(StripCopy.checkFailure(Self.hinted(401), hadCheck: false, token: token) == lead + named)
+            #expect(StripCopy.checkFailure(Self.hinted(403), hadCheck: false, token: token) == denied + named)
+        }
+        let settings = "\(Self.setInSettings) replaces it, `skillcask auth remove api.github.com` deletes it"
+        #expect(
+            StripCopy.checkFailure(Self.hinted(401, settings), hadCheck: false)
+                == lead + "Save a new token in Settings.")
+        #expect(
+            StripCopy.checkFailure(Self.hinted(403, settings), hadCheck: false)
+                == denied + "Save a new token in Settings.")
+    }
+
+    /// Open Settings only beside a hint that starts with the command Settings runs, not one that mentions it.
+    @Test func aHintThatPointsElsewhereHasNoOpenSettings() {
+        let otherUsername =
+            "`skillcask auth remove api.github.com` deletes it, then \(Self.setInSettings) stores one that GitHub reads"
+        for status in [401, 403] {
+            for (hint, offers) in [
+                ("replace it in GITHUB_TOKEN; \(Self.sentFirst)", false), (otherUsername, false),
+                ("\(Self.setInSettings) stores a token that is sent instead", true), (" ", true),
+            ] {
+                let error = Self.hinted(status, hint)
+                #expect(CheckFailureNotice(error, hadCheck: false, token: .stored).offersSettings == offers, "\(hint)")
+                #expect((ErrorCopy.message(for: error).remedy == .signIn) == offers, "\(hint)")
+            }
         }
     }
 
@@ -184,7 +244,7 @@ import Testing
             code: .signIn, message: "https://api.github.com/user: HTTP 401; check auth.json",
             hint: "replace it in GITHUB_TOKEN", stderr: "")
         #expect(ErrorCopy.message(for: hinted).action == "Replace it in GITHUB_TOKEN.")
-        #expect(ErrorCopy.message(for: hinted).remedy == .signIn)
+        #expect(ErrorCopy.message(for: hinted).remedy == nil)
     }
 
     /// GitHub answered, so a refusal after an offline check is online again and the Overview can name it; the network
@@ -264,6 +324,18 @@ import Testing
         let many = SettingsCopy.tokenNote(.denied, scopes: ["api", "docs", "infra", "web", "website"])
         #expect(many?.hasPrefix("GitHub denied access for api, docs and 3 more. ") == true)
         #expect(SettingsCopy.tokenNote(.signedIn, scopes: []) == nil)
+        // The CLI knows where the token came from; what Settings can do keeps the note above.
+        let hint = "replace it in GITHUB_TOKEN"
+        #expect(
+            SettingsCopy.tokenNote(.refused(.stored), scopes: ["api"], hint: hint)
+                == "GitHub refused the token it was sent for api. Replace it in GITHUB_TOKEN.")
+        #expect(
+            SettingsCopy.tokenNote(.denied, scopes: ["api"], hint: hint)
+                == "GitHub denied access for api. The token it was sent, if any, may lack access to a repository or "
+                + "need SSO authorisation. Replace it in GITHUB_TOKEN.")
+        #expect(
+            SettingsCopy.tokenNote(.refused(.stored), scopes: ["api"], hint: "\(Self.setInSettings) replaces it")
+                == SettingsCopy.tokenNote(.refused(.stored), scopes: ["api"]))
     }
 
     /// The pane itself: the secure field is there exactly when the status says so.
@@ -328,7 +400,7 @@ import Testing
         #expect(app.cliSettings.tokenStatus == .refused(.elsewhere) && !app.cliSettings.showsRemoveToken)
         #expect(
             CheckFailureNotice(store, settings: app.cliSettings)?.text == StripCopy.checkTokenRefusedElsewhere)
-        await client.json(.outdated, in: scope, Self.current)
+        await client.json(.outdated, in: scope, Self.currentOnGitHub)
         await store.checkUpdates()
         #expect(app.cliSettings.tokenStatus == .signedOut, "the scope's next check succeeded")
     }
@@ -354,10 +426,59 @@ import Testing
         await check(store, Self.refused)
         #expect(app.cliSettings.tokenStatus == .refused(.again), "another scope's check tells nothing")
         #expect(app.cliSettings.tokenNote?.contains("for update-check-tests, also after") == true)
-        await client.json(.outdated, in: scope, Self.current)
+        await client.json(.outdated, in: scope, Self.currentOnGitHub)
         await store.checkUpdates()
         await check(store, Self.refused)
         #expect(app.cliSettings.tokenStatus == .refused(.stored))
+    }
+
+    /// Two projects refused, the token replaced: the first one's accepted check says nothing of the second's history.
+    @Test(.timeLimit(.minutes(1))) func oneScopesSuccessKeepsTheHistoryOfTheOthers() async throws {
+        let app = app()
+        let store = try await loadedStore(of: app, scope)
+        let other = try await loadedStore(of: app, .personal)
+        func checkOther(_ error: CLIError) async {
+            await client.script(.outdated, in: .personal, .error(error))
+            await other.checkUpdates()
+        }
+        await check(store, Self.refused)
+        await checkOther(Self.refused)
+        await client.lines(SettingsTests.authSet, in: .personal, [])
+        await app.cliSettings.signIn(token: "example-token", in: try #require(app.cliContext))
+        await client.json(.outdated, in: scope, Self.currentOnGitHub)
+        await store.checkUpdates()
+        await checkOther(Self.refused)
+        #expect(CheckFailureNotice(other, settings: app.cliSettings)?.text == StripCopy.checkTokenRefusedAgain)
+        #expect(app.cliSettings.tokenStatus == .refused(.again))
+        // Nor does the second one's history speak for the first.
+        await check(store, Self.refused)
+        #expect(
+            CheckFailureNotice(store, settings: app.cliSettings)?.text.hasPrefix(StripCopy.checkTokenRefused) == true)
+    }
+
+    /// Settings repeats the CLI's hint only while it is true of every scope the note names.
+    @Test(.timeLimit(.minutes(1))) func theNoteGivesAHintAllRefusedScopesShare() async throws {
+        let app = app()
+        let store = try await loadedStore(of: app, scope)
+        let other = try await loadedStore(of: app, .personal)
+        await check(store, Self.hinted(401, "replace it in GITHUB_TOKEN"))
+        #expect(app.cliSettings.tokenNote?.hasSuffix("for update-check-tests. Replace it in GITHUB_TOKEN.") == true)
+        await client.script(.outdated, in: .personal, .error(Self.refused))
+        await other.checkUpdates()
+        #expect(app.cliSettings.tokenNote?.contains("Replace it in GITHUB_TOKEN") == false)
+    }
+
+    /// The package GitHub refused a check for left the project: the next check succeeds without asking GitHub.
+    @Test(.timeLimit(.minutes(1))) func aCheckThatNoLongerAsksGitHubLeavesTheRefusal() async throws {
+        let app = app()
+        let store = try await loadedStore(of: app, scope)
+        await check(store, Self.refused)
+        await client.json(.outdated, in: scope, Self.current)
+        await store.checkUpdates()
+        #expect(store.checkError == nil && app.cliSettings.tokenStatus == .refused(.stored))
+        await client.json(.outdated, in: scope, Self.currentOnGitHub)
+        await store.checkUpdates()
+        #expect(app.cliSettings.tokenStatus == .unknown, "GitHub was asked for the same repository")
     }
 
     /// Only a check that succeeded ends a refusal: offline, a timeout or a limit says nothing about the token.
@@ -427,8 +548,45 @@ import Testing
         await client.json(.outdated, in: scope, Self.current)
         await runner.check(in: store)
         #expect(app.cliSettings.tokenStatus == .refused(.stored), "Check")
-        await sync(nil)
-        #expect(app.cliSettings.tokenStatus == .unknown, "a sync that succeeded")
+    }
+
+    /// A run that succeeds does not tell whether it sent the token: a Sync that matches the lock contacts no host,
+    /// and a package from Packagist needs none. Only a new token, or its removal, ends the refusal of an add.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func noRunsSuccessEndsARefusal(tokenRemoved: Bool) async throws {
+        let app = app()
+        let context = try #require(app.cliContext)
+        await client.lines(SettingsTests.authSet, in: .personal, [])
+        await app.cliSettings.signIn(token: "example-token", in: context)
+        let store = try await loadedStore(of: app, scope)
+        let runner = ActionRunner(queue: MutationQueue())
+        func add(_ spec: String, _ error: CLIError?) async {
+            let command = Invocation.Command.add(spec: spec, repository: nil, adopt: false, rename: [:], skills: [])
+            if let error {
+                await client.script(command, in: scope, .error(error))
+            } else {
+                await client.lines(command, in: scope, [])
+            }
+            await scriptTrio()
+            await runner.run(command, title: "Adding", outcome: { _ in "Added" }, in: store)
+        }
+        await add("github:acme/skills", Self.refused)
+        #expect(app.cliSettings.tokenStatus == .refused(.stored))
+        await client.lines(.install(frozen: false), in: scope, [])
+        await scriptTrio()
+        await runner.sync(in: store)
+        #expect(app.cliSettings.tokenStatus == .refused(.stored), "a sync with nothing to download")
+        await add("acme/pdf", nil)
+        #expect(app.cliSettings.tokenStatus == .refused(.stored), "a package from Packagist")
+        #expect(app.cliSettings.tokenStatus.showsTokenField)
+
+        if tokenRemoved {
+            try await removeToken(app)
+        } else {
+            await client.lines(SettingsTests.authSet, in: .personal, [])
+            await app.cliSettings.signIn(token: "example-token-2", in: context)
+        }
+        #expect(app.cliSettings.tokenStatus == (tokenRemoved ? .signedOut : .signedIn))
     }
 
     /// A run that waited for its turn is sent the token stored when it starts, not when it was asked for.
@@ -459,7 +617,8 @@ import Testing
     @Test func aForgottenScopeIsNotRefusedBefore() async throws {
         let settings = CLISettingsStore()
         let context = CLISettingsStore.Context(client: client, capabilities: capabilities)
-        let refusal = ScopeStore.TokenAnswer.failed(.refused(host: SignInFailure.gitHubHost), .check)
+        let refusal = ScopeStore.TokenAnswer.failed(
+            .refused(host: SignInFailure.gitHubHost), hint: nil, .check)
         let twin = Scope.project(URL(fileURLWithPath: "/tmp/other/update-check-tests"))
         settings.note(refusal, in: scope)
         settings.note(refusal, in: twin)
@@ -468,6 +627,8 @@ import Testing
         await client.lines(SettingsTests.authSet, in: .personal, [])
         await settings.signIn(token: "example-token", in: context)
         settings.note(refusal, in: twin)
+        #expect(settings.tokenStatus == .refused(.stored))
+        settings.note(refusal, in: scope)
         #expect(settings.tokenStatus == .refused(.again))
         settings.note(.forgotten, in: scope)
         #expect(settings.tokenStatus == .refused(.stored))

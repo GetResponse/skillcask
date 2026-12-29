@@ -81,8 +81,8 @@ import SkillcaskDomain
     }
 
     /// The host the CLI keys GitHub API tokens by (`github::API`), and the username that makes it a Bearer token.
-    public static let gitHubHost = SignInFailure.gitHubHost
-    public static let gitHubUsername = "oauth2"
+    public nonisolated static let gitHubHost = SignInFailure.gitHubHost
+    public nonisolated static let gitHubUsername = "oauth2"
     /// The key `config` names the switch by (D48).
     public nonisolated static let skillsShKey = "search.skills-sh"
 
@@ -100,17 +100,22 @@ import SkillcaskDomain
     public private(set) var pendingSkillsSh: Bool?
     public private(set) var skillsShFailure: UserMessage?
     public private(set) var gitHub: GitHub = .unknown
-    /// Who met a refusal. Per scope and per kind of command (`ScopeStore.TokenAnswer.Source`), since only the same
-    /// one succeeding shows that the token works: another may succeed without trying it.
+    /// Who met a refusal. Per scope and per kind of command (`ScopeStore.TokenAnswer.Source`), since a check that
+    /// GitHub accepted ends a check's refusal in its scope and no run's.
     private struct Asker: Hashable {
         let scope: Scope
         let source: ScopeStore.TokenAnswer.Source
     }
 
+    private struct Refusal {
+        let failure: SignInFailure
+        let hint: String?
+    }
+
     /// What GitHub answered with 401 or 403 (`ScopeStore.onTokenAnswer`).
-    private var refusals: [Asker: SignInFailure] = [:]
-    /// Who was refused with a token that was since replaced or removed here; empty once one of them succeeded.
-    private var refusedBefore: Set<Asker> = []
+    private var refusals: [Asker: Refusal] = [:]
+    /// The scopes refused with a token that was since replaced or removed here, each until GitHub accepts one there.
+    private var refusedBefore: Set<Scope> = []
     /// Called when a token was stored or removed; `AppStore` ends the scopes' refusals.
     @ObservationIgnored var onTokenChanged: (@MainActor () -> Void)?
     /// `auth set` or `auth remove` is running.
@@ -173,7 +178,9 @@ import SkillcaskDomain
         self.tokenStorage = tokenStorage
         self.tokenWarnings = tokenWarnings
         self.refusals = Dictionary(
-            uniqueKeysWithValues: refusals.map { (Asker(scope: $0.key, source: .check), $0.value) })
+            uniqueKeysWithValues: refusals.map {
+                (Asker(scope: $0.key, source: .check), Refusal(failure: $0.value, hint: nil))
+            })
     }
 
     /// Reads the switch through `-g config --json -- search.skills-sh`. A read that fails (a broken config.toml)
@@ -365,7 +372,8 @@ import SkillcaskDomain
     // MARK: - GitHub token
 
     public var tokenStatus: TokenStatus {
-        if !askers(refused: true).isEmpty { return .refused(refusedToken) }
+        let refused = scopes(refused: true).map(refusedToken)
+        if let first = refused.first { return .refused(refused.contains(.again) ? .again : first) }
         if !refusals.isEmpty { return .denied }
         return switch gitHub {
         case .unknown: .unknown
@@ -374,10 +382,10 @@ import SkillcaskDomain
         }
     }
 
-    /// Which token a refusal is about, as far as this session's Save and Sign Out tell.
-    var refusedToken: RefusedToken {
+    /// Which token a refusal in `scope` is about, as far as this session's Save and Sign Out tell.
+    func refusedToken(in scope: Scope) -> RefusedToken {
         if gitHub == .signedOut { return .elsewhere }
-        return refusedBefore.isEmpty ? .stored : .again
+        return refusedBefore.contains(scope) ? .again : .stored
     }
 
     /// The button that runs `auth remove`: a token is, or may be, stored. None is once this session removed it.
@@ -390,36 +398,39 @@ import SkillcaskDomain
     }
 
     /// The note under the GitHub row while GitHub refuses the token or denies access; nil otherwise. It names the
-    /// scopes, so an older refusal of one is not read as the last word on the token.
+    /// scopes, so an older refusal of one is not read as the last word on the token, and gives the CLI's hint when it
+    /// is the same for all of them.
     var tokenNote: String? {
         let status = tokenStatus
         let refused = if case .refused = status { true } else { false }
-        let names = Set(askers(refused: refused).map { ShellCopy.name(of: $0.scope) })
-        return SettingsCopy.tokenNote(status, scopes: names.sorted())
+        let names = Set(scopes(refused: refused).map(ShellCopy.name))
+        let hints = Set(answers(refused: refused).map(\.value.hint))
+        return SettingsCopy.tokenNote(
+            status, scopes: names.sorted(), hint: hints.count == 1 ? hints.first.flatMap { $0 } : nil)
     }
 
-    /// Whom GitHub refused the token (HTTP 401), or denied access (403).
-    private func askers(refused: Bool) -> [Asker] {
-        refusals.filter { _, failure in
-            if case .refused = failure { refused } else { !refused }
+    /// The answers that refused the token (HTTP 401), or denied access (403).
+    private func answers(refused: Bool) -> [Asker: Refusal] {
+        refusals.filter { _, refusal in
+            if case .refused = refusal.failure { refused } else { !refused }
         }
-        .map(\.key)
+    }
+
+    private func scopes(refused: Bool) -> Set<Scope> {
+        Set(answers(refused: refused).map(\.key.scope))
     }
 
     /// What a command of `scope` learnt about the token.
     func note(_ answer: ScopeStore.TokenAnswer, in scope: Scope) {
         switch answer {
-        case .failed(let failure, let source):
-            refusals[Asker(scope: scope, source: source)] = failure
-        case .succeeded(let source):
-            let asker = Asker(scope: scope, source: source)
-            refusals[asker] = nil
-            if refusedBefore.contains(asker) {
-                refusedBefore = []
-            }
+        case .failed(let failure, let hint, let source):
+            refusals[Asker(scope: scope, source: source)] = Refusal(failure: failure, hint: hint)
+        case .accepted:
+            refusals[Asker(scope: scope, source: .check)] = nil
+            refusedBefore.remove(scope)
         case .forgotten:
             refusals = refusals.filter { $0.key.scope != scope }
-            refusedBefore = refusedBefore.filter { $0.scope != scope }
+            refusedBefore.remove(scope)
         }
     }
 
@@ -429,7 +440,7 @@ import SkillcaskDomain
     }
 
     private func tokenChanged() {
-        refusedBefore.formUnion(askers(refused: true))
+        refusedBefore.formUnion(scopes(refused: true))
         forgetChecks()
         onTokenChanged?()
     }

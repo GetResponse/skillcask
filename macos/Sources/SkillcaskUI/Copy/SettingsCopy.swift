@@ -124,10 +124,21 @@ public enum SettingsCopy {
     static let tokenOrder = "A token from \(StripCopy.otherTokenSources) is sent before the one saved here."
 
     /// Under a refused token or a denied access: what GitHub answered, for which `scopes` (sidebar names), since
-    /// another scope's checks may work, and what to do. Nil for the other states. Invented.
-    static func tokenNote(_ status: CLISettingsStore.TokenStatus, scopes: [String]) -> String? {
+    /// another scope's checks may work, and what to do: the CLI's `hint` where it points elsewhere than here. Nil for
+    /// the other states. Invented.
+    static func tokenNote(
+        _ status: CLISettingsStore.TokenStatus, scopes: [String], hint: String? = nil
+    ) -> String? {
         let place = AddSkillCopy.some(scopes)
         let refused = "GitHub refused the token it was sent for \(place)"
+        let denied = "GitHub denied access for \(place). " + StripCopy.deniedCause
+        if let action = ErrorCopy.action(forHint: hint), action != ErrorCopy.saveTokenAction {
+            switch status {
+            case .refused: return refused + ". " + action
+            case .denied: return denied + " " + action
+            case .unknown, .signedIn, .signedOut: return nil
+            }
+        }
         let said: String
         switch status {
         case .refused(.stored):
@@ -135,7 +146,7 @@ public enum SettingsCopy {
         case .refused(.again): said = refused + ", also after a new one was saved here."
         case .refused(.elsewhere):
             said = refused + ". It is not one saved here; git’s credential helper may hold another."
-        case .denied: said = "GitHub denied access for \(place). " + StripCopy.deniedCause
+        case .denied: said = denied
         case .unknown, .signedIn, .signedOut: return nil
         }
         return said + " " + tokenOrder
