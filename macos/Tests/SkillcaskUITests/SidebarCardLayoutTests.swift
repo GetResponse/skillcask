@@ -130,13 +130,13 @@ import Testing
     /// `MainWindow` on the fixtures in a titled, unified-toolbar window of `size` (the reporter's 1315 × 726 by
     /// default), shown and settled, for `body`; then the window closes and the activation policy is restored.
     static func withMainWindow(
-        updates: AppUpdateStore, size: CGSize = reporterSize, _ body: (NSWindow) throws -> Void
+        updates: AppUpdateStore, stores: Boot.Stores = Boot.fixtures(), size: CGSize = reporterSize,
+        _ body: (NSWindow) throws -> Void
     ) throws {
         _ = NSApplication.shared
         let policy = NSApp.activationPolicy()
         NSApp.setActivationPolicy(.accessory)
         defer { NSApp.setActivationPolicy(policy) }
-        let stores = Boot.fixtures()
         let root = MainWindow()
             .skillcaskEnvironment(
                 app: stores.app, runner: stores.runner, settings: stores.settings, client: stores.client,

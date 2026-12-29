@@ -6,6 +6,13 @@ and run `add` (also `--adopt`), `update`, `remove`, `install` and `doctor --fix`
 change every key `skillcask -g config` lists. It has no package logic of its own: it runs the
 `skillcask` binary, 0.9.4 or newer, and reads its `--json` output.
 
+Sync runs `skillcask install`: it puts back what is missing or changed on disk, exactly as
+`skills.lock` pins it, and first updates the lock when `skills.toml` has changed. Over a skill
+you edited in place, `skillcask install` in a terminal stops; the app asks first and, on your yes,
+replaces the skills it named (`--force=<skill>`). Sync is disabled when there is nothing to sync;
+its tooltip says why. Repair runs `skillcask doctor --fix`: it fixes links, the git index and
+`.gitignore`, and downloads nothing.
+
 Install it with Homebrew, then open it from Applications or with `skillcask app`. The cask depends
 on the formula; name both, since Homebrew loads from a third-party tap only what it was asked for
 or what `brew trust` lists:

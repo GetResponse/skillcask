@@ -39,6 +39,20 @@ public enum ShellCopy {
     public static let syncHelp = "Install exactly what skills.lock pins"
     /// Sync's help when a row needs sync: plain `install` resolves skills.toml and rewrites the lock. Invented.
     public static let resolveHelp = "Resolve skills.toml, update skills.lock and install"
+
+    /// Sync's help while it is disabled: why. Invented.
+    public static func syncHelp(blockedBy block: ToolbarRules.SyncBlock) -> String {
+        switch block {
+        case .noScope: "Nothing to sync: no skills are open."
+        case .folderMissing: "Nothing to sync: this project’s folder was not found."
+        case .notSetUp: "Nothing to sync: there is no skills.toml here yet."
+        case .busy: "A command is running."
+        case .notLoaded: "The skills have not been checked yet."
+        case .notFixable: "Sync cannot fix the skills reported here: see their state in the list."
+        case .nothingToSync: "Nothing to sync: every locked skill matches skills.lock."
+        }
+    }
+
     public static let checkHelp = "Run the checks without changing anything"
 
     // MARK: - List header (Main board)

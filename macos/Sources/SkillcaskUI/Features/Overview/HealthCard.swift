@@ -94,7 +94,7 @@ struct HealthCard: View {
                     }
                     passed(doctor)
                 }
-                Text(OverviewCopy.healthFootnote)
+                Text(OverviewCopy.healthFootnote(snapshot))
                     .font(Font.Token.caption)
                     .foregroundStyle(Color.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
