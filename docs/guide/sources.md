@@ -46,7 +46,8 @@ GitHub allows 60 anonymous API requests per hour. `add`, `update` and `outdated`
 entry; `install` from the lock uses none, it downloads the pinned archive. Set `GITHUB_TOKEN`
 (GitHub Actions has one) or Composer's `"github-oauth": {"github.com": "<token>"}` in `auth.json`
 for a higher limit and for private repositories. When the limit is spent, the command fails and
-says when it resets (and the wait GitHub asks for, when it sends one):
+says when it resets (and the wait GitHub asks for, when it sends one); `outdated` still reports the
+packages from other sources, and exits 1:
 
 ```
 error: https://api.github.com/repos/acme/skills/commits/HEAD: HTTP 403: GitHub API rate limit reached, it resets at 2026-12-08T15:23:00Z (in 4 min); set GITHUB_TOKEN for a far higher limit
@@ -87,4 +88,6 @@ filter of the repository can. It fetches the one commit it needs and checks ever
 the commit's object ids. Credentials come from the same places as for registries (`auth.json`,
 the credential helper, `$CI_JOB_TOKEN` in GitLab CI). Git servers keep no release or push times,
 so `min-release-age` uses commit dates, which the committer sets; a branch whose newest commit is
-too young falls back to an older commit when the server supports partial fetches (`filter`).
+too young falls back to an older commit when the server supports partial fetches (`filter`). On a
+server that does not, or whose shallow copy ends before an old enough commit, `update` fails and
+`outdated --strict` exits 1 until the newest commit is old enough.

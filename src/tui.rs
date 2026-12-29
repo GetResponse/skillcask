@@ -12,7 +12,7 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, List, ListItem, ListState, Paragraph, Widget, Wrap};
-use ratatui::{DefaultTerminal, Frame};
+use ratatui::{DefaultTerminal, Frame, Terminal, backend::Backend};
 use serde_json::Value;
 
 use crate::error::{Error, IO, MANIFEST, Result};
@@ -59,24 +59,26 @@ pub fn run(global: bool) -> Result<()> {
 fn event_loop(term: &mut DefaultTerminal, app: &mut App) -> std::io::Result<()> {
     let mut job = Some(Job::Refresh);
     while !app.quit {
-        match job.take().or_else(|| app.missing_detail()) {
-            Some(j) => {
-                app.message = "working…".into();
-                term.draw(|f| draw(f, app))?;
-                app.message.clear();
-                perform(app, j);
-            }
-            None => {
-                term.draw(|f| draw(f, app))?;
-                // Windows reports key releases too.
-                if let Event::Key(k) = event::read()?
-                    && k.kind == KeyEventKind::Press
-                {
-                    job = app.key(k);
-                }
-            }
+        work(term, app, job.take())?;
+        // Windows reports key releases too.
+        if let Event::Key(k) = event::read()?
+            && k.kind == KeyEventKind::Press
+        {
+            job = app.key(k);
         }
     }
+    Ok(())
+}
+
+/// Does `job`, then reads the details the selected row lacks, and draws what the next key acts on.
+fn work<B: Backend>(term: &mut Terminal<B>, app: &mut App, mut job: Option<Job>) -> std::result::Result<(), B::Error> {
+    while let Some(j) = job.take().or_else(|| app.missing_detail()) {
+        app.message = "working…".into();
+        term.draw(|f| draw(f, app))?;
+        app.message.clear();
+        perform(app, j);
+    }
+    term.draw(|f| draw(f, app))?;
     Ok(())
 }
 
@@ -89,6 +91,8 @@ struct Row {
     ok: bool,
     adopt: Option<String>,
     update: Option<String>,
+    /// Why `outdated` could not check the package: no `update` does not mean then that it is current.
+    unchecked: Option<String>,
     /// For a dependency, the packages that require it.
     via: Option<String>,
 }
@@ -196,6 +200,9 @@ struct App {
     scroll: u16,
     mode: Mode,
     message: String,
+    /// What the last refresh could not check, shown while `message` is empty: every job clears that one,
+    /// and the details of the selected row are read by a job right after a refresh.
+    warning: String,
     quit: bool,
 }
 
@@ -220,6 +227,7 @@ impl App {
             scroll: 0,
             mode: Mode::List,
             message: String::new(),
+            warning: String::new(),
             quit: false,
         }
     }
@@ -441,16 +449,26 @@ impl App {
 
     fn refreshed(&mut self, status: &Out, outdated: &Out, audit: &Out) {
         self.details.clear();
+        self.warning.clear();
         self.audit = json(audit).ok().and_then(|a| a["skills"].as_array().cloned()).unwrap_or_default();
         match json(status) {
             Ok(st) => {
                 self.repositories = st["repositories"].as_array().cloned().unwrap_or_default();
                 self.skills_sh = st["skills-sh"].clone();
                 self.skills_sh_from = crate::policy::outer().map_or(crate::policy::CONFIG, |o| o.label(crate::policy::SKILLS_SH, false));
-                let od = json(outdated).unwrap_or_else(|e| {
-                    self.message = format!("outdated: {e}");
-                    Value::Null
-                });
+                let od = json(outdated);
+                match &od {
+                    Err(e) => self.warning = format!("outdated: {e}"),
+                    Ok(od) => {
+                        let failed = failures(od);
+                        if let Some((package, why)) = failed.first() {
+                            // The count and the package come first: `draw` cuts what half of the screen does
+                            // not hold, and the info of the row has the reason too.
+                            let why = crate::commands::led_by(package, why);
+                            self.warning = format!("outdated: {} package(s) not checked: {why}", failed.len());
+                        }
+                    }
+                }
                 self.rows = rows(&st, &od);
             }
             Err(e) => {
@@ -463,11 +481,11 @@ impl App {
 
     fn detail_lines(&self) -> Vec<String> {
         let Some(r) = self.selected() else { return Vec::new() };
+        let mut unchecked: Vec<String> = r.unchecked.iter().flat_map(|why| clean(&format!("not checked by outdated: {why}"))).collect();
         let Some(skill) = &r.skill else {
-            return [("package", &r.package), ("version", &r.version), ("state", &Some(r.state.clone()))]
-                .iter()
-                .filter_map(|(k, v)| v.as_ref().map(|v| format!("{k}: {v}")))
-                .collect();
+            let known = [("package", &r.package), ("version", &r.version), ("state", &Some(r.state.clone()))];
+            unchecked.extend(known.iter().filter_map(|(k, v)| v.as_ref().map(|v| format!("{k}: {v}"))));
+            return unchecked;
         };
         match self.view {
             // `info` knows only installed packages and project skills.
@@ -479,7 +497,10 @@ impl App {
                 },
                 "press m to adopt: the copy moves to ~/.config/skillcask/adopted/ and the package's skill is installed".into(),
             ],
-            View::Info => self.details.get(skill).cloned().unwrap_or_default(),
+            View::Info => {
+                unchecked.extend(self.details.get(skill).cloned().unwrap_or_default());
+                unchecked
+            }
             View::Audit => audit_lines(&self.audit, skill),
             View::Output => self.output.clone(),
         }
@@ -522,6 +543,7 @@ fn perform(app: &mut App, job: Job) {
             if app.no_manifest() {
                 app.rows.clear();
                 app.details.clear();
+                app.warning.clear();
                 app.message = match &app.project {
                     Some(p) => format!("no skills.toml in {}: press i to run init, g for global, p to pick a project", p.display()),
                     None => "no project here: press g for global or p to pick a project".into(),
@@ -635,10 +657,24 @@ fn json(out: &Out) -> std::result::Result<Value, String> {
     })
 }
 
-/// `status --json` entries with the version `update` would lock from `outdated --json`.
-fn rows(status: &Value, outdated: &Value) -> Vec<Row> {
+/// The packages `outdated --json` could not check, each with the message and the next step.
+fn failures(outdated: &Value) -> Vec<(&str, String)> {
+    let failed = outdated["packages"].as_array().into_iter().flatten().filter(|p| !p["error"].is_null());
+    failed
+        .filter_map(|p| {
+            let e = &p["error"];
+            let hint = e["hint"].as_str().map_or(String::new(), |h| format!("; {h}"));
+            Some((p["package"].as_str()?, format!("{}{hint}", e["message"].as_str().unwrap_or_default())))
+        })
+        .collect()
+}
+
+/// `status --json` entries with the version `update` would lock from `outdated --json`, or with the error
+/// of that command when it had no document: then it checked nothing.
+fn rows(status: &Value, outdated: &std::result::Result<Value, String>) -> Vec<Row> {
     let s = |v: &Value| v.as_str().map(String::from);
-    let updates: HashMap<&str, &str> = outdated["packages"]
+    let failed: std::result::Result<HashMap<&str, String>, &String> = outdated.as_ref().map(|od| failures(od).into_iter().collect());
+    let updates: HashMap<&str, &str> = outdated.as_ref().unwrap_or(&Value::Null)["packages"]
         .as_array()
         .into_iter()
         .flatten()
@@ -652,7 +688,11 @@ fn rows(status: &Value, outdated: &Value) -> Vec<Row> {
         .map(|e| {
             let package = s(&e["package"]);
             let via = e["via"].as_array().map(|v| v.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "));
+            // `outdated` asks only for the entries of skills.toml: neither for a dependency nor for a package
+            // that is left in the lock alone.
+            let asked = package.as_deref().filter(|_| via.is_none() && e["state"] != "not in skills.toml");
             Row {
+                unchecked: asked.and_then(|p| failed.as_ref().map_or_else(|e| Some(e.to_string()), |f| f.get(p).cloned())),
                 via,
                 update: package.as_deref().and_then(|p| updates.get(p)).map(|u| u.to_string()),
                 package,
@@ -781,6 +821,7 @@ fn draw(f: &mut Frame, app: &App) {
         Mode::Input { prompt, text, .. } => format!("{prompt}: {text}_"),
         Mode::Confirm { question, .. } => question.clone(),
         Mode::AskSkillsSh(_) => "also search skills.sh? it receives your queries (y/n)".into(),
+        Mode::Pick { .. } | Mode::List if app.message.is_empty() => app.warning.clone(),
         Mode::Pick { .. } | Mode::List => app.message.clone(),
     };
     let line = Paragraph::new(clean(&line).join(" ")).wrap(Wrap { trim: false });
@@ -821,8 +862,10 @@ fn draw(f: &mut Frame, app: &App) {
         let list = List::new(items).block(Block::bordered().title(clean(title).join(" "))).highlight_style(highlight);
         f.render_stateful_widget(list, left, &mut ListState::default().with_selected(Some(*sel)));
     } else {
-        let items: Vec<ListItem> = app
-            .visible()
+        let visible = app.visible();
+        // Before the name, since a narrow terminal cuts the end of the row; no column when there is no mark.
+        let marks = visible.iter().any(|r| r.unchecked.is_some());
+        let items: Vec<ListItem> = visible
             .into_iter()
             .map(|r| {
                 let name = r.skill.as_ref().or(r.package.as_ref()).map_or("-", |s| s.as_str());
@@ -832,13 +875,18 @@ fn draw(f: &mut Frame, app: &App) {
                     (true, "ok") => Color::Green,
                     _ => Color::Reset,
                 };
+                let mark = if r.unchecked.is_some() { "? " } else { "  " };
                 let mut line = vec![
+                    span(if marks { mark.into() } else { String::new() }, Color::Yellow),
                     span(format!("{name:<24} "), if r.ok { Color::Reset } else { Color::Red }),
                     span(format!("{:<10} ", r.version.as_deref().unwrap_or("-")), Color::Cyan),
                     span(r.state.clone(), state),
                 ];
                 if let Some(u) = &r.update {
                     line.push(span(format!("  ↑ {u}"), Color::Yellow));
+                }
+                if r.unchecked.is_some() {
+                    line.push(span("  not checked".into(), Color::Yellow));
                 }
                 ListItem::new(Line::from(line))
             })
@@ -870,7 +918,6 @@ fn draw(f: &mut Frame, app: &App) {
 
 #[cfg(test)]
 mod tests {
-    use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use serde_json::json;
 
@@ -906,7 +953,7 @@ mod tests {
             { "package": "acme/one", "locked": "1.0.0", "within": "1.1.0", "latest": "2.0.0", "note": null },
             { "package": "acme/dep", "locked": "2.0.0", "within": "2.0.0", "latest": "2.0.0", "note": null },
         ], "behind": [] });
-        rows(&st, &od)
+        rows(&st, &Ok(od))
     }
 
     #[test]
@@ -916,7 +963,70 @@ mod tests {
         assert_eq!((r[0].update.as_deref(), r[0].ok), (Some("1.1.0"), true));
         assert_eq!((r[1].package.as_deref(), r[1].update.as_deref(), r[1].ok), (Some("acme/dep"), None, false));
         assert_eq!((r[2].package.as_deref(), r[2].adopt.as_deref()), (None, Some("github:o/r/mine")));
-        assert!(rows(&json!({ "entries": [] }), &Value::Null).is_empty());
+        assert!(rows(&json!({ "entries": [] }), &Err(String::new())).is_empty());
+    }
+
+    #[test]
+    fn a_package_that_could_not_be_checked_is_marked_and_named_until_the_next_refresh() {
+        let entry = |p: &str, skill: &str, state: &str, via: Value| json!({ "package": p, "version": "1.0.0", "skill": skill, "state": state, "ok": true, "via": via });
+        let status = out(&json!({ "entries": [
+            entry("acme/two", "two", "ok", Value::Null),
+            entry("acme/one", "one", "ok", Value::Null),
+            entry("acme/wide", "技能", "ok", Value::Null),
+            entry("acme/dep", "dep", "ok", json!(["acme/one"])),
+            entry("acme/left", "left", "not in skills.toml", Value::Null),
+        ]})
+        .to_string());
+        let failed = json!({ "code": 3, "message": "https://r.example/p2/acme/two.json: HTTP 500", "hint": "try later" });
+        let package = |p: &str, within: Value, error: &Value| json!({ "package": p, "locked": "1.0.0", "within": within, "latest": within, "note": null, "error": error });
+        let doc = |error: &Value| {
+            let packages = [
+                package("acme/two", Value::Null, error),
+                package("acme/one", json!("1.1.0"), &Value::Null),
+                package("acme/wide", Value::Null, error),
+            ];
+            json!({ "packages": packages, "behind": [] }).to_string()
+        };
+        // The lines on the screen when the next key is read: the details of the selected row are a job of
+        // their own after the refresh (here without a binary to run, which only empties them).
+        let screen = |a: &mut App, w: u16, h: u16| {
+            let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+            work(&mut t, a, None).unwrap();
+            assert!(a.details.contains_key("two"), "the details were read");
+            let cells: Vec<&str> = t.backend().buffer().content().iter().map(|c| c.symbol()).collect();
+            cells.chunks(w as usize).map(|l| l.concat()).collect::<Vec<_>>()
+        };
+        // The skills marked in the list, whose border is the first column.
+        let marked = |s: &[String]| {
+            let names = s.iter().filter_map(|l| l.strip_prefix("│? "));
+            names.map(|l| l.split("  ").next().unwrap().replace(' ', "")).collect::<Vec<_>>()
+        };
+        for (w, h) in [(80, 24), (160, 24)] {
+            let mut a = app(Vec::new(), false);
+            a.exe = "/nonexistent/skillcask".into();
+            a.refreshed(&status, &Out { code: Some(1), ..out(&doc(&failed)) }, &out("{}"));
+            let s = screen(&mut a, w, h);
+            assert_eq!(marked(&s), ["two", "技能"], "{s:#?}");
+            assert!(s.iter().any(|l| l.starts_with("│  one ")), "the names stay in one column: {s:#?}");
+            assert!(s.iter().any(|l| l.starts_with("outdated: 2 package(s) not checked: acme/two:")), "{s:#?}");
+            assert!(s.iter().any(|l| l.contains("│not checked by outdated:")), "{s:#?}");
+            // The info pane wraps the reason, so its end is there too.
+            assert!(s.iter().any(|l| l.contains("try later")), "{s:#?}");
+            assert_eq!(s.iter().filter(|l| l.contains("ok  not checked")).count(), if w == 160 { 2 } else { 0 }, "{s:#?}");
+
+            // Nothing checked: no document, and the error is shown rather than a warning before it. A dependency
+            // and a package that is only in the lock are never asked for, so they have no mark here either.
+            let stderr = "warning: u: HTTP 500; retrying in 1s\nerror: u: HTTP 500\n".to_string();
+            a.refreshed(&status, &Out { code: Some(3), stdout: String::new(), stderr }, &out("{}"));
+            let s = screen(&mut a, w, h);
+            assert_eq!(marked(&s), ["two", "one", "技能"], "{s:#?}");
+            assert!(s.iter().any(|l| l.starts_with("outdated: error: u: HTTP 500")), "{s:#?}");
+
+            // All of it goes with a refresh that checked everything.
+            a.refreshed(&status, &out(&doc(&Value::Null)), &out("{}"));
+            let s = screen(&mut a, w, h);
+            assert!(s.iter().any(|l| l.starts_with("│one ")) && !s.concat().contains("not checked"), "{s:#?}");
+        }
     }
 
     #[test]

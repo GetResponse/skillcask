@@ -61,7 +61,7 @@ public struct VersionsModel: Hashable, Sendable {
 
     /// The one state the tab's callout explains, worst-explained first.
     public enum Status: Hashable, Sendable {
-        /// `outdated` has not answered for this package (not checked yet, or offline).
+        /// `outdated` has not answered for this package: not checked yet, offline, or it could not be checked (D77).
         case unchecked
         /// The tag of the version in range points at other content than when it was locked.
         case tagMoved(TagMove)
@@ -297,6 +297,6 @@ public struct VersionsModel: Hashable, Sendable {
         if let outside = update.outsideRange {
             return .outsideRange(outside)
         }
-        return .upToDate
+        return update.isUnchecked ? .unchecked : .upToDate
     }
 }

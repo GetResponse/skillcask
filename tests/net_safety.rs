@@ -35,14 +35,6 @@ fn host(s: &Server) -> String {
     s.base.trim_start_matches("https://").to_string()
 }
 
-/// Trusts the test CAs of several servers at once.
-fn trust(p: &mut Project, servers: &[&Server]) {
-    let pem: String = servers.iter().map(|s| std::fs::read_to_string(&s.ca_file).unwrap()).collect();
-    let file = p.home().join("ca-bundle.pem");
-    std::fs::write(&file, pem).unwrap();
-    p.env.push(("SKILLCASK_CA_FILE".into(), file.display().to_string()));
-}
-
 #[test]
 fn bare_host_credentials_are_not_sent_to_another_port() {
     let s = Server::start();

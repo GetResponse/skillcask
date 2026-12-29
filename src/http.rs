@@ -371,7 +371,17 @@ pub struct Http {
     backoff: Duration,
     /// No credential of any kind, on every hop (D51).
     anonymous: bool,
+    /// Origins that did not answer or reported a rate limit, with that failure. A command that goes on
+    /// after a failure asks each of them once (D77).
+    given_up: std::cell::RefCell<Vec<(url::Origin, Error)>>,
+    /// Origins where a request used up its retries on a 5xx: a later 5xx there is not retried (D77).
+    strained: std::cell::RefCell<Vec<url::Origin>>,
 }
+
+/// Between the URL of a request that was not sent, since its origin is in `given_up`, and the message of
+/// the failure that gave the origin up: that one names its own URL, so its status is not read as an
+/// answer for this one.
+pub const NOT_ASKED: &str = ": not asked, this server already failed: ";
 
 /// Failures worth another attempt: the connection broke, not the request. ureq 3 reports TLS
 /// failures (rustls: `InvalidData`) and OS timeouts as I/O errors too; those would fail again (D20).
@@ -381,6 +391,13 @@ fn transient(e: &ureq::Error) -> bool {
         ureq::Error::Io(io) => !matches!(io.kind(), std::io::ErrorKind::InvalidData | std::io::ErrorKind::TimedOut),
         _ => false,
     }
+}
+
+/// The server was not reached or broke the connection, whatever the path. Any other error can belong
+/// to one response.
+fn unanswered(e: &ureq::Error) -> bool {
+    use ureq::Error as E;
+    matches!(e, E::ConnectionFailed | E::HostNotFound | E::ConnectProxyFailed(_) | E::Io(_) | E::Timeout(_) | E::Tls(_) | E::Rustls(_))
 }
 
 /// GitHub's quota is spent until its reset, typically far beyond any retry.
@@ -494,7 +511,15 @@ impl Http {
             .user_agent(concat!("skillcask/", env!("CARGO_PKG_VERSION")))
             .build()
             .into();
-        Ok(Http { agent, auth: Auth::default(), verbose, backoff: Duration::from_secs(1), anonymous: true })
+        Ok(Http {
+            agent,
+            auth: Auth::default(),
+            verbose,
+            backoff: Duration::from_secs(1),
+            anonymous: true,
+            given_up: Default::default(),
+            strained: Default::default(),
+        })
     }
 
     /// `Ok(None)` on 404/410. Connection failures, 429 and 5xx are retried: every request is a GET
@@ -509,6 +534,34 @@ impl Http {
         Ok(self.send(url, Some(body), max_bytes)?.ok())
     }
 
+    /// `e`, the error of a request to `cur`, also fails every later request to its origin.
+    fn give_up(&self, cur: &Url, e: Error) -> Error {
+        self.given_up.borrow_mut().push((cur.origin(), e.clone()));
+        e
+    }
+
+    /// The error of a 403 or 429 of the GitHub API that is about the whole server: a rate limit, or a
+    /// body that stalls, which leaves open whether it was one.
+    fn github_failure(&self, cur: &Url, shown: &str, resp: &mut ureq::http::Response<ureq::Body>, anonymous: bool) -> Option<Error> {
+        let status = resp.status().as_u16();
+        let header = |k: &str| resp.headers().get(k).and_then(|v| v.to_str().ok()).map(String::from);
+        let headers = [header("x-ratelimit-remaining"), header("x-ratelimit-reset"), header("retry-after")];
+        let mut stalled = None;
+        let limit = github_limit(status, headers.each_ref().map(Option::as_deref), || {
+            // The start of a longer or broken body is still read for its wording.
+            let mut start = Vec::new();
+            let read = resp.body_mut().as_reader().take(ERROR_BODY_LIMIT).read_to_end(&mut start);
+            stalled = read.err().map(ureq::Error::from).filter(|e| matches!(e, ureq::Error::Timeout(_)));
+            start
+        });
+        let e = match (limit, stalled) {
+            (Some(limit), _) => limit.error(shown, status, anonymous.then(crate::github::token_hint), Timestamp::now()),
+            (None, Some(e)) => Error::new(NETWORK, format!("{shown}: HTTP {status}: {e}")),
+            (None, None) => return None,
+        };
+        Some(self.give_up(cur, e))
+    }
+
     fn send(&self, url: &str, body: Option<(&str, &[u8])>, max_bytes: u64) -> Result<std::result::Result<Vec<u8>, Missing>> {
         let method = if body.is_some() { "POST" } else { "GET" };
         let mut cur = Url::parse(url).map_err(|e| Error::new(NETWORK, format!("invalid URL {:?}: {e}", redact_raw(url))))?;
@@ -518,6 +571,9 @@ impl Http {
                 bail!(NETWORK, "refusing non-HTTPS URL {}", redact(&cur));
             }
             let shown = redact(&cur);
+            if let Some((_, e)) = self.given_up.borrow().iter().find(|(o, _)| *o == cur.origin()) {
+                return Err(e.clone().map_msg(|failure| format!("{shown}{NOT_ASKED}{failure}")));
+            }
             // Credentials come from auth.json only (D62); userinfo from a redirect or a lock is dropped.
             let _ = cur.set_username("");
             let _ = cur.set_password(None);
@@ -554,36 +610,39 @@ impl Http {
                     }
                     Ok(r) => break r,
                     Err(e) if transient(&e) => (e.to_string(), None, None),
+                    Err(e) if unanswered(&e) => return Err(self.give_up(&cur, Error::new(NETWORK, format!("{shown}: {e}")))),
                     Err(e) => bail!(NETWORK, "{shown}: {e}"),
                 };
                 retry += 1;
-                let wait = (retry < ATTEMPTS).then(|| retry_delay(retry, after.as_deref(), self.backoff)).flatten();
+                // Only another 5xx is taken as final: a 429 or a broken connection gives the whole origin
+                // up, so it keeps its retries.
+                let server_error = last.as_ref().is_some_and(|r| r.status().is_server_error());
+                let attempts = if server_error && self.strained.borrow().contains(&cur.origin()) { 1 } else { ATTEMPTS };
+                let wait = (retry < attempts).then(|| retry_delay(retry, after.as_deref(), self.backoff)).flatten();
                 let Some(wait) = wait else {
+                    // A 5xx can belong to one path, so the others are still asked, once each; a 429 is
+                    // about the caller.
+                    if server_error {
+                        self.strained.borrow_mut().push(cur.origin());
+                    }
                     // GitHub's last 429 is named as its rate limit below.
                     if let Some(r) = last.filter(|r| r.status() == 429 && github_api) {
                         break r;
                     }
                     let after = after.map(|a| format!(" (Retry-After: {})", a.trim())).unwrap_or_default();
-                    bail!(NETWORK, "{shown}: {why}{after}")
+                    let e = Error::new(NETWORK, format!("{shown}: {why}{after}"));
+                    return Err(if server_error { e } else { self.give_up(&cur, e) });
                 };
                 drop(last);
                 crate::ui::warn(format!("{shown}: {why}; retrying in {}s", wait.as_secs()));
                 std::thread::sleep(wait);
             };
             let status = resp.status().as_u16();
-            if github_api && matches!(status, 403 | 429) {
-                let header = |k: &str| resp.headers().get(k).and_then(|v| v.to_str().ok()).map(String::from);
-                let headers = [header("x-ratelimit-remaining"), header("x-ratelimit-reset"), header("retry-after")];
-                let limit = github_limit(status, headers.each_ref().map(Option::as_deref), || {
-                    // The start of a longer or broken body is still read for its wording.
-                    let mut start = Vec::new();
-                    let _ = resp.body_mut().as_reader().take(ERROR_BODY_LIMIT).read_to_end(&mut start);
-                    start
-                });
-                if let Some(limit) = limit {
-                    let hint = cred.is_none().then(crate::github::token_hint);
-                    return Err(limit.error(&shown, status, hint, Timestamp::now()));
-                }
+            if github_api
+                && matches!(status, 403 | 429)
+                && let Some(e) = self.github_failure(&cur, &shown, &mut resp, cred.is_none())
+            {
+                return Err(e);
             }
             match status {
                 200..=299 => {
@@ -592,6 +651,9 @@ impl Http {
                         Err(ureq::Error::BodyExceedsLimit(_)) => {
                             Err(Error::new(IO, format!("{shown}: response exceeds the limit of {max_bytes} bytes")))
                         }
+                        // As when no answer comes: the next path could wait as long. A body that breaks is
+                        // about this path only.
+                        Err(e @ ureq::Error::Timeout(_)) => Err(self.give_up(&cur, Error::new(NETWORK, format!("{shown}: {e}")))),
                         Err(e) => Err(Error::new(NETWORK, format!("{shown}: {e}"))),
                     };
                 }
@@ -622,6 +684,7 @@ impl Http {
                     };
                     return Err(refused.error(&shown, status));
                 }
+                429 => return Err(self.give_up(&cur, Error::new(NETWORK, format!("{shown}: HTTP 429")))),
                 _ => bail!(NETWORK, "{shown}: HTTP {status}"),
             }
         }
@@ -1035,16 +1098,7 @@ mod tests {
 
     #[test]
     fn retries_a_dropped_connection() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let accepted = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
-        let count = accepted.clone();
-        std::thread::spawn(move || {
-            for s in listener.incoming() {
-                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                drop(s);
-            }
-        });
+        let (port, accepted) = dropping();
         let mut http = Http::new(Path::new("/nonexistent"), false).unwrap();
         http.backoff = Duration::from_millis(1);
         let e = http.get(&format!("https://127.0.0.1:{port}/packages.json"), 10).unwrap_err();
@@ -1057,6 +1111,152 @@ mod tests {
         } else {
             assert_eq!(accepted, ATTEMPTS);
         }
+    }
+
+    /// A server that drops every connection: its port and the number of connections so far.
+    fn dropping() -> (u16, std::sync::Arc<std::sync::atomic::AtomicU32>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let accepted = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let count = accepted.clone();
+        std::thread::spawn(move || {
+            for s in listener.incoming() {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                drop(s);
+            }
+        });
+        (port, accepted)
+    }
+
+    #[test]
+    fn an_origin_that_did_not_answer_is_not_dialled_again() {
+        let seen = |n: &std::sync::atomic::AtomicU32| n.load(std::sync::atomic::Ordering::SeqCst);
+        let ((port, accepted), (other, dialled)) = (dropping(), dropping());
+        let mut http = Http::anonymous(false).unwrap();
+        http.backoff = Duration::from_millis(1);
+        let get = |port: u16, path: &str| http.get(&format!("https://127.0.0.1:{port}/{path}"), 10).unwrap_err();
+        let first = get(port, "a.json");
+        let before = seen(&accepted);
+        let second = get(port, "b.json");
+        // On Windows connections come from below the retry loop too, and may be counted late.
+        if !cfg!(windows) {
+            assert_eq!(seen(&accepted), before);
+        }
+        assert_eq!(http.given_up.borrow().len(), 1);
+        // The URL that was wanted, then the failure of the one that was asked for.
+        let wanted = format!("https://127.0.0.1:{port}/b.json");
+        assert_eq!((second.code, second.msg), (first.code, format!("{wanted}{NOT_ASKED}{}", first.msg)));
+        // Another port is another server.
+        get(other, "a.json");
+        assert!(seen(&dialled) >= ATTEMPTS);
+        assert_eq!(http.given_up.borrow().len(), 2);
+    }
+
+    #[test]
+    fn a_request_that_was_not_sent_keeps_the_code_and_the_next_step() {
+        let http = Http::anonymous(false).unwrap();
+        http.give_up(&Url::parse("https://h.example/a").unwrap(), Error::new(AUTH, "https://h.example/a: no").hint("log in"));
+        let e = http.get("https://h.example/b", 10).unwrap_err();
+        assert_eq!((e.code, e.line()), (AUTH, format!("https://h.example/b{NOT_ASKED}https://h.example/a: no; log in")));
+    }
+
+    #[test]
+    fn a_tls_failure_is_not_retried_and_gives_the_origin_up() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let accepted = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let count = accepted.clone();
+        std::thread::spawn(move || {
+            for mut s in listener.incoming().flatten() {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                // Reads the ClientHello first and the rest after: closing with unread bytes would reset
+                // the connection, which is retried.
+                let _ = s.read(&mut [0; 16 * 1024]);
+                let _ = std::io::Write::write_all(&mut s, b"HTTP/1.1 400 not TLS\r\n\r\n");
+                let _ = std::io::copy(&mut s, &mut std::io::sink());
+            }
+        });
+        // The default backoff: a retry would show as a second connection and a slow test.
+        let http = Http::anonymous(false).unwrap();
+        let get = |path: &str| http.get(&format!("https://127.0.0.1:{port}/{path}"), 10).unwrap_err();
+        assert_eq!(get("a.json").code, NETWORK);
+        assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(get("b.json").msg.contains(NOT_ASKED));
+        assert_eq!((accepted.load(std::sync::atomic::Ordering::SeqCst), http.given_up.borrow().len()), (1, 1));
+    }
+
+    /// A TLS server that answers every request with `status`, a `Content-Length` of 100 and only the
+    /// start of a body, then hangs or, with `cut`, closes: its port and the number of requests so far.
+    fn partial(status: &'static str, start: &'static str, cut: bool) -> (u16, std::sync::Arc<std::sync::atomic::AtomicU32>) {
+        let key = rcgen::KeyPair::generate().unwrap();
+        let cert = rcgen::CertificateParams::new(vec!["127.0.0.1".to_string()]).unwrap().self_signed(&key).unwrap();
+        let config = rustls::ServerConfig::builder_with_provider(rustls::crypto::aws_lc_rs::default_provider().into())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert.der().clone()], rustls::pki_types::PrivateKeyDer::Pkcs8(key.serialize_der().into()))
+            .unwrap();
+        let config = std::sync::Arc::new(config);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let count = asked.clone();
+        std::thread::spawn(move || {
+            let mut open = Vec::new();
+            for s in listener.incoming().flatten() {
+                let mut s = rustls::StreamOwned::new(rustls::ServerConnection::new(config.clone()).unwrap(), s);
+                let _ = s.read(&mut [0; 4096]);
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let _ = std::io::Write::write_all(&mut s, format!("HTTP/1.1 {status}\r\nContent-Length: 100\r\n\r\n{start}").as_bytes());
+                if !cut {
+                    open.push(s);
+                }
+            }
+        });
+        (port, asked)
+    }
+
+    /// A client that waits one second for a whole answer and trusts `partial`.
+    fn impatient() -> Http {
+        let agent = ureq::Agent::config_builder()
+            .tls_config(TlsConfig::builder().disable_verification(true).build())
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(1)))
+            .build()
+            .into();
+        Http { agent, ..Http::anonymous(false).unwrap() }
+    }
+
+    #[test]
+    fn a_body_that_stalls_gives_the_origin_up_and_one_that_breaks_does_not() {
+        for (cut, requests) in [(false, 1), (true, 2)] {
+            let (port, asked) = partial("200 OK", "{", cut);
+            let http = impatient();
+            let get = |path: &str| http.get(&format!("https://127.0.0.1:{port}/{path}"), 1000).unwrap_err();
+            let (first, second) = (get("a.json"), get("b.json"));
+            assert_eq!((first.code, second.code), (NETWORK, NETWORK));
+            assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), requests, "{} / {}", first.msg, second.msg);
+            assert_eq!((first.msg.contains("timeout"), second.msg.contains(NOT_ASKED)), (!cut, !cut), "{}", second.msg);
+        }
+    }
+
+    #[test]
+    fn a_github_refusal_whose_body_stalls_is_a_network_failure() {
+        let failure = |start, cut| {
+            let (port, _) = partial("403 Forbidden", start, cut);
+            let http = impatient();
+            let url = format!("https://127.0.0.1:{port}/x");
+            let mut resp = http.agent.get(&url).call().unwrap();
+            let e = http.github_failure(&Url::parse(&url).unwrap(), &url, &mut resp, false);
+            assert_eq!(http.given_up.borrow().len(), usize::from(e.is_some()));
+            e.map(|e| (e.code, e.msg.replace(&url, "u")))
+        };
+        let (code, msg) = failure("{", false).unwrap();
+        assert!(code == NETWORK && msg.starts_with("u: HTTP 403: timeout"), "{msg}");
+        // What came before the stall can still name the limit; a body that breaks leaves a plain refusal.
+        let (code, msg) = failure("secondary rate limit", false).unwrap();
+        assert!(code == NETWORK && msg.contains("GitHub API secondary rate limit reached"), "{msg}");
+        assert_eq!(failure("{", true), None);
     }
 
     #[test]

@@ -310,3 +310,28 @@ fn add_suggests_by_the_exact_last_segment_without_reading_every_match() {
     assert!(out.contains("did you mean acme/task?") && !out.contains("narrow the query"), "{out}");
     assert!(!s.log().iter().any(|l| l.contains("a-task-")), "{:?}", s.log());
 }
+
+#[test]
+fn when_every_repository_fails_the_error_names_a_request_that_was_sent() {
+    let (s, other) = (Server::start(), Server::start());
+    let mut p = Project::new(&s);
+    trust(&mut p, &[&s, &other]);
+    let repo =
+        |name: &str, server: &Server| format!("{name} = {{ type = \"composer\", url = \"{}\" }}\n", server.url(&format!("/{name}.json")));
+    let manifest = |repos: &str| format!("[repositories]\n{repos}\n[skills]\n\n[policy]\npackagist = false\n");
+    s.respond("/a.json", 429, &[("Retry-After", "3600")], "");
+    other.respond("/b.json", 403, &[], "");
+    let ends = |out: &str| out.lines().find(|l| l.starts_with("error: ")).unwrap().to_string();
+
+    p.write("skills.toml", &manifest(&(repo("a", &s) + &repo("c", &s))));
+    let e = ends(&p.expect(&["search", "x"], 3));
+    assert!(e.contains("/a.json: HTTP 429") && !e.contains("not asked"), "{e}");
+    assert_eq!(s.log().len(), 1, "c is on the same server: {:?}", s.log());
+
+    // The exit code stays that of the last failure.
+    p.write("skills.toml", &manifest(&(repo("a", &s) + &repo("b", &other) + &repo("c", &s))));
+    let e = ends(&p.expect(&["search", "x"], 3));
+    assert!(e.contains("/a.json: HTTP 429") && !e.contains("not asked"), "{e}");
+    p.write("skills.toml", &manifest(&(repo("a", &s) + &repo("b", &other))));
+    assert!(ends(&p.expect(&["search", "x"], 2)).contains("/b.json: HTTP 403"));
+}

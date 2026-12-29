@@ -12,7 +12,7 @@ Every command except `publish`, `validate`, `projects`, `auth`, `app` and plugin
 | `remove <vendor/name>…` | Drop from manifest and lock; delete files, links and gitignore lines. A skill you edited is kept unless `--force`. |
 | `install [--frozen] [--force]` | Install the lock. `--frozen` (implied by `CI`) fails when the lock is out of date. A skill you edited in place stops it (see below). |
 | `update [vendor/name…] [--diff]` | Re-resolve within constraints. `--diff` prints what changes in each updated or added package; it does not ask before installing. |
-| `outdated [--strict]` | Newer versions, when cooled-down ones become eligible, and GitHub or git tags moved since they were locked. `--strict` exits 1 when `update` would lock a newer version. |
+| `outdated [--strict]` | Newer versions, when cooled-down ones become eligible, and GitHub or git tags moved since they were locked. A package that cannot be checked is an error on its row, and the exit code is 1. `--strict` exits 1 when `update` would lock a newer version. |
 | `diff [vendor/name] [--to constraint\|--from old.lock]` | Unified diff of skill files from the locked version to the one `update` would lock, or from an older lock to `skills.lock`, see below. |
 | `info <vendor/name[@constraint]\|github:owner/repo\|git:url\|skill>` | A package's skills, versions, description, license and requirements, or which package installs a skill. |
 | `status` | Exit 1 when manifest, lock or installed files disagree. Also lists the repositories in use (name, type, URL without credentials) and whether `allow-sources` admits each. |
@@ -43,8 +43,13 @@ than the locked or shown one has none. `status --json` has `repositories`
 name, or `skills.sh`) and `installs`, and the document has `"skills-sh": true|false|null` (`null`:
 never decided). `self-check --json` is `{"version", "latest", "newer", "managed"}` (`latest` is `null` when
 the cask holds no readable version; `managed` is the `[updates] managed` text, `null` when unset,
-whatever the release state). For example `skillcask outdated --json | jq
-'.packages[] | select(.within != .locked)'`.
+whatever the release state). `outdated` packages have `error`: `null`, or `{"code", "message", "hint"}` for a package
+that could not be checked, `code` being the exit code below that the failure stands for. Read it before you compare
+versions: such a package can have a newer version, whatever `within` says. A macOS app older than the key takes the
+package for current when it runs a newer CLI. The document then still lists the other packages and the exit code is 1;
+when no package could be checked there is no document, and the exit code is that of the failure (1 when they differ).
+For example `skillcask outdated --json | jq
+'.packages[] | select(.error == null and .within != .locked)'`.
 
 Exit codes: 0 ok, 1 manifest/lock/status problems, 2 authentication, 3 network, 4 hash mismatch,
 5 IO or archive error, 6 an installed skill was edited in place (nothing was written). `self-update` exits 1 when it updated nothing and printed the command to run;
@@ -76,8 +81,10 @@ uncoloured, tab-separated output with only the rows that need action; it is on b
 
 A failed connection, HTTP 429 or a 5xx response is retried twice, after 1 s and 2 s or after the
 `Retry-After` seconds the server sends. A `Retry-After` above 60 s, a spent GitHub rate limit, a
-timeout or a TLS error fails at once. A GitHub rate limit that a token would not lift is exit code
-3, not 2, and its message says when to try again
+timeout or a TLS error fails at once. A server that could not be reached, that did not finish its
+answer in time or that limits the request rate is not asked again by the same command, and once one
+request got 5xx on every attempt, a later 5xx from that server is not retried. A GitHub rate limit
+that a token would not lift is exit code 3, not 2, and its message says when to try again
 ([see Sources](sources.md#skills-from-github-and-skillssh)).
 
 `add`, `update` and `outdated` warn about a package its registry marks `abandoned` and name the
@@ -94,7 +101,8 @@ ends change), and invisible characters in changed files are warned about. Files 
 10,000 lines print `Files differ (too large to show)`. `update --diff` prints the same diff
 before it writes the lock, then installs without asking: run `skillcask diff` first to review
 and decide. A scheduled CI job can run `skillcask outdated --strict` (exit 1 when something is to
-update), then `skillcask update --diff` and open a pull request with the output.
+update or a package could not be checked), then `skillcask update --diff` and open a pull request
+with the output.
 
 **Reviewing a lock change:** `skillcask diff --from old.lock` prints the same diff from the
 versions in another lock to those in `skills.lock`, plus the packages it drops, so a reviewer

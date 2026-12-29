@@ -258,6 +258,12 @@ public enum OverviewCopy {
 
     /// Overview-States Healthy: the collapsed Updates card's trailing text.
     public static let everythingCurrent = "Everything is current"
+
+    /// `1 package could not be checked`, in place of `everythingCurrent` (D77). Invented: no board draws it.
+    public static func couldNotBeChecked(_ packages: Int) -> String {
+        "\(packages) \(packages == 1 ? "package" : "packages") could not be checked"
+    }
+
     public static let reviewAll = "Review All…"
     public static let reviewChanges = DetailCopy.reviewChanges
 

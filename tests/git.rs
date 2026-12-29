@@ -327,3 +327,125 @@ fn a_repository_min_release_age_exception_covers_git_entries() {
     p.write("skills.toml", &p.read("skills.toml").replace(&url, &other));
     assert!(p.expect(&["install", "--frozen"], 1).contains("newer than policy.min-release-age (3d, config.toml, enforced)"));
 }
+
+/// `outdated --strict --json` with a healthy `acme/one` next to `acme/skills`: exit code, row of `acme/skills` and `behind`.
+fn strict(p: &Project) -> (Option<i32>, serde_json::Value, serde_json::Value) {
+    let o = p.run(&["outdated", "--strict", "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&o.stderr)));
+    (o.status.code(), v["packages"][1].clone(), v["behind"].clone())
+}
+
+#[test]
+fn strict_does_not_pass_a_branch_whose_history_it_could_not_read() {
+    let (s, reg) = (Server::start(), Server::start());
+    let r = repo();
+    let text = |t: &str| format!("{}{t}\n", skill_md("tool"));
+    commit(r.path(), &[("SKILL.md", &text("old"))], 400, None);
+    let url = served(&s, r.path());
+    reg.simple("acme/one", "1.0.0", "one");
+    let mut p = Project::new(&s);
+    trust(&mut p, &[&s, &reg]);
+    let entry = |url: &str| format!("\"acme/one\" = \"^1.0\"\n\"acme/skills\" = {{ git = \"{url}\", ref = \"main\" }}\n");
+    p.manifest(&reg, &entry(&url));
+    p.ok(&["install"]);
+    let lock = p.read("skills.lock");
+    let eligible = commit(r.path(), &[("SKILL.md", &text("eligible"))], 300, None);
+    commit(r.path(), &[("SKILL.md", &text("head"))], 1, None);
+
+    let (code, row, behind) = strict(&p);
+    assert_eq!((code, &row["error"]), (Some(1), &json!(null)), "{row}");
+    assert!(behind[0].as_str().unwrap().ends_with(&eligible[..12]), "{behind}");
+
+    // The same history on a server it cannot be read from: exit 1 as well, and `update` locks nothing.
+    let unread = |p: &Project| {
+        let (code, row, behind) = strict(p);
+        assert_eq!((code, &row["error"]["code"], behind), (Some(1), &json!(1), json!([])), "{row}");
+        let says = row["error"]["message"].as_str().unwrap();
+        assert!(says.contains("the older ones could not be read from this server; it becomes eligible at "), "{says}");
+        let before = p.read("skills.lock");
+        assert!(p.expect(&["update"], 1).contains("could not be read from this server"));
+        assert_eq!(p.read("skills.lock"), before);
+        p.ok(&["outdated"]);
+    };
+    git(r.path(), &["config", "uploadpack.allowFilter", "false"]);
+    unread(&p);
+    // `diff` without a package goes on past it with a warning.
+    assert!(p.ok(&["diff"]).contains("warning: acme/skills: "));
+    git(r.path(), &["config", "uploadpack.allowFilter", "true"]);
+
+    // A served repository that is shallow itself can filter, but its history stops early.
+    let bare = tempfile::tempdir().unwrap();
+    git(bare.path(), &["init", "-q", "--bare", "-b", "main"]);
+    for key in ["uploadpack.allowFilter", "uploadpack.allowReachableSHA1InWant"] {
+        git(bare.path(), &["config", key, "true"]);
+    }
+    let from = format!("file://{}{}", if cfg!(windows) { "/" } else { "" }, r.path().display().to_string().replace('\\', "/"));
+    git(bare.path(), &["fetch", "-q", "--depth", "1", &from, "main:refs/heads/main"]);
+    s.serve_git("/shallow/skills.git", bare.path());
+    let shallow = s.url("/shallow/skills.git");
+    p.manifest(&reg, &entry(&shallow));
+    p.write("skills.lock", &lock.replace(&url, &shallow));
+    unread(&p);
+}
+
+#[test]
+fn strict_passes_a_branch_with_every_commit_in_the_cooldown() {
+    let (s, reg) = (Server::start(), Server::start());
+    let r = repo();
+    commit(r.path(), &[("SKILL.md", &skill_md("tool"))], 2, None);
+    let url = served(&s, r.path());
+    reg.simple("acme/one", "1.0.0", "one");
+    let mut p = Project::new(&s);
+    trust(&mut p, &[&s, &reg]);
+    p.manifest(&reg, &format!("\"acme/one\" = \"^1.0\"\n\"acme/skills\" = {{ git = \"{url}\", ref = \"main\" }}\n"));
+    let toml = p.read("skills.toml");
+    p.write("skills.toml", &toml.replace("[policy]\n", "[policy]\nmin-release-age = \"0\"\n"));
+    p.ok(&["install"]);
+    p.write("skills.toml", &toml);
+    commit(r.path(), &[("SKILL.md", &format!("{}new\n", skill_md("tool")))], 1, None);
+    let (code, row, behind) = strict(&p);
+    assert_eq!((code, &row["error"], behind), (Some(0), &json!(null), json!([])), "{row}");
+    assert!(p.expect(&["update"], 1).contains("no older one was found"));
+
+    // One commit without a parent, as a branch that is squashed and force-pushed on each publication: there is
+    // nothing older to read, whatever the server supports.
+    git(r.path(), &["checkout", "-q", "--orphan", "squashed"]);
+    let root = commit(r.path(), &[("SKILL.md", &format!("{}squashed\n", skill_md("tool")))], 1, None);
+    git(r.path(), &["update-ref", "refs/heads/main", &root]);
+    for filter in ["true", "false"] {
+        git(r.path(), &["config", "uploadpack.allowFilter", filter]);
+        let (code, row, behind) = strict(&p);
+        assert_eq!((code, &row["error"], behind), (Some(0), &json!(null), json!([])), "filter={filter}: {row}");
+        assert_eq!(row["latest"], json!(root[..12]));
+        assert!(p.expect(&["update"], 1).contains("no older one was found"));
+    }
+}
+
+#[test]
+fn a_git_entry_on_the_origin_of_a_limited_github_api_is_not_asked() {
+    // GitHub Enterprise serves both from one origin; a limit is remembered per origin (D77).
+    let (s, reg) = (Server::start(), Server::start());
+    let r = repo();
+    commit(r.path(), &[("SKILL.md", &skill_md("tool"))], 300, None);
+    let url = served(&s, r.path());
+    reg.simple("acme/one", "1.0.0", "one");
+    let mut p = Project::new(&s);
+    trust(&mut p, &[&s, &reg]);
+    p.env.push(("SKILLCASK_GITHUB_API".into(), s.url("/api/v3")));
+    p.manifest(
+        &reg,
+        &format!(
+            "\"acme/api\" = {{ github = true, ref = \"main\" }}\n\"acme/one\" = \"^1.0\"\n\"acme/skills\" = {{ git = \"{url}\", ref = \"main\" }}\n"
+        ),
+    );
+    s.respond("/api/v3/repos/acme/api/commits/main", 403, &[("x-ratelimit-remaining", "0")], "");
+    let o = p.run(&["outdated", "--json"]);
+    assert_eq!(o.status.code(), Some(1));
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(s.log().len(), 1, "{:?}", s.log());
+    let message = |i: usize| v["packages"][i]["error"]["message"].as_str().unwrap();
+    // The 403 is told as the answer of the API's URL, not of the repository's.
+    let (wanted, failure) = message(2).split_once(": not asked, this server already failed: ").unwrap_or_else(|| panic!("{v}"));
+    assert!(wanted.starts_with(&format!("{url}/info/refs?")) && failure == message(0), "{v}");
+    assert!(message(0).starts_with(&s.url("/api/v3/repos/acme/api/commits/main: HTTP 403: ")), "{v}");
+}

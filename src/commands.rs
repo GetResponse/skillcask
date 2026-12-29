@@ -2273,104 +2273,209 @@ fn settle_and_save(
     if changed.is_empty() { Ok(m) } else { Manifest::load(&ctx.s.config, ctx.s.global) }
 }
 
-/// `strict`: exit 1 when `update` would lock a newer version of a manifest entry.
+/// `strict`: exit 1 when `update` would lock a newer version of a manifest entry. A package that
+/// cannot be checked is an error on its row and exit 1; when none could be, there is no report (D77).
 pub fn outdated(ctx: &Ctx, strict: bool, json: bool) -> Result<()> {
     let m = Manifest::load(&ctx.s.config, ctx.s.global)?;
     let lock = Lock::load(&ctx.s.config)?;
     // Only --strict needs what `update` resolves, and fails as `update` would on a conflict.
     let w = if strict { deps::wanted(&m, &lock)?.reqs } else { Vec::new() };
-    let reg = ctx.registry()?;
+    // An unreadable auth.json concerns no single package.
+    ctx.registry()?;
     let now = Timestamp::now();
-    /// Release times of a row's versions, and when a `within` still in its cooldown becomes eligible.
-    #[derive(Default)]
-    struct Times {
-        locked: Option<Timestamp>,
-        within: Option<Timestamp>,
-        latest: Option<Timestamp>,
-        eligible: Option<Timestamp>,
-    }
-    let mut rows: Vec<([String; 5], Times)> = Vec::new();
-    let mut behind = Vec::new();
+    let (mut rows, mut behind) = (Vec::new(), Vec::new());
     for req in &m.skills {
         let p = lock.get(&req.name);
-        let locked = p.map_or("-".into(), |p| p.version.clone());
+        let mut row = OutdatedRow::new(req, p);
         // What `update` resolves: the constraint with those of requirers added.
-        let eff = w.iter().find(|r| r.name == req.name).unwrap_or(req);
-        if req.github.is_some() {
-            m.check_source(req)?;
-            let (within, latest) = github::newest(ctx.http()?, req)?;
-            let dash = |v: Option<String>| v.unwrap_or_else(|| "-".into());
-            let note = match p.filter(|_| req.github == Some(GitHub::Tags)) {
-                Some(p) => moved_tag(&github::versions(ctx.http()?, req)?, p).unwrap_or_default(),
-                None => String::new(),
-            };
-            if !note.is_empty() {
-                ui::warn(format!("{}: {note}", req.name));
-            }
-            rows.push((
-                [req.name.clone(), locked, dash(within), dash(latest), note],
-                Times { locked: p.and_then(|p| p.released), ..Default::default() },
-            ));
-            if let Some(p) = p.filter(|_| strict) {
-                match ctx.candidate(&m, eff, Some(p)) {
-                    Ok((_, c)) if newer(eff, p, &c) => behind.push(format!("{} {} -> {}", req.name, p.version, c.version)),
-                    Ok(_) => {}
-                    Err(e) if e.code != MANIFEST => return Err(e),
-                    Err(e) => ui::warn(e.msg),
-                }
-            }
-            continue;
+        let eff = strict.then(|| w.iter().find(|r| r.name == req.name).unwrap_or(req));
+        match row.check(ctx, &m, req, eff, p, now) {
+            Ok(newer) => behind.extend(newer),
+            Err(e) => row.error = Some(e),
         }
-        let (repo, cands) = find(reg, &m, req, p)?;
-        let age = m.min_release_age(&repo);
-        if let Some(p) = p.filter(|_| strict)
-            && let Ok(c) = registry::select(&cands, &req.name, &eff.constraint, age, now)
-            && newer(eff, p, &c)
-        {
-            behind.push(format!("{} {} -> {}", req.name, p.version, c.version));
-        }
-        let c = Constraint::parse(&req.constraint).map_err(|e| Error::new(MANIFEST, e))?;
-        let within = registry::newest(&cands, Some(&c));
-        let (note, eligible) = match within.and_then(|w| w.time.map(|t| (w, t))) {
-            Some((w, t)) if now.checked_sub(age).ok().is_none_or(|c| t > c) => {
-                let eligible = t.checked_add(age).unwrap_or(Timestamp::MAX);
-                (format!("{} eligible {}", w.version, eligible.round(jiff::Unit::Second).unwrap_or(eligible)), Some(eligible))
-            }
-            _ => (String::new(), None),
-        };
-        let latest = registry::newest(&cands, None);
-        let v = |c: Option<&Candidate>| c.map_or("-".to_string(), |c| c.version.clone());
-        let times = Times {
-            locked: p.and_then(|p| p.released),
-            within: within.and_then(|c| c.time),
-            latest: latest.and_then(|c| c.time),
-            eligible,
-        };
-        rows.push(([req.name.clone(), locked, v(within), v(latest), note], times));
+        rows.push(row);
+    }
+    let failed: Vec<(&str, &Error)> = rows.iter().filter_map(|r| Some((r.package.as_str(), r.error.as_ref()?))).collect();
+    if !failed.is_empty() && failed.len() == rows.len() {
+        return Err(nothing_checked(&failed));
     }
     if json {
         let opt = |s: &String| if s.is_empty() || s == "-" { Value::Null } else { Value::from(s.as_str()) };
+        let error = |e: &Error| json!({ "code": e.code, "message": skill::shown(&e.msg), "hint": e.hint.as_deref().map(skill::shown) });
         let packages: Vec<Value> = rows
             .iter()
-            .map(|(r, t)| {
-                json!({ "package": r[0], "locked": opt(&r[1]), "within": opt(&r[2]), "latest": opt(&r[3]), "note": opt(&r[4]),
-                    "locked-released": json_time(t.locked), "within-released": json_time(t.within), "latest-released": json_time(t.latest), "eligible": json_time(t.eligible) })
+            .map(|r| {
+                json!({ "package": r.package, "locked": opt(&r.locked), "within": opt(&r.within), "latest": opt(&r.latest), "note": opt(&r.note),
+                    "locked-released": json_time(r.times.locked), "within-released": json_time(r.times.within), "latest-released": json_time(r.times.latest), "eligible": json_time(r.times.eligible),
+                    "error": r.error.as_ref().map(error) })
             })
             .collect();
         print_json(&json!({ "packages": packages, "behind": behind }));
     } else {
         let head = ["package", "locked", "within constraint", "latest", "note"].map(String::from);
-        let table: Vec<[String; 5]> = std::iter::once(head).chain(rows.into_iter().map(|(r, _)| r)).collect();
+        let table: Vec<[String; 5]> = std::iter::once(head).chain(rows.iter().map(OutdatedRow::cells)).collect();
         ui::table(&table, |_, _| None);
     }
-    if !behind.is_empty() {
-        return Err(Error::new(
-            MANIFEST,
-            format!("{} package(s) have a newer version within their constraint: {}", behind.len(), behind.join(", ")),
-        )
-        .hint("run skillcask update"));
+    // A reader pairs the first `error:` with the first `hint:` line, so only the first failure has one of its
+    // own (D78).
+    for (i, (package, e)) in failed.iter().enumerate() {
+        if i == 0 {
+            ui::error(led_by(package, &e.msg), e.hint.as_deref());
+        } else {
+            ui::error(led_by(package, &e.line()), None);
+        }
     }
-    Ok(())
+    let newer = (!behind.is_empty()).then(|| {
+        let msg = format!("{} package(s) have a newer version within their constraint: {}", behind.len(), behind.join(", "));
+        Error::new(MANIFEST, msg).hint("run skillcask update")
+    });
+    if failed.is_empty() {
+        return newer.map_or(Ok(()), Err);
+    }
+    if let Some(e) = newer {
+        ui::error(e.line(), None);
+    }
+    bail!(MANIFEST, "{} of {} package(s) could not be checked", failed.len(), rows.len())
+}
+
+/// `msg` led by the package it is about, unless it already is.
+pub fn led_by(package: &str, msg: &str) -> String {
+    let in_name = |c: char| c.is_ascii_alphanumeric() || "-_./".contains(c);
+    match msg.strip_prefix(package) {
+        Some(rest) if !rest.starts_with(in_name) => msg.to_string(),
+        _ => format!("{package}: {msg}"),
+    }
+}
+
+/// The error of a report in which every package failed: the first one, as if it had ended the
+/// command, so an offline run stays exit 3 and a missing token exit 2; exit 1 when the codes differ.
+/// Before it come, as warnings, the failures with another cause and that nothing could be checked.
+fn nothing_checked(failed: &[(&str, &Error)]) -> Error {
+    // Requests that fail alike at one server differ in the path of the URL that leads the message; one that
+    // was not sent repeats the failure of another. The next step counts too: it depends on what was asked (D78).
+    let cause = |e: &Error| {
+        let msg = e.msg.split_once(crate::http::NOT_ASKED).map_or(e.msg.as_str(), |(_, failure)| failure);
+        match msg.split_once(": ").and_then(|(u, why)| Some((url::Url::parse(u).ok()?, why))) {
+            Some((u, why)) if u.has_host() => (Some(u.origin()), why.to_string(), e.hint.clone()),
+            _ => (None, msg.to_string(), e.hint.clone()),
+        }
+    };
+    let first = failed[0].1;
+    let mut seen = vec![cause(first)];
+    for (package, e) in &failed[1..] {
+        let c = cause(e);
+        if !seen.contains(&c) {
+            ui::warn(led_by(package, &e.line()));
+            seen.push(c);
+        }
+    }
+    // The error names one package or URL, which alone reads as one bad package.
+    if failed.len() > 1 {
+        ui::warn(format!("none of {} package(s) could be checked", failed.len()));
+    }
+    let code = if failed.iter().all(|(_, e)| e.code == first.code) { first.code } else { MANIFEST };
+    Error { code, ..first.clone() }
+}
+
+/// Release times of a row's versions, and when a `within` still in its cooldown becomes eligible.
+#[derive(Default)]
+struct Times {
+    locked: Option<Timestamp>,
+    within: Option<Timestamp>,
+    latest: Option<Timestamp>,
+    eligible: Option<Timestamp>,
+}
+
+/// One package of the `outdated` report; `-` for a version that is absent or not known.
+struct OutdatedRow {
+    package: String,
+    locked: String,
+    within: String,
+    latest: String,
+    note: String,
+    times: Times,
+    /// Why the package could not be checked; what was read before the failure stays in the row.
+    error: Option<Error>,
+}
+
+impl OutdatedRow {
+    fn new(req: &SkillReq, p: Option<&Package>) -> OutdatedRow {
+        let dash = || "-".to_string();
+        OutdatedRow {
+            package: req.name.clone(),
+            locked: p.map_or_else(dash, |p| p.version.clone()),
+            within: dash(),
+            latest: dash(),
+            note: String::new(),
+            times: Times { locked: p.and_then(|p| p.released), ..Default::default() },
+            error: None,
+        }
+    }
+
+    /// Fills the row from the package's source. `eff` is what `update` resolves, given for
+    /// `--strict` only: then returns the `behind` line when `update` would lock a newer version.
+    fn check(
+        &mut self,
+        ctx: &Ctx,
+        m: &Manifest,
+        req: &SkillReq,
+        eff: Option<&SkillReq>,
+        p: Option<&Package>,
+        now: Timestamp,
+    ) -> Result<Option<String>> {
+        let line = |p: &Package, c: &Candidate| format!("{} {} -> {}", req.name, p.version, c.version);
+        let dash = |v: Option<String>| v.unwrap_or_else(|| "-".into());
+        if req.github.is_some() {
+            m.check_source(req)?;
+            let (within, latest) = github::newest(ctx.http()?, req)?;
+            (self.within, self.latest) = (dash(within), dash(latest));
+            if let Some(p) = p.filter(|_| req.github == Some(GitHub::Tags)) {
+                self.note = moved_tag(&github::versions(ctx.http()?, req)?, p).unwrap_or_default();
+            }
+            if !self.note.is_empty() {
+                ui::warn(format!("{}: {}", req.name, self.note));
+            }
+            let (Some(eff), Some(p)) = (eff, p) else { return Ok(None) };
+            return match ctx.candidate(m, eff, Some(p)) {
+                Ok((_, c)) => Ok(newer(eff, p, &c).then(|| line(p, &c))),
+                // Nothing for `update` to lock; any other failure leaves open whether there is.
+                Err(e) if e.no_candidate => {
+                    ui::warn(e.msg);
+                    Ok(None)
+                }
+                Err(e) => Err(e),
+            };
+        }
+        let (repo, cands) = find(ctx.registry()?, m, req, p)?;
+        let age = m.min_release_age(&repo);
+        let c = Constraint::parse(&req.constraint).map_err(|e| Error::new(MANIFEST, e))?;
+        let (within, latest) = (registry::newest(&cands, Some(&c)), registry::newest(&cands, None));
+        if let Some((w, t)) = within.and_then(|w| w.time.map(|t| (w, t)))
+            && now.checked_sub(age).ok().is_none_or(|c| t > c)
+        {
+            let eligible = t.checked_add(age).unwrap_or(Timestamp::MAX);
+            self.note = format!("{} eligible {}", w.version, eligible.round(jiff::Unit::Second).unwrap_or(eligible));
+            self.times.eligible = Some(eligible);
+        }
+        (self.within, self.latest) = (dash(within.map(|c| c.version.clone())), dash(latest.map(|c| c.version.clone())));
+        (self.times.within, self.times.latest) = (within.and_then(|c| c.time), latest.and_then(|c| c.time));
+        let (Some(eff), Some(p)) = (eff, p) else { return Ok(None) };
+        match registry::select(&cands, &req.name, &eff.constraint, age, now) {
+            Ok(c) => Ok(newer(eff, p, &c).then(|| line(p, &c))),
+            Err(e) if e.no_candidate => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The row of the text table.
+    fn cells(&self) -> [String; 5] {
+        let note = match (&self.error, self.note.as_str()) {
+            (None, n) => n.to_string(),
+            (Some(_), "") => "not checked".into(),
+            (Some(_), n) => format!("{n}; not checked"),
+        };
+        [self.package.clone(), self.locked.clone(), self.within.clone(), self.latest.clone(), note]
+    }
 }
 
 /// Why the locked tag no longer names the locked commit: it was moved (deleted and pushed again,
@@ -3625,5 +3730,13 @@ mod tests {
             "{}",
             hint(&c, &taken, Some(&renames))
         );
+    }
+
+    #[test]
+    fn an_error_is_led_by_its_package_once() {
+        assert_eq!(led_by("acme/tool", "acme/tool: not found"), "acme/tool: not found");
+        assert_eq!(led_by("acme/tool", "acme/tool in repository x has none"), "acme/tool in repository x has none");
+        assert_eq!(led_by("acme/tool", "acme/tools: not found"), "acme/tool: acme/tools: not found");
+        assert_eq!(led_by("acme/tool", "HTTP 500"), "acme/tool: HTTP 500");
     }
 }

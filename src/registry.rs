@@ -90,10 +90,14 @@ const SEARCH_LIMIT: usize = 30;
 
 type Versions = Vec<Map<String, Value>>;
 
+/// The URL of a repository's `packages.json` and the document.
+type Root = Rc<(Url, Value)>;
+
 /// The run's HTTP client and each repository's `packages.json`, read once per run.
 pub struct Registry {
     http: Http,
-    roots: RefCell<HashMap<String, Rc<(Url, Value)>>>,
+    /// By repository URL; a failure is kept too, so a command that goes on after it asks once (D77).
+    roots: RefCell<HashMap<String, Result<Root>>>,
 }
 
 fn packages_url(repo: &Repository) -> Result<Url> {
@@ -266,18 +270,22 @@ impl Registry {
         &self.http
     }
 
-    fn root(&self, repo: &Repository) -> Result<Rc<(Url, Value)>> {
+    fn root(&self, repo: &Repository) -> Result<Root> {
         if let Some(r) = self.roots.borrow().get(&repo.url) {
-            return Ok(r.clone());
+            return r.clone();
         }
+        let r = self.read_root(repo);
+        self.roots.borrow_mut().insert(repo.url.clone(), r.clone());
+        r
+    }
+
+    fn read_root(&self, repo: &Repository) -> Result<Root> {
         let url = packages_url(repo)?;
         let json = self.http.json_or_missing(url.as_str())?.map_err(|m| {
             let hint = if m.elsewhere { String::new() } else { self.http.not_found_hint(&url) };
             Error::new(MANIFEST, format!("repository {}: {} not found{hint}", repo.name, crate::http::redact(&url)))
         })?;
-        let r = Rc::new((url, json));
-        self.roots.borrow_mut().insert(repo.url.clone(), r.clone());
-        Ok(r)
+        Ok(Rc::new((url, json)))
     }
 
     /// Advisories for `packages` from the API the repository's `packages.json` names in
@@ -355,11 +363,13 @@ impl Registry {
     pub fn search(&self, repos: &[Repository], query: &str, deny: &[String]) -> Result<Vec<Hit>> {
         let mut out = Vec::new();
         let (mut failed, mut errors) = (None, 0);
+        let mut failures: Vec<Error> = Vec::new();
         for repo in repos {
             let found = if is_packagist(repo) { self.search_packagist(query) } else { self.search_names(repo, query, deny) };
             match found {
                 Ok(f) => out.extend(f.into_iter().map(|h| Hit { source: repo.name.clone(), ..h })),
                 Err(e) => {
+                    failures.push(e.clone());
                     let prefix = format!("repository {}: ", repo.name);
                     // When every repository failed, the last failure is also the error, which prints its hint.
                     let line = if errors + 1 == repos.len() { e.msg.clone() } else { e.line() };
@@ -369,7 +379,10 @@ impl Registry {
             }
         }
         if let Some(e) = failed.filter(|_| errors == repos.len()) {
-            return Err(e);
+            // An error that ends the command names a request that was sent, with the same exit code.
+            let sent = |f: &Error| !f.msg.contains(crate::http::NOT_ASKED);
+            let original = failures.into_iter().find(|f| !sent(&e) && sent(f) && f.code == e.code);
+            return Err(original.unwrap_or(e));
         }
         let mut seen = std::collections::HashSet::new();
         out.retain(|h| !crate::policy::denied(deny, &h.name) && seen.insert(h.name.clone()));
@@ -527,7 +540,7 @@ pub fn select(cands: &[Candidate], name: &str, constraint: &str, min_age: Signed
     let c = Constraint::parse(constraint).map_err(|e| Error::new(MANIFEST, format!("{name}: {e}")))?;
     let Some(newest) = newest(cands, Some(&c)) else {
         let latest = cands.iter().max_by(|a, b| a.parsed.cmp(&b.parsed)).map(|c| format!(" (newest: {})", c.version)).unwrap_or_default();
-        bail!(MANIFEST, "no version of {name} matches {constraint:?}{latest}");
+        return Err(Error::no_candidate(format!("no version of {name} matches {constraint:?}{latest}")));
     };
     let cutoff = now.checked_sub(min_age).unwrap_or(Timestamp::MIN);
     // Equal versions (`v1.0.0` and `1.0.0`): prefer the timed, older one, so an untimed duplicate cannot skip the cooldown.
@@ -546,14 +559,13 @@ pub fn select(cands: &[Candidate], name: &str, constraint: &str, min_age: Signed
         None => {
             let t = newest.time.expect("only timed versions are filtered out");
             let eligible = t.checked_add(min_age).unwrap_or(Timestamp::MAX);
-            bail!(
-                MANIFEST,
+            Err(Error::no_candidate(format!(
                 "{name}: every version matching {constraint:?} is newer than policy.min-release-age ({min_age}); newest {} was released {} and becomes eligible at {}",
                 newest.version,
                 t.round(jiff::Unit::Second).unwrap_or(t),
                 eligible.round(jiff::Unit::Second).unwrap_or(eligible),
                 min_age = crate::manifest::Age(min_age)
-            )
+            )))
         }
     }
 }
