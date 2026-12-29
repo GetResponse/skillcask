@@ -106,6 +106,8 @@ public enum ErrorCopy {
         + "GITHUB_TOKEN, GH_TOKEN or git’s credential helper), then try again."
     /// Invented: a hint that starts with the command Settings runs to store its token (`rewordedByPattern(_:)`).
     static let saveTokenAction = "Save a new token in Settings."
+    /// Invented: `saveTokenAction` after a 403, which a new token need not lift.
+    static let checkOrSaveTokenAction = "Check it on GitHub, or save another one in Settings."
     /// Invented: the sign-in action when GitHub denied access (HTTP 403).
     public static let deniedAction =
         StripCopy.deniedCause + " Check it on GitHub, or use another token, then try again."
@@ -233,6 +235,15 @@ public enum ErrorCopy {
         return rewordedHints[trimmed] ?? rewordedByPattern(trimmed) ?? sentence(trimmed)
     }
 
+    /// The CLI's hint of `error` as an action, the same in a banner, in Details and in the failed-check strip.
+    static func hintAction(for error: CLIError) -> String? {
+        let worded = action(forHint: error.hint)
+        if worded == saveTokenAction, case .denied = SignInFailure(error) {
+            return checkOrSaveTokenAction
+        }
+        return worded
+    }
+
     /// The hints whose wording carries a name (a block file, the manifest and lock of a merge conflict), reworded
     /// by pattern so the names stay and the command does not: `src/commands.rs` doctor, `src/lock.rs` parse.
     static func rewordedByPattern(_ hint: String) -> String? {
@@ -294,7 +305,7 @@ public enum ErrorCopy {
             var shown = failed(code: code, message: message, hint: hint, stderr: stderr)
             if let failure = SignInFailure(error) {
                 // The CLI's own hint stands: it can name where the token came from.
-                shown.action = action(forHint: hint) ?? signInAction(for: failure)
+                shown.action = hintAction(for: error) ?? signInAction(for: failure)
                 shown.remedy = CheckFailure.offersSettings(error) ? .signIn : nil
             }
             return shown

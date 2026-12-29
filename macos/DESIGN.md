@@ -352,8 +352,8 @@ them by number; the numbers have gaps.
   access." and its cause), then the hint. One that starts with the command Settings runs
   (`skillcask auth set api.github.com --username oauth2`) reads "Save a new token in Settings."; any
   other stands as the CLI wrote it. After a 403 the former reads "Check it on GitHub, or save another
-  one in Settings.", since a new token need not lift it. The sentences above are for a CLI that gives
-  none.
+  one in Settings.", since a new token need not lift it. The strip, its Details and a failure banner
+  give the same instruction. The sentences above are for a CLI that gives none.
 - Open Settings, in that strip and in a failure banner, shows only where the GitHub token can help:
   a 401 or 403 from `api.github.com`, unless a hint points elsewhere than Settings, or a rate limit a
   token lifts (a banner also keeps it for an exit 2 whose message the app does not know). It lands on

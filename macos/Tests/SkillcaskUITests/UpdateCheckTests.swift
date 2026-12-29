@@ -191,6 +191,12 @@ import Testing
         #expect(
             StripCopy.checkFailure(Self.hinted(403, settings), hadCheck: false)
                 == denied + "Check it on GitHub, or save another one in Settings.")
+        // The strip's Details and a failed run's banner give the same instruction.
+        for error in [Self.hinted(401), Self.hinted(403), Self.hinted(401, settings), Self.hinted(403, settings)] {
+            let action = ErrorCopy.message(for: error).action ?? "none"
+            #expect(StripCopy.checkFailure(error, hadCheck: false).hasSuffix(" " + action))
+            #expect(PartialRefreshStrip.details(of: error).contains(action))
+        }
     }
 
     /// Open Settings only beside a hint that starts with the command Settings runs, not one that mentions it.
