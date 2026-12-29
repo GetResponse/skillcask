@@ -8,19 +8,27 @@ pub const IO: u8 = 5;
 /// An installed skill was modified and would be replaced; nothing was written (D76).
 pub const MODIFIED: u8 = 6;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Error {
     pub code: u8,
     pub msg: String,
     /// The next step, printed on its own line under the error.
     pub hint: Option<String>,
+    /// The source answered, but has no version to lock now: none matches, or all are in the cooldown.
+    pub no_candidate: bool,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
 
 impl Error {
     pub fn new(code: u8, msg: impl Into<String>) -> Self {
-        Error { code, msg: msg.into(), hint: None }
+        Error { code, msg: msg.into(), hint: None, no_candidate: false }
+    }
+
+    /// The source was read and has no version `update` could lock now; every other failure to resolve
+    /// leaves that open (`outdated --strict`, D77).
+    pub fn no_candidate(msg: impl Into<String>) -> Self {
+        Error { no_candidate: true, ..Error::new(MANIFEST, msg) }
     }
 
     pub fn hint(mut self, hint: impl Into<String>) -> Self {

@@ -115,6 +115,19 @@ import Testing
         #expect(doc.packages[1].locked == nil && doc.packages[1].within == nil)
     }
 
+    /// D77: a package the CLI could not check keeps its row, with the error; the others decode as before.
+    @Test func aPackageThatCouldNotBeCheckedCarriesItsError() throws {
+        let synthetic = #"""
+            {"behind":[],"packages":[{"error":null,"latest":"1.1.0","locked":"1.0.0","note":null,"package":"acme/one","within":"1.1.0"},{"error":{"code":2,"hint":null,"message":"https://r.example/p2/acme/two.json: HTTP 403"},"latest":null,"locked":"1.0.0","note":null,"package":"acme/two","within":null},{"error":"another shape","latest":null,"locked":"1.0.0","note":null,"package":"acme/three","within":null},{"latest":"1.0.0","locked":"1.0.0","note":null,"package":"acme/old-cli","within":"1.0.0"}]}
+            """#
+        let doc = try JSONDecoder().decode(OutdatedDocument.self, from: Data(synthetic.utf8))
+        #expect(doc.packages.map { $0.error != nil } == [false, true, true, false])
+        let code: Int = 2
+        #expect(doc.packages[1].error?.code == code && doc.packages[1].error?.hint == nil)
+        #expect(doc.packages[1].error?.message == "https://r.example/p2/acme/two.json: HTTP 403")
+        #expect(doc.packages[1].locked == "1.0.0" && doc.packages[1].within == nil)
+    }
+
     @Test func plannedReleasedKeyIsOptional() throws {
         let synthetic = #"""
             {"behind":[],"packages":[{"latest":"1.4.0","locked":"1.2.0","note":null,"package":"acme/one","within":"1.4.0","released":"2026-10-24T00:00:00Z"},{"latest":"1.0.0","locked":"1.0.0","note":null,"package":"acme/two","within":"1.0.0"}]}

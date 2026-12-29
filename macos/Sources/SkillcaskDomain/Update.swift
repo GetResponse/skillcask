@@ -38,6 +38,8 @@ public struct Update: Hashable, Sendable {
     /// an older CLI.
     public let latestReleased: Date?
     public let note: String?
+    /// D77: the last check could not read this package, so the versions left (often none) do not make it current.
+    public let isUnchecked: Bool
 
     public init(_ row: OutdatedDocument.Package) {
         self.init(
@@ -46,12 +48,13 @@ public struct Update: Hashable, Sendable {
             released: row.released.flatMap(Self.date), lockedReleased: row.lockedReleased.flatMap(Self.date),
             withinReleased: row.withinReleased.flatMap(Self.date),
             latestReleased: row.latestReleased.flatMap(Self.date),
-            note: row.note)
+            note: row.note, isUnchecked: row.error != nil)
     }
 
     private init(
         package: String, locked: String?, within: String?, latest: String?, eligible: Date?, released: Date?,
-        lockedReleased: Date?, withinReleased: Date?, latestReleased: Date?, note: String?
+        lockedReleased: Date?, withinReleased: Date?, latestReleased: Date?, note: String?,
+        isUnchecked: Bool
     ) {
         self.package = package
         self.locked = locked
@@ -63,6 +66,7 @@ public struct Update: Hashable, Sendable {
         self.withinReleased = withinReleased
         self.latestReleased = latestReleased
         self.note = note
+        self.isUnchecked = isUnchecked
     }
 
     /// The newer version that waits for the minimum release age: the one the note names (`<version> eligible
@@ -101,7 +105,7 @@ public struct Update: Hashable, Sendable {
         return Update(
             package: package, locked: installed, within: within, latest: latest, eligible: eligible,
             released: released, lockedReleased: withinReleased, withinReleased: withinReleased,
-            latestReleased: latestReleased, note: note)
+            latestReleased: latestReleased, note: note, isUnchecked: isUnchecked)
     }
 
     // MARK: - Parsing

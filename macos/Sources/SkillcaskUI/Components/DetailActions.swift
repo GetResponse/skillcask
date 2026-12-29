@@ -128,7 +128,7 @@ public struct DetailActions: Hashable, Sendable {
                 return .reviewChanges
             } else if let target {
                 return .update(to: target)
-            } else if offline || entry.update == nil {
+            } else if offline || entry.update.map(\.isUnchecked) ?? true {
                 return .updatesUnknown
             } else {
                 return .upToDate

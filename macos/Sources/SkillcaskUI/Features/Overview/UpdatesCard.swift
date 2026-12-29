@@ -60,20 +60,37 @@ struct UpdatesCard: View {
         snapshot.availableUpdates.isEmpty && cooldowns(snapshot).isEmpty && outside(snapshot).isEmpty
     }
 
-    private var severity: Severity? {
-        guard snapshot.updatesChecked else { return nil }
-        return available.isEmpty ? .ok : .update
+    /// Packages the last check could not read (D77): the card never says "current" or "none" over them.
+    static func uncheckedCount(_ snapshot: ScopeSnapshot) -> Int {
+        (snapshot.updates ?? []).count { $0.isUnchecked }
     }
 
-    private var summary: String? {
-        snapshot.updatesChecked && Self.isCollapsed(snapshot) ? OverviewCopy.everythingCurrent : nil
+    static func severity(_ snapshot: ScopeSnapshot) -> Severity? {
+        guard snapshot.updatesChecked else { return nil }
+        if !snapshot.availableUpdates.isEmpty { return .update }
+        return uncheckedCount(snapshot) == 0 ? .ok : nil
+    }
+
+    /// `2 available`, `none`, or `not checked`, also when nothing newer was found but a package was not read.
+    static func status(_ snapshot: ScopeSnapshot) -> String {
+        let available: Int = snapshot.availableUpdates.count
+        let knowsNone: Bool = snapshot.updatesChecked && uncheckedCount(snapshot) == 0
+        return OverviewCopy.updatesStatus(available: available, checked: available > 0 || knowsNone)
+    }
+
+    /// The collapsed card's trailing text.
+    static func summary(_ snapshot: ScopeSnapshot) -> String? {
+        guard snapshot.updatesChecked, isCollapsed(snapshot) else { return nil }
+        let unchecked: Int = uncheckedCount(snapshot)
+        return unchecked == 0 ? OverviewCopy.everythingCurrent : OverviewCopy.couldNotBeChecked(unchecked)
     }
 
     var body: some View {
         CardContainer(
             title: OverviewCopy.updatesTitle,
-            status: OverviewCopy.updatesStatus(available: available.count, checked: snapshot.updatesChecked),
-            severity: severity, summary: summary, isCollapsed: Self.isCollapsed(snapshot), onTitleTap: onTitleTap
+            status: Self.status(snapshot),
+            severity: Self.severity(snapshot), summary: Self.summary(snapshot), isCollapsed: Self.isCollapsed(snapshot),
+            onTitleTap: onTitleTap
         ) {
             if !available.isEmpty {
                 Button(OverviewCopy.reviewAll, systemImage: "doc.text.magnifyingglass", action: onReviewAll)
@@ -111,6 +128,11 @@ struct UpdatesCard: View {
                             OverviewCopy.outsideRange(names(of: update.package), version: latest),
                             glyph: .dot(.neutral), isQuiet: true)
                     }
+                }
+                if Self.uncheckedCount(snapshot) > 0 {
+                    OverviewLine(
+                        OverviewCopy.couldNotBeChecked(Self.uncheckedCount(snapshot)), glyph: .dot(.neutral),
+                        isQuiet: true)
                 }
             }
         }

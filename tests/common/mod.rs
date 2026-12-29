@@ -450,6 +450,14 @@ pub fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&o.stdout).into_owned()
 }
 
+/// Trusts the test CAs of several servers at once.
+pub fn trust(p: &mut Project, servers: &[&Server]) {
+    let pem: String = servers.iter().map(|s| std::fs::read_to_string(&s.ca_file).unwrap()).collect();
+    let file = p.home().join("ca-bundle.pem");
+    std::fs::write(&file, pem).unwrap();
+    p.env.push(("SKILLCASK_CA_FILE".into(), file.display().to_string()));
+}
+
 /// Copies committed project files (manifest and lock) into a fresh project, like a clone.
 pub fn clone_of(p: &Project, server: &Server) -> Project {
     let c = Project::new(server);

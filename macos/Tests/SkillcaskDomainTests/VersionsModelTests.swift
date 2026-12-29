@@ -50,6 +50,19 @@ import Testing
         #expect(!model.showsInRangeRow)
     }
 
+    /// D77: without versions, and with versions read before the failure, the row is never up to date.
+    @Test func aPackageThatCouldNotBeCheckedIsNotUpToDate() throws {
+        let error = #","error":{"code":3,"message":"m","hint":null}"#
+        let empty = #"{"package":"acme/s","locked":"1.2.0","within":null,"latest":null,"note":null\#(error)}"#
+        #expect(try Self.model(row: empty).status == .unchecked)
+        let current = Self.row(locked: "1.2.0", within: "1.2.0", latest: "1.2.0", extra: error)
+        #expect(try Self.model(row: current).status == .unchecked)
+        let newer = Self.row(locked: "1.2.0", within: "1.4.0", latest: "1.4.0", extra: error)
+        #expect(try Self.model(row: newer).status == .available("1.4.0"), "a version that was read still counts")
+        // Installing the offered version does not make the failed check a successful one.
+        #expect(try Self.model(version: "1.4.0", row: newer).status == .unchecked)
+    }
+
     @Test func upToDateDatesTheInstalledVersionWhenItIsTheLatest() throws {
         let model = try Self.model(
             row: Self.row(

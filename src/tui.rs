@@ -450,6 +450,11 @@ impl App {
                     self.message = format!("outdated: {e}");
                     Value::Null
                 });
+                let failed: Vec<&Value> = od["packages"].as_array().into_iter().flatten().filter(|p| !p["error"].is_null()).collect();
+                if let Some(p) = failed.first() {
+                    let why = p["error"]["message"].as_str().unwrap_or_default();
+                    self.message = format!("outdated: {} package(s) could not be checked: {why}", failed.len());
+                }
                 self.rows = rows(&st, &od);
             }
             Err(e) => {
@@ -623,7 +628,13 @@ fn list(v: &Value, f: impl Fn(&Value) -> Option<(String, String)>) -> Vec<(Strin
 /// document and exit 1 when they find a problem.
 fn json(out: &Out) -> std::result::Result<Value, String> {
     serde_json::from_str(&out.stdout).map_err(|_| {
-        let err = clean(&out.stderr).into_iter().find(|l| !l.trim().is_empty());
+        let lines = clean(&out.stderr);
+        // Warnings can come first; the error's hint is the next step (`ui::error`).
+        let at = lines.iter().position(|l| l.starts_with("error: ")).or_else(|| lines.iter().position(|l| !l.trim().is_empty()));
+        let err = at.map(|i| {
+            let hint = lines[i + 1..].iter().take_while(|l| l.starts_with("  ")).find_map(|l| l.strip_prefix("  hint: "));
+            hint.map_or_else(|| lines[i].clone(), |h| format!("{}; {h}", lines[i]))
+        });
         err.unwrap_or_else(|| format!("exit {}", out.code.unwrap_or(-1)))
     })
 }
@@ -895,6 +906,30 @@ mod tests {
         assert_eq!((r[1].package.as_deref(), r[1].update.as_deref(), r[1].ok), (Some("acme/dep"), None, false));
         assert_eq!((r[2].package.as_deref(), r[2].adopt.as_deref()), (None, Some("github:o/r/mine")));
         assert!(rows(&json!({ "entries": [] }), &Value::Null).is_empty());
+    }
+
+    #[test]
+    fn a_package_that_could_not_be_checked_is_named_in_the_message() {
+        let status = out(&json!({ "entries": [
+            { "package": "acme/one", "version": "1.0.0", "skill": "one", "state": "ok", "ok": true },
+            { "package": "acme/two", "version": "1.0.0", "skill": "two", "state": "ok", "ok": true },
+        ]})
+        .to_string());
+        let failed = json!({ "code": 3, "message": "https://r.example/p2/acme/two.json: HTTP 500", "hint": null });
+        let od = json!({ "packages": [
+            { "package": "acme/one", "locked": "1.0.0", "within": "1.1.0", "latest": "1.1.0", "note": null, "error": null },
+            { "package": "acme/two", "locked": "1.0.0", "within": null, "latest": null, "note": null, "error": failed },
+        ], "behind": [] });
+        let mut a = app(Vec::new(), false);
+        a.refreshed(&status, &Out { code: Some(1), ..out(&od.to_string()) }, &out("{}"));
+        assert_eq!(a.message, "outdated: 1 package(s) could not be checked: https://r.example/p2/acme/two.json: HTTP 500");
+        assert_eq!(a.rows.iter().map(|r| r.update.as_deref()).collect::<Vec<_>>(), [Some("1.1.0"), None]);
+
+        // Nothing checked: no document, and the error is shown rather than a warning before it.
+        let stderr = "warning: u: HTTP 500; retrying in 1s\nerror: u: HTTP 500\n".to_string();
+        a.refreshed(&status, &Out { code: Some(3), stdout: String::new(), stderr }, &out("{}"));
+        assert_eq!(a.message, "outdated: error: u: HTTP 500");
+        assert_eq!(a.rows.len(), 2);
     }
 
     #[test]

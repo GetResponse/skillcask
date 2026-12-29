@@ -218,6 +218,43 @@ import Testing
         #expect(UpdatesCard.rows(DesignFixtures.website).isEmpty)
     }
 
+    /// D77: a partial check never reads as "Everything is current", on the card or in the skill's header.
+    @Test func aPackageThatCouldNotBeCheckedIsNotCurrent() throws {
+        let status = #"""
+            {"ok":true,"entries":[{"package":"acme/one","skill":"one","version":"1.0.0","state":"ok","ok":true},
+            {"package":"acme/two","skill":"two","version":"1.0.0","state":"ok","ok":true}],"policy":{},"repositories":[]}
+            """#
+        func snapshot(within: String, error: String) throws -> ScopeSnapshot {
+            let rows = #"""
+                {"behind":[],"packages":[{"package":"acme/one","locked":"1.0.0","within":"\#(within)","latest":"\#(within)",
+                "note":null,"error":null},{"package":"acme/two","locked":"1.0.0","within":null,"latest":null,"note":null,
+                "error":\#(error)}]}
+                """#
+            return try ScopeSnapshot(
+                status: JSONDecoder().decode(StatusDocument.self, from: Data(status.utf8)), audit: nil, doctor: nil,
+                outdated: JSONDecoder().decode(OutdatedDocument.self, from: Data(rows.utf8)))
+        }
+        let failed = #"{"code":3,"message":"https://r.example/p2/acme/two.json: HTTP 500","hint":null}"#
+
+        let nothingNewer = try snapshot(within: "1.0.0", error: failed)
+        #expect(UpdatesCard.summary(nothingNewer) == "1 package could not be checked")
+        #expect(UpdatesCard.status(nothingNewer) == "not checked" && UpdatesCard.severity(nothingNewer) == nil)
+        let two = try #require(nothingNewer.entry(id: "two"))
+        #expect(DetailActions.resolve(two, offline: false).primary == .updatesUnknown)
+        let one = try #require(nothingNewer.entry(id: "one"))
+        #expect(DetailActions.resolve(one, offline: false).primary == .upToDate)
+
+        let oneNewer = try snapshot(within: "1.1.0", error: failed)
+        #expect(UpdatesCard.status(oneNewer) == "1 available" && UpdatesCard.severity(oneNewer) == .update)
+        let unchecked: Int = 1
+        #expect(!UpdatesCard.isCollapsed(oneNewer) && UpdatesCard.uncheckedCount(oneNewer) == unchecked)
+
+        let checked = try snapshot(within: "1.0.0", error: "null")
+        #expect(UpdatesCard.summary(checked) == OverviewCopy.everythingCurrent)
+        #expect(UpdatesCard.status(checked) == "none" && UpdatesCard.severity(checked) == .ok)
+        #expect(OverviewCopy.couldNotBeChecked(2) == "2 packages could not be checked")
+    }
+
     @Test func cardTitleTapShowsTheFilterAndClearsTheSelection() {
         let store = ScopeStore(
             scope: Boot.apiScope, client: FakeCLIClient(), capabilities: Capabilities(version: Capabilities.minimum))

@@ -213,7 +213,7 @@ pub fn resolve(http: &Http, req: &SkillReq, min_age: SignedDuration, now: Timest
         Some(GitHub::Tags) => {
             let mut cands = tags(http, name)?;
             if cands.is_empty() {
-                bail!(MANIFEST, "{name}: the repository has no version tags; use `ref` instead of `version`");
+                return Err(Error::no_candidate(format!("{name}: the repository has no version tags; use `ref` instead of `version`")));
             }
             let c = Constraint::parse(&req.constraint).map_err(|e| Error::new(MANIFEST, format!("{name}: {e}")))?;
             // Release time is one request per tag: newest first, stop at the first one past the cooldown.
@@ -240,11 +240,10 @@ pub fn resolve(http: &Http, req: &SkillReq, min_age: SignedDuration, now: Timest
                 let eligible = eligible.or_else(|| (list.len() < ACTIVITY).then(|| (list[list.len() - 1].0.clone(), None)));
                 let Some((at, pushed_at)) = eligible.filter(|(sha, _)| sha.bytes().any(|b| b != b'0')) else {
                     let newest = list[0].2.checked_add(min_age).unwrap_or(Timestamp::MAX).round(jiff::Unit::Second).unwrap_or(list[0].2);
-                    bail!(
-                        MANIFEST,
+                    return Err(Error::no_candidate(format!(
                         "{name}: every push to {r:?} is newer than policy.min-release-age ({min_age}); the newest becomes eligible at {newest}",
                         min_age = crate::manifest::Age(min_age)
-                    );
+                    )));
                 };
                 if at != sha {
                     let t = commit(http, name, &at)?.1;
@@ -257,24 +256,21 @@ pub fn resolve(http: &Http, req: &SkillReq, min_age: SignedDuration, now: Timest
             if time > cutoff && pushed.is_none() {
                 let eligible = time.checked_add(min_age).unwrap_or(Timestamp::MAX).round(jiff::Unit::Second).unwrap_or(time);
                 if is_sha(r) {
-                    bail!(
-                        MANIFEST,
+                    return Err(Error::no_candidate(format!(
                         "{name}: commit {r} is newer than policy.min-release-age ({min_age}); it becomes eligible at {eligible}",
                         min_age = crate::manifest::Age(min_age)
-                    );
+                    )));
                 }
                 let until = cutoff.round(TimestampRound::new().smallest(Unit::Second).mode(RoundMode::Trunc)).unwrap_or(cutoff);
                 let older = get(http, name, &format!("/commits?sha={r}&per_page=1&until={until}"))?;
                 let none = || {
-                    Error::new(
-                        MANIFEST,
-                        format!(
-                            "{name}: every commit on {r:?} is newer than policy.min-release-age ({min_age}); the newest becomes eligible at {eligible}",
-                            min_age = crate::manifest::Age(min_age)
-                        ),
-                    )
+                    Error::no_candidate(format!(
+                        "{name}: every commit on {r:?} is newer than policy.min-release-age ({min_age}); the newest becomes eligible at {eligible}",
+                        min_age = crate::manifest::Age(min_age)
+                    ))
                 };
-                let first = older.as_array().and_then(|a| a.first()).ok_or_else(none)?;
+                let older = older.as_array().ok_or_else(|| Error::new(MANIFEST, format!("GitHub: {name}: unexpected commits response")))?;
+                let first = older.first().ok_or_else(none)?;
                 (sha, time) = commit_of(first, name)?;
                 // Do not trust `until` alone: the API (or a proxy) may ignore it.
                 if time > cutoff {

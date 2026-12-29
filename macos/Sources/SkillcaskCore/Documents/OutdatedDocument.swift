@@ -1,5 +1,6 @@
 /// `outdated --json` (D32): per manifest package, the locked version, the newest within the constraint and the
-/// newest overall. Needs the network. Exit 1 only with `--strict`, which the app never passes.
+/// newest overall. Needs the network. Exit 1 comes with a document when some packages could not be checked (their rows
+/// carry `error`, D77), and with `--strict`, which the app never passes. When none could be checked there is no document.
 public struct OutdatedDocument: Decodable, Hashable, Sendable {
     public struct Package: Decodable, Hashable, Sendable {
         public let package: String
@@ -23,6 +24,17 @@ public struct OutdatedDocument: Decodable, Hashable, Sendable {
         /// Since D67: when `latest` was released; nil for GitHub and git sources, when not known or from an older CLI.
         public let latestReleased: String?
 
+        /// Since D77: why the package could not be checked, nil when it was. The versions then say nothing about
+        /// whether it is current. An older CLI prints no document at all in that case.
+        public let error: Failure?
+
+        /// What the CLI says on stderr for the package, with the exit code the failure has on its own.
+        public struct Failure: Decodable, Hashable, Sendable {
+            public let code: Int?
+            public let message: String?
+            public let hint: String?
+        }
+
         enum CodingKeys: String, CodingKey {
             case package
             case locked
@@ -34,6 +46,7 @@ public struct OutdatedDocument: Decodable, Hashable, Sendable {
             case lockedReleased = "locked-released"
             case withinReleased = "within-released"
             case latestReleased = "latest-released"
+            case error
         }
 
         public init(from decoder: any Decoder) throws {
@@ -49,6 +62,12 @@ public struct OutdatedDocument: Decodable, Hashable, Sendable {
             lockedReleased = try? c.decodeIfPresent(String.self, forKey: .lockedReleased)
             withinReleased = try? c.decodeIfPresent(String.self, forKey: .withinReleased)
             latestReleased = try? c.decodeIfPresent(String.self, forKey: .latestReleased)
+            // Tolerant too, but never "checked": an error of another shape is still an error.
+            if try c.contains(.error) && !c.decodeNil(forKey: .error) {
+                error = (try? c.decode(Failure.self, forKey: .error)) ?? Failure(code: nil, message: nil, hint: nil)
+            } else {
+                error = nil
+            }
         }
     }
 

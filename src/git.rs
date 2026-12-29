@@ -616,7 +616,7 @@ pub fn resolve(http: &Http, req: &SkillReq, url: &str, min_age: SignedDuration, 
         Some(GitHub::Tags) => {
             let mut cands = tags(http, req, url)?;
             if cands.is_empty() {
-                bail!(MANIFEST, "{name}: the repository has no version tags; use `ref` instead of `version`");
+                return Err(Error::no_candidate(format!("{name}: the repository has no version tags; use `ref` instead of `version`")));
             }
             let c = Constraint::parse(&req.constraint).map_err(|e| Error::new(MANIFEST, format!("{name}: {e}")))?;
             for x in cands.iter_mut().filter(|x| c.allows(&x.parsed)) {
@@ -635,18 +635,16 @@ pub fn resolve(http: &Http, req: &SkillReq, url: &str, min_age: SignedDuration, 
             if time > cutoff {
                 let eligible = time.checked_add(min_age).unwrap_or(Timestamp::MAX).round(jiff::Unit::Second).unwrap_or(time);
                 if is_sha(git_ref) {
-                    bail!(
-                        MANIFEST,
+                    return Err(Error::no_candidate(format!(
                         "{name}: commit {git_ref} is newer than policy.min-release-age ({min_age}); it becomes eligible at {eligible}",
                         min_age = crate::manifest::Age(min_age)
-                    );
+                    )));
                 }
                 let Some((older, t)) = older_commit(http, &r, url, &sha, cutoff)? else {
-                    bail!(
-                        MANIFEST,
+                    return Err(Error::no_candidate(format!(
                         "{name}: the newest commit on {git_ref:?} is newer than policy.min-release-age ({min_age}) and no older one was found; it becomes eligible at {eligible}",
                         min_age = crate::manifest::Age(min_age)
-                    );
+                    )));
                 };
                 crate::ui::note(format!("{name}: newer commits on {git_ref:?} are within policy.min-release-age; using {}", &older[..12]));
                 (sha, time) = (older, t);

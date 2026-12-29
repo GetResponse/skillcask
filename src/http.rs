@@ -212,7 +212,15 @@ pub struct Http {
     backoff: Duration,
     /// No credential of any kind, on every hop (D51).
     anonymous: bool,
+    /// Origins that did not answer or reported a rate limit, with the exit code and what follows
+    /// the URL in the message. A command that goes on after a failure asks each of them once (D77).
+    given_up: std::cell::RefCell<Vec<(url::Origin, u8, String)>>,
+    /// Origins where a request used up its retries on a 5xx: a later 5xx there is not retried (D77).
+    strained: std::cell::RefCell<Vec<url::Origin>>,
 }
+
+/// Ends the message of a request that was not sent, since its origin is in `given_up`.
+pub const NOT_ASKED: &str = " (not asked again: this server already failed)";
 
 /// Failures worth another attempt: the connection broke, not the request. ureq 3 reports TLS
 /// failures (rustls: `InvalidData`) and OS timeouts as I/O errors too; those would fail again (D20).
@@ -222,6 +230,13 @@ fn transient(e: &ureq::Error) -> bool {
         ureq::Error::Io(io) => !matches!(io.kind(), std::io::ErrorKind::InvalidData | std::io::ErrorKind::TimedOut),
         _ => false,
     }
+}
+
+/// The server was not reached or broke the connection, whatever the path. Any other error can belong
+/// to one response.
+fn unanswered(e: &ureq::Error) -> bool {
+    use ureq::Error as E;
+    matches!(e, E::ConnectionFailed | E::HostNotFound | E::ConnectProxyFailed(_) | E::Io(_) | E::Timeout(_) | E::Tls(_) | E::Rustls(_))
 }
 
 /// GitHub's quota is spent until its reset, typically far beyond any retry.
@@ -335,7 +350,15 @@ impl Http {
             .user_agent(concat!("skillcask/", env!("CARGO_PKG_VERSION")))
             .build()
             .into();
-        Ok(Http { agent, auth: Auth::default(), verbose, backoff: Duration::from_secs(1), anonymous: true })
+        Ok(Http {
+            agent,
+            auth: Auth::default(),
+            verbose,
+            backoff: Duration::from_secs(1),
+            anonymous: true,
+            given_up: Default::default(),
+            strained: Default::default(),
+        })
     }
 
     /// `Ok(None)` on 404/410. Connection failures, 429 and 5xx are retried: every request is a GET
@@ -350,6 +373,13 @@ impl Http {
         self.send(url, Some(body), max_bytes)
     }
 
+    /// `e`, the error of a request to `cur`, also becomes that of every later request to its origin.
+    fn give_up(&self, cur: &Url, shown: &str, e: Error) -> Error {
+        let why = e.msg.strip_prefix(shown).unwrap_or(&e.msg).to_string();
+        self.given_up.borrow_mut().push((cur.origin(), e.code, why));
+        e
+    }
+
     fn send(&self, url: &str, body: Option<(&str, &[u8])>, max_bytes: u64) -> Result<Option<Vec<u8>>> {
         let method = if body.is_some() { "POST" } else { "GET" };
         let mut cur = Url::parse(url).map_err(|e| Error::new(NETWORK, format!("invalid URL {:?}: {e}", redact_raw(url))))?;
@@ -358,6 +388,9 @@ impl Http {
                 bail!(NETWORK, "refusing non-HTTPS URL {}", redact(&cur));
             }
             let shown = redact(&cur);
+            if let Some((_, code, why)) = self.given_up.borrow().iter().find(|(o, ..)| *o == cur.origin()) {
+                bail!(*code, "{shown}{why}{NOT_ASKED}");
+            }
             // Credentials come from auth.json only (D62); userinfo from a redirect or a lock is dropped.
             let _ = cur.set_username("");
             let _ = cur.set_password(None);
@@ -394,17 +427,28 @@ impl Http {
                     }
                     Ok(r) => break r,
                     Err(e) if transient(&e) => (e.to_string(), None, None),
+                    Err(e) if unanswered(&e) => return Err(self.give_up(&cur, &shown, Error::new(NETWORK, format!("{shown}: {e}")))),
                     Err(e) => bail!(NETWORK, "{shown}: {e}"),
                 };
                 retry += 1;
-                let wait = (retry < ATTEMPTS).then(|| retry_delay(retry, after.as_deref(), self.backoff)).flatten();
+                // Only another 5xx is taken as final: a 429 or a broken connection gives the whole origin
+                // up, so it keeps its retries.
+                let server_error = last.as_ref().is_some_and(|r| r.status().is_server_error());
+                let attempts = if server_error && self.strained.borrow().contains(&cur.origin()) { 1 } else { ATTEMPTS };
+                let wait = (retry < attempts).then(|| retry_delay(retry, after.as_deref(), self.backoff)).flatten();
                 let Some(wait) = wait else {
+                    // A 5xx can belong to one path, so the others are still asked, once each; a 429 is
+                    // about the caller.
+                    if server_error {
+                        self.strained.borrow_mut().push(cur.origin());
+                    }
                     // GitHub's last 429 is named as its rate limit below.
                     if let Some(r) = last.filter(|r| r.status() == 429 && github_api) {
                         break r;
                     }
                     let after = after.map(|a| format!(" (Retry-After: {})", a.trim())).unwrap_or_default();
-                    bail!(NETWORK, "{shown}: {why}{after}")
+                    let e = Error::new(NETWORK, format!("{shown}: {why}{after}"));
+                    return Err(if server_error { e } else { self.give_up(&cur, &shown, e) });
                 };
                 drop(last);
                 crate::ui::warn(format!("{shown}: {why}; retrying in {}s", wait.as_secs()));
@@ -422,7 +466,7 @@ impl Http {
                 });
                 if let Some(limit) = limit {
                     let hint = cred.is_none().then(crate::github::token_hint);
-                    return Err(limit.error(&shown, status, hint, Timestamp::now()));
+                    return Err(self.give_up(&cur, &shown, limit.error(&shown, status, hint, Timestamp::now())));
                 }
             }
             match status {
@@ -458,6 +502,7 @@ impl Http {
                         "{shown}: HTTP {status}; check auth.json / COMPOSER_AUTH for {host} or run `skillcask auth set {host}`{github}"
                     )
                 }
+                429 => return Err(self.give_up(&cur, &shown, Error::new(NETWORK, format!("{shown}: HTTP 429")))),
                 _ => bail!(NETWORK, "{shown}: HTTP {status}"),
             }
         }
@@ -659,16 +704,7 @@ mod tests {
 
     #[test]
     fn retries_a_dropped_connection() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let accepted = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
-        let count = accepted.clone();
-        std::thread::spawn(move || {
-            for s in listener.incoming() {
-                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                drop(s);
-            }
-        });
+        let (port, accepted) = dropping();
         let mut http = Http::new(Path::new("/nonexistent"), false).unwrap();
         http.backoff = Duration::from_millis(1);
         let e = http.get(&format!("https://127.0.0.1:{port}/packages.json"), 10).unwrap_err();
@@ -681,6 +717,69 @@ mod tests {
         } else {
             assert_eq!(accepted, ATTEMPTS);
         }
+    }
+
+    /// A server that drops every connection: its port and the number of connections so far.
+    fn dropping() -> (u16, std::sync::Arc<std::sync::atomic::AtomicU32>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let accepted = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let count = accepted.clone();
+        std::thread::spawn(move || {
+            for s in listener.incoming() {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                drop(s);
+            }
+        });
+        (port, accepted)
+    }
+
+    #[test]
+    fn an_origin_that_did_not_answer_is_not_dialled_again() {
+        let seen = |n: &std::sync::atomic::AtomicU32| n.load(std::sync::atomic::Ordering::SeqCst);
+        let ((port, accepted), (other, dialled)) = (dropping(), dropping());
+        let mut http = Http::anonymous(false).unwrap();
+        http.backoff = Duration::from_millis(1);
+        let get = |port: u16, path: &str| http.get(&format!("https://127.0.0.1:{port}/{path}"), 10).unwrap_err();
+        let first = get(port, "a.json");
+        let before = seen(&accepted);
+        let second = get(port, "b.json");
+        // On Windows connections come from below the retry loop too, and may be counted late.
+        if !cfg!(windows) {
+            assert_eq!(seen(&accepted), before);
+        }
+        assert_eq!(http.given_up.borrow().len(), 1);
+        // The same words, with the URL that was wanted and that it was not asked for.
+        assert_eq!((second.code, second.msg), (first.code, first.msg.replace("a.json", "b.json") + NOT_ASKED));
+        // Another port is another server.
+        get(other, "a.json");
+        assert!(seen(&dialled) >= ATTEMPTS);
+        assert_eq!(http.given_up.borrow().len(), 2);
+    }
+
+    #[test]
+    fn a_tls_failure_is_not_retried_and_gives_the_origin_up() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let accepted = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let count = accepted.clone();
+        std::thread::spawn(move || {
+            for mut s in listener.incoming().flatten() {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                // Reads the ClientHello first and the rest after: closing with unread bytes would reset
+                // the connection, which is retried.
+                let _ = s.read(&mut [0; 16 * 1024]);
+                let _ = std::io::Write::write_all(&mut s, b"HTTP/1.1 400 not TLS\r\n\r\n");
+                let _ = std::io::copy(&mut s, &mut std::io::sink());
+            }
+        });
+        // The default backoff: a retry would show as a second connection and a slow test.
+        let http = Http::anonymous(false).unwrap();
+        let get = |path: &str| http.get(&format!("https://127.0.0.1:{port}/{path}"), 10).unwrap_err();
+        assert_eq!(get("a.json").code, NETWORK);
+        assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(get("b.json").msg.ends_with(NOT_ASKED));
+        assert_eq!((accepted.load(std::sync::atomic::Ordering::SeqCst), http.given_up.borrow().len()), (1, 1));
     }
 
     #[test]
