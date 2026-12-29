@@ -17,7 +17,7 @@ change fails until both are updated.
 |---|---|
 | S1 | Scope Overview: health strip and cards (Health, Updates, Security, Sources, Policy, Agents) |
 | S2 | Skills list: rows with status dot, filter chips, search, sort; empty, no matches, refreshing (not a live refresh: quiet, no fade, no Checking line), offline |
-| S3 | Skill detail: header with state and actions (Sync when not installed, Repair for a broken link), tabs; project, dependency, not managed, abandoned |
+| S3 | Skill detail: header with state and actions (Sync when not installed, Repair for a broken link), tabs; project, dependency, untracked, adoptable, abandoned |
 | S4 | Contents tab: SKILL.md front matter as a table and the body as read-only Markdown |
 | S5 | Security tab: audit findings grouped by rule, reach as chip groups, changed-on-disk actions |
 | S6 | Versions tab: installed, within range, latest, cooldown, tag moved |
@@ -242,6 +242,25 @@ Code comments cite these by number.
   count is exactly that wide. The bar's height follows the column's width only: the list does not
   move when a count appears, changes or goes away offline, short of a three-digit count. Add
   Skill's source bar still scrolls sideways: its row spans the sheet, 900 pt or more.
+- **G22** A global skill Skillcask does not track (the CLI's `not managed`, a healthy state: D38) is
+  neutral, where the boards draw it amber as "Not managed". Its label in the row, the detail and the
+  kind is **Untracked** when no source is recorded (`adopt` is null) and **Adoptable** when one is;
+  the filter chip **Untracked** covers both. "Local skill" stays a project's hand-written skill,
+  green. The app's own texts do not say "not managed"; CLI output is shown as printed. Grey
+  (`statusNeutral`) means it is not in the sidebar badge or "Needs attention", and "State, worst
+  first" lists it last, after the installed skills. One with audit findings is an amber row
+  ("1 finding"), counted like any other; its detail header still states only the state, as for a
+  project skill. The Overview strip ends with a grey "11 untracked" (those without findings) and
+  says "All match the lock" only when there is none. In a narrow column its counts sit over the
+  checked time and wrap, each whole with its dot (all five need about 445 pt or more; the 400 pt
+  minimum column has 352). The banner of My Skills without a project
+  shows only when at least one skill is adoptable, in the info tone: "9 skills here can be adopted."
+  Review applies the Untracked chip, selects the first adoptable row without findings (the first
+  one with findings only when every adoptable row has some) and clears a search only when it hides
+  every such row. The list scrolls to a row selected from outside it, also when the row arrives
+  after the selection or when a search or filter that hid it is cleared. The detail's strips are
+  neutral; the adoptable one promises
+  updates, and security checks only when `audit` answered without the skill.
 
 ## Open questions
 
@@ -367,7 +386,8 @@ them by number; the numbers have gaps.
 - Activity (⌥⌘L) is a drawer in the list column with one row per run this session: title, command,
   exit word, duration and the full transcript. It opens by itself only from a failure's Details.
 - The skill detail's primary action is what fixes the skill (no board draws it); the first of
-  these that applies. A not managed skill: Adopt…. A skill whose `status` state is `not installed`:
+  these that applies. An adoptable skill: Adopt…; an untracked one has no primary action, and Adopt…,
+  which asks for the source, stays in the row's ⋯ menu and the Skill menu. A skill whose `status` state is `not installed`:
   Sync, also when an update waits or the app is offline. A newer version inside the range: Update
   to X… or Review changes…, as the Main board draws pdf, whose Claude Code link is wrong. A skill
   with a `link missing`, `link wrong` or `store link broken` line under "Available to": Repair,
@@ -389,6 +409,18 @@ them by number; the numbers have gaps.
   message says only that edits inside its skills may be replaced. Sync is the destructive button
   in both cases. The question is asked by the window, once, after the scope was read again (next
   point), so it stays up like the toolbar's until it is answered. The list row's hover Update… follows the update rules alone.
+- The toolbar's Sync runs `skillcask install` and is enabled only when a row is not installed,
+  changed on disk or needs sync, the scope is set up and read, and no run is in flight
+  (`ToolbarRules.syncBlock`). Enabled, its tooltip is "Install exactly what skills.lock pins", or
+  "Resolve skills.toml, update skills.lock and install" when a row needs sync. Disabled, the
+  tooltip says why: "Nothing to sync: every locked skill matches skills.lock.", or that no
+  skills are open, the folder was not found, there is no skills.toml yet, a command is running, the
+  skills have not been checked yet, or the reported state is not one Sync fixes. The footnote of an
+  open Health card follows the tooltip: what Sync does (also that it resolves skills.toml), or why
+  there is nothing to sync, unless a line above it says that Sync fixes it. After a failed refresh
+  the older snapshot stays, and with it whether Sync is enabled; a reason read from it is then told
+  as past, in the tooltip and the footnote: "Couldn’t refresh: every locked skill matched
+  skills.lock when last read.", and likewise for a state Sync does not fix.
 - Sync and Update ask before they replace an edited skill the app can see (Q15). Plain `install`
   and `update` both end by putting back every locked skill of the scope whose folder differs from
   skills.lock, also in packages an update does not touch, and keep no copy. The snapshot on

@@ -234,7 +234,7 @@ import Testing
         // With the planned `auditNotManaged` row the same skill is clean, not "not audited".
         #expect(SecurityContent(entry: caveman).state == .clean)
         // Adopt is `--global` only, so the strip does not offer it.
-        #expect(SecurityCopy.notAuditedNotManaged == "The command-line tool scans only the skills it manages.")
+        #expect(SecurityCopy.notAuditedNotManaged == "The command-line tool scans only the skills it tracks.")
         #expect(!SecurityCopy.notAuditedNotManaged.contains("Adopt"))
     }
 
@@ -293,7 +293,7 @@ import Testing
     @Test func overviewSecurityRowSaysNotAuditedWithoutAnAuditRow() {
         #expect(
             DetailOverviewCopy.security(findings: 0, notManaged: true, offline: false, reach: nil)
-                == "Not audited. The command-line tool scans only the skills it manages.")
+                == "Not audited. The command-line tool scans only the skills it tracks.")
         #expect(
             DetailOverviewCopy.security(findings: 0, notManaged: false, offline: true, reach: nil)
                 == "Not audited. The last scan did not include this skill.")
@@ -308,7 +308,7 @@ import Testing
         #expect(
             row?.value
                 == .security(
-                    .neutral, "Not audited. The command-line tool scans only the skills it manages.", link: false))
+                    .neutral, "Not audited. The command-line tool scans only the skills it tracks.", link: false))
     }
 
     @Test func overviewOfStandupSummaryMentionsTwoHosts() {

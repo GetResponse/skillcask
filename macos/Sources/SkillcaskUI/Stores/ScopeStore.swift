@@ -215,6 +215,11 @@ import SkillcaskDomain
         snapshot?.entry(id: selection)
     }
 
+    /// The last refresh failed and the snapshot on screen is an older one, so what it says may no longer hold.
+    public var isSnapshotStale: Bool {
+        snapshot != nil && refreshError != nil
+    }
+
     /// The last network command failed: what only `outdated` knows is hidden.
     public var isOffline: Bool {
         presentation == .offline
@@ -373,6 +378,8 @@ import SkillcaskDomain
         if snapshot == nil, mine == generation, !Task.isCancelled, case .success(let document) = statusResult {
             documents.status = document
             documents.readAt = now()
+            // These rows are new: the failure of an earlier first load is not about them.
+            refreshError = nil
             rebuild()
         }
         let ((auditResult, auditTrace), (doctorResult, doctorTrace)) = await (audit, doctor)

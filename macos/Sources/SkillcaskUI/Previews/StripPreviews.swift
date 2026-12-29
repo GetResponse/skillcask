@@ -3,21 +3,20 @@ import SwiftUI
 
 extension PreviewRegistry {
     /// The message strips of the Components board, then each caller's strip at its column width: the list
-    /// header offline line (S2), the first-launch not-managed banner (S1), the Contents invisible-character warning
+    /// header offline line (S2), the first-launch adopt banner (S1), the Contents invisible-character warning
     /// (S4), and the Overview tab's abandoned and offline lines (S3).
     static let strips: [Entry] = [
-        Entry(id: "P2-7", state: "kinds", size: CGSize(width: 520, height: 220)) {
+        Entry(id: "P2-7", state: "kinds", size: CGSize(width: 520, height: 300)) {
             AnyView(KindsSample())
         },
         Entry(id: "P2-7", state: "offline", size: CGSize(width: Size.listWidth, height: 120)) {
             AnyView(OfflineSample())
         },
-        Entry(id: "P2-7", state: "notManaged", size: CGSize(width: StripFixtures.detailWidth, height: 120)) {
+        Entry(id: "P2-7", state: "adoptable", size: CGSize(width: StripFixtures.detailWidth, height: 120)) {
             AnyView(
                 StripSample(horizontal: Size.columnPadding) {
                     MessageStrip(
-                        .warning, title: StripCopy.notManagedTitle(count: StripFixtures.notManagedCount),
-                        text: StripCopy.notManagedBody(count: StripFixtures.notManagedCount),
+                        .info, text: StripCopy.adoptable(count: StripFixtures.adoptableCount),
                         trailing: .button(StripCopy.review, action: {}))
                 })
         },
@@ -49,9 +48,9 @@ private enum StripFixtures {
     /// The detail column the detail header previews use.
     static let detailWidth: CGFloat = 600
 
-    /// My Skills' not-managed rows: 12 on Overview-States.
-    @MainActor static var notManagedCount: Int {
-        DesignFixtures.personal.entries.filter(\.isNotManaged).count
+    /// My Skills' adoptable rows: 9 of its 12 untracked ones.
+    @MainActor static var adoptableCount: Int {
+        DesignFixtures.personal.entries.filter(\.isAdoptable).count
     }
 }
 
@@ -90,7 +89,7 @@ private struct AbandonedStrip: View {
     }
 }
 
-/// The Components board's warning, info and error strips at the component sheet's width.
+/// Neutral, warning, info and error strips at the component sheet's width.
 private struct KindsSample: View {
     private static let failure = ErrorCopy.message(
         for: DesignFixtures.signInBanner.error, title: DesignFixtures.signInBanner.title)
@@ -98,9 +97,8 @@ private struct KindsSample: View {
     var body: some View {
         VStack(spacing: Spacing.s) {
             MessageStrip(
-                .warning, title: StripCopy.notManagedTitle(count: StripFixtures.notManagedCount),
-                text: StripCopy.notManagedBody(count: StripFixtures.notManagedCount),
-                trailing: .button(StripCopy.review, action: {}))
+                .neutral, title: DetailOverviewCopy.sourceUnknownTitle, text: DetailOverviewCopy.sourceUnknownBody)
+            AbandonedStrip()
             MessageStrip(.info, title: StripCopy.offlineTitle, text: StripCopy.offlineBody)
             MessageStrip(
                 .error, title: Self.failure.title, text: FailureBanner.bodyText(Self.failure),

@@ -97,5 +97,9 @@
   `skillcask auth set git.example.com` keeps a token in the macOS Keychain, the Windows Credential
   Manager or libsecret instead of a plain-text file (the default username `PRIVATE-TOKEN` sends
   GitLab's header; `--username oauth2` a Bearer token). `SKILLCASK_GIT_CREDENTIALS=0` turns the
-  helper off. In GitLab CI use `http-basic` with the
-  user `gitlab-ci-token` and the password `$CI_JOB_TOKEN`.
+  helper off. When a host answers 401 or 403, the message names where the refused token came from
+  and the hint what replaces it. A token from `auth set` is sent instead of your own git login to
+  every repository on that host, and git may use it there too. A registry that takes a username and
+  password needs `http-basic` in `auth.json`. `skillcask auth remove` deletes only the entry of its
+  `--username`; with `oauth2` that can be the login git's own OAuth helper stored.
+  In GitLab CI use `http-basic` with the user `gitlab-ci-token` and the password `$CI_JOB_TOKEN`.

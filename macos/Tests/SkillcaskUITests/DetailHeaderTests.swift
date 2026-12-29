@@ -84,7 +84,8 @@ import Testing
         #expect(DetailActions.packageText(of: DesignFixtures.caveman) == "juliusbrussee/caveman")
 
         let unknown = DetailActions.resolve(DesignFixtures.standupSummary, offline: false)
-        #expect(unknown.primary == .adopt)
+        #expect(unknown.primary == nil)
+        #expect(DetailActions.updateSlot(of: DesignFixtures.standupSummary, offline: false) == nil)
         #expect(unknown.showsRemove)
         #expect(!unknown.showsSourcePill)
         #expect(DetailActions.packageText(of: DesignFixtures.standupSummary) == nil)

@@ -20,7 +20,7 @@ import Testing
 
     @Test func stateIsWorstFirstThenNameAndMatchesTheFilter() {
         let sorted = SortOrder.state.apply(entries)
-        #expect(sorted.map(\.name) == ["acme/gone", "jira-syntax", "notes", "z", "jira-communication", "d", "mine"])
+        #expect(sorted.map(\.name) == ["acme/gone", "jira-syntax", "notes", "jira-communication", "d", "mine", "z"])
         #expect(sorted == Filter.all.apply(entries))
         let severities = sorted.map(\.health.severity)
         #expect(severities == severities.sorted(by: >))

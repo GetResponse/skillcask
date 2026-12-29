@@ -17,10 +17,20 @@ struct OverviewContent: Hashable {
         case abandoned(replacement: String?)
         /// Detail-States "Dependency": who requires the skill.
         case dependency(skill: String, requirers: [String])
-        /// Detail-States "Not managed, source known": the `status.adopt` spec.
-        case notManaged(spec: String)
+        /// Detail-States "Not managed, source known": the `status.adopt` spec, and whether
+        /// adopting brings security checks: `audit` answered without the skill. Until it answers nothing is promised.
+        case notManaged(spec: String, securityChecks: Bool)
         /// Detail-States "Not managed, source unknown".
         case sourceUnknown
+
+        /// The strip's tone: only the abandoned package is a warning; an untracked skill is explained, not reported.
+        var kind: MessageStrip.Kind {
+            switch self {
+            case .offline, .rateLimited: .info
+            case .abandoned: .warning
+            case .dependency, .notManaged, .sourceUnknown: .neutral
+            }
+        }
     }
 
     /// The right-hand cell of a label/value row, typed so the view carries no copy or colour decisions.
@@ -173,7 +183,8 @@ struct OverviewContent: Hashable {
                 banners.append(.dependency(skill: entry.name, requirers: requirers))
             }
         case .notManaged(let adopt?):
-            banners.append(.notManaged(spec: adopt))
+            let isListed = entry.reach != nil || !entry.findings.isEmpty
+            banners.append(.notManaged(spec: adopt, securityChecks: snapshot?.isAudited == true && !isListed))
         case .notManaged(nil):
             banners.append(.sourceUnknown)
         case .package, .packageOnly, .project, .handWritten:

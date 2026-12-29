@@ -6,11 +6,12 @@ use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use ratatui::layout::{Constraint, Layout};
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, List, ListItem, ListState, Paragraph, Wrap};
+use ratatui::widgets::{Block, List, ListItem, ListState, Paragraph, Widget, Wrap};
 use ratatui::{DefaultTerminal, Frame};
 use serde_json::Value;
 
@@ -623,7 +624,13 @@ fn list(v: &Value, f: impl Fn(&Value) -> Option<(String, String)>) -> Vec<(Strin
 /// document and exit 1 when they find a problem.
 fn json(out: &Out) -> std::result::Result<Value, String> {
     serde_json::from_str(&out.stdout).map_err(|_| {
-        let err = clean(&out.stderr).into_iter().find(|l| !l.trim().is_empty());
+        let lines = clean(&out.stderr);
+        // Warnings can come first; the error's hint is the next step (`ui::error`).
+        let at = lines.iter().position(|l| l.starts_with("error: ")).or_else(|| lines.iter().position(|l| !l.trim().is_empty()));
+        let err = at.map(|i| {
+            let hint = lines[i + 1..].iter().take_while(|l| l.starts_with("  ")).find_map(|l| l.strip_prefix("  hint: "));
+            hint.map_or_else(|| lines[i].clone(), |h| format!("{}; {h}", lines[i]))
+        });
         err.unwrap_or_else(|| format!("exit {}", out.code.unwrap_or(-1)))
     })
 }
@@ -759,11 +766,32 @@ fn legend(keys: &[&str], width: u16) -> Vec<String> {
     lines
 }
 
+/// Rows `text` takes at `width`, at most `max`, measured on a scratch buffer: where it wraps depends on
+/// its words and on wide characters, and an error's last words are the command to run.
+fn rows_of(text: &Paragraph, width: u16, max: u16) -> u16 {
+    let area = Rect::new(0, 0, width, max);
+    let mut b = Buffer::empty(area);
+    text.render(area, &mut b);
+    (0..max).rev().find(|&y| (0..width).any(|x| b[(x, y)].symbol() != " ")).map_or(1, |y| y + 1)
+}
+
 fn draw(f: &mut Frame, app: &App) {
     let legend = legend(&keys(app), f.area().width);
-    let [head, body, msg, help] =
-        Layout::vertical([Constraint::Length(1), Constraint::Fill(1), Constraint::Length(1), Constraint::Length(legend.len() as u16)])
-            .areas(f.area());
+    let line = match &app.mode {
+        Mode::Input { prompt, text, .. } => format!("{prompt}: {text}_"),
+        Mode::Confirm { question, .. } => question.clone(),
+        Mode::AskSkillsSh(_) => "also search skills.sh? it receives your queries (y/n)".into(),
+        Mode::Pick { .. } | Mode::List => app.message.clone(),
+    };
+    let line = Paragraph::new(clean(&line).join(" ")).wrap(Wrap { trim: false });
+    let msg_height = rows_of(&line, f.area().width, (f.area().height / 2).max(1));
+    let [head, body, msg, help] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Fill(1),
+        Constraint::Length(msg_height),
+        Constraint::Length(legend.len() as u16),
+    ])
+    .areas(f.area());
     let [left, right] = Layout::horizontal([Constraint::Percentage(45), Constraint::Fill(1)]).areas(body);
     let actions = app.selected().map(|r| (r.skill.as_ref().or(r.package.as_ref()).map_or("-", |s| s.as_str()), r.actions()));
     let [right, actions_area] =
@@ -836,13 +864,7 @@ fn draw(f: &mut Frame, app: &App) {
         right,
     );
 
-    let line = match &app.mode {
-        Mode::Input { prompt, text, .. } => format!("{prompt}: {text}_"),
-        Mode::Confirm { question, .. } => question.clone(),
-        Mode::AskSkillsSh(_) => "also search skills.sh? it receives your queries (y/n)".into(),
-        Mode::Pick { .. } | Mode::List => app.message.clone(),
-    };
-    f.render_widget(Paragraph::new(clean(&line).join(" ")), msg);
+    f.render_widget(line, msg);
     f.render_widget(Paragraph::new(legend.join("\n")).style(Style::new().fg(Color::Cyan)), help);
 }
 
@@ -1140,5 +1162,51 @@ mod tests {
         assert!(screen.contains("skill: one"), "{screen}");
         assert!(screen.contains("bad<U+001B>[31m"), "{screen}");
         assert!(screen.contains("q quit"), "{screen}");
+    }
+
+    #[test]
+    fn an_error_shows_its_next_step_in_full() {
+        let failed = |stderr: &str| json(&Out { code: Some(2), stdout: String::new(), stderr: stderr.into() }).unwrap_err();
+        let e = failed("warning: w\nerror: https://h/x: HTTP 401\n  required by: a/b (^1)\n  hint: `skillcask auth set h`\nerror: other\n");
+        assert_eq!(e, "error: https://h/x: HTTP 401; `skillcask auth set h`");
+        assert_eq!(failed("error: one\nerror: two\n  hint: of two\n"), "error: one", "another error's hint");
+        assert_eq!(failed("\nwarning: w\n"), "warning: w");
+        assert_eq!(failed(""), "exit 2");
+
+        let shown = |message: &str, w: u16, h: u16| {
+            let mut a = app(sample(), false);
+            a.message = message.into();
+            let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+            t.draw(|f| draw(f, &a)).unwrap();
+            t.backend().buffer().content().iter().map(|c| c.symbol()).collect::<String>()
+        };
+        // Words that do not break (a URL, a path, a host with its port) leave rows short.
+        let lead = |h: &str| {
+            format!(
+                "error: https://{h}/api/v4/group/1234/-/packages/composer/packages.json: HTTP 401; check auth.json / COMPOSER_AUTH for {h}; the refused"
+            )
+        };
+        let oauth2 = |h: &str| {
+            format!(
+                "{} login came from git's credential helper (username oauth2: a stored token or git's own OAuth login); `skillcask auth set {h}` stores a GitLab token that is sent instead; `skillcask auth set {h} --username oauth2` replaces it and `skillcask auth remove {h} --username oauth2` deletes it, also when it is git's own login; a registry that takes a username and password needs `http-basic` for {h} in auth.json",
+                lead(h)
+            )
+        };
+        let file = "/Users/someone/Library/Application-Support/composer/auth.json";
+        let named = format!(
+            "{} token came from {file}; replace it in {file}; it is sent before a token stored with `skillcask auth set`",
+            lead("git.example.com")
+        );
+        let wide = format!("{}結尾", "技能無法安裝 ".repeat(30));
+        for message in [&oauth2("git.example.com"), &oauth2("gitlab.example.com:8443"), &named, &wide] {
+            let screen = shown(message, 80, 24);
+            // The message is the last thing above the legend; a wide character leaves a blank cell after it.
+            let end: String = message.replace(' ', "").chars().rev().take(12).collect::<Vec<_>>().into_iter().rev().collect();
+            assert!(screen.replace(' ', "").contains(&end), "{end}: {screen}");
+            assert!(screen.contains("q quit"), "{screen}");
+        }
+        for (w, h) in [(1, 1), (3, 2), (0, 0), (80, 3)] {
+            shown(&wide, w, h);
+        }
     }
 }

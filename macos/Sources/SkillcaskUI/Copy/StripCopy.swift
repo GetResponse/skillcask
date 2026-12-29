@@ -2,7 +2,7 @@ import Foundation
 import SkillcaskCore
 
 /// The words of the one-line message strips (`MessageStrip`): the offline line in the list header (List-States),
-/// the not-managed banner on first launch (Components, Overview-States), the invisible-character warning above a
+/// the adopt banner on first launch (Components, Overview-States), the invisible-character warning above a
 /// file (Contents), and the abandoned and offline lines of the Overview tab (Detail-States). Views never spell
 /// these themselves.
 public enum StripCopy {
@@ -106,25 +106,16 @@ public enum StripCopy {
     /// The partial-refresh strip's link once its details show. Invented (its other state is `OutcomeCopy.details`).
     public static let hideDetails = "Hide details"
 
-    // MARK: - S1 not managed (Components, Overview-States)
+    // MARK: - S1 adoptable skills (Components, Overview-States)
 
-    /// `12 skills on this Mac are not managed yet.`: the bold lead of the amber banner. The boards only draw a
-    /// plural count; one skill reads `1 skill on this Mac is not managed yet.`
-    public static func notManagedTitle(count: Int) -> String {
-        count == 1
-            ? "1 skill on this Mac is not managed yet."
-            : "\(count) skills on this Mac are not managed yet."
+    /// `9 skills here can be adopted.`: the info banner of My Skills. Invented: the boards draw an amber "12 skills
+    /// on this Mac are not managed yet."
+    public static func adoptable(count: Int) -> String {
+        count == 1 ? "1 skill here can be adopted." : "\(count) skills here can be adopted."
     }
 
-    /// The sentence after `notManagedTitle(count:)`; `them` becomes `it` for one skill.
-    public static func notManagedBody(count: Int) -> String {
-        count == 1
-            ? "Adopt it to get updates and security checks."
-            : "Adopt them to get updates and security checks."
-    }
-
-    /// The banner's button: applies the Not managed chip and selects its first row (Flow-F1 step 3), where each
-    /// row offers Adopt….
+    /// The banner's button: applies the Untracked chip and selects the first adoptable row (Flow-F1 step 3),
+    /// whose detail offers Adopt….
     public static let review = "Review"
 
     // MARK: - S4 Contents

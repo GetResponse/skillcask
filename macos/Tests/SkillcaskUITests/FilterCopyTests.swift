@@ -12,7 +12,7 @@ import Testing
             .all: "All",
             .needsAttention: "Needs attention",
             .updates: "Updates",
-            .notManaged: "Not managed",
+            .notManaged: "Untracked",
             .projectSkills: "Project skills",
         ]
         for filter in Filter.allCases {

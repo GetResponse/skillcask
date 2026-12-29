@@ -4,7 +4,7 @@ import Testing
 
 @testable import SkillcaskUI
 
-/// The strips say what the boards say, the not-managed count reads in the singular for one skill, each kind
+/// The strips say what the boards say, the adoptable count reads in the singular for one skill, each kind
 /// draws its severity, and a strip has a trailing control only when the caller gives one with words.
 @Suite struct StripCopyTests {
     @Test func boardSentencesAreVerbatim() {
@@ -25,16 +25,46 @@ import Testing
                 + "when you are back online.")
     }
 
-    @Test func notManagedPluralises() {
-        #expect(StripCopy.notManagedTitle(count: 12) == "12 skills on this Mac are not managed yet.")
-        #expect(StripCopy.notManagedBody(count: 12) == "Adopt them to get updates and security checks.")
-        #expect(StripCopy.notManagedTitle(count: 1) == "1 skill on this Mac is not managed yet.")
-        #expect(StripCopy.notManagedBody(count: 1) == "Adopt it to get updates and security checks.")
-        #expect(StripCopy.notManagedTitle(count: 2) == "2 skills on this Mac are not managed yet.")
+    @Test func adoptablePluralises() {
+        #expect(StripCopy.adoptable(count: 9) == "9 skills here can be adopted.")
+        #expect(StripCopy.adoptable(count: 1) == "1 skill here can be adopted.")
     }
 
-    @Test @MainActor func notManagedFixtureCountMatchesOverviewStates() {
-        #expect(DesignFixtures.personal.entries.filter(\.isNotManaged).count == 12)
+    /// The CLI's state word is alarming on screen; the app's own texts about such a skill do not use it.
+    @Test func theAppNeverSaysNotManaged() {
+        let folder = "~/adopted/"
+        var texts: [String] = [
+            StripCopy.adoptable(count: 2), StripCopy.review, OverviewCopy.untrackedWord,
+            Labels.health(.notManaged(adoptable: true)), Labels.health(.notManaged(adoptable: false)),
+            Labels.kind(.notManaged(adopt: nil)), Labels.kind(.notManaged(adopt: "github:o/r")),
+            DetailCopy.noPackageRecorded, DetailCopy.adopt, DetailOverviewCopy.sourceUnknownTitle,
+            DetailOverviewCopy.sourceUnknownBody, SecurityCopy.notAuditedTitle, SecurityCopy.notAuditedNotManaged,
+            RemoveCopy.refusal(.notManaged("x")), EmptyCopy.noSkillsBody, EmptyCopy.noProjectsTitle,
+            EmptyCopy.noProjectsBody, ShellCopy.adopt, OnboardingCopy.missingTitle, OnboardingCopy.missingBody,
+        ]
+        texts += [
+            AdoptCopy.adoptAllMenu, AdoptCopy.knownBody(skill: "x", folder: folder), AdoptCopy.knownLabel,
+            AdoptCopy.knownNote(skill: "x"), AdoptCopy.unknownBody(folder: folder), AdoptCopy.sourceLabel,
+            AdoptCopy.placeholder, AdoptCopy.differs(folder: folder), AdoptCopy.sourceUnknown, AdoptCopy.needsSource,
+            AdoptCopy.batchBody(known: 9, unknown: 3, folder: folder), AdoptCopy.runsOneAtATime,
+            AdoptCopy.cancelStopsAfterCurrent, AdoptCopy.nothingToAdopt, AdoptCopy.projectBody(skills: ["x"]),
+        ]
+        texts += SkillRowActions.MenuItem.allCases.map(ListCopy.title)
+        texts += Filter.allCases.flatMap { [FilterCopy.title($0), ListCopy.nothingIn($0)] }
+        for securityChecks in [false, true] {
+            texts.append(DetailOverviewCopy.installedByAnotherTool(from: "github:o/r", securityChecks: securityChecks))
+        }
+        for reach in [nil, DesignFixtures.caveman.reach] {
+            texts.append(DetailOverviewCopy.security(findings: 0, notManaged: true, offline: false, reach: reach))
+        }
+        for skills in [["x"], ["x", "y"]] {
+            texts += [RemoveCopy.notManagedTitle(skills), RemoveCopy.notManagedBody(skills)]
+        }
+        for text in texts {
+            let lowercased = text.lowercased()
+            #expect(!lowercased.contains("not managed") && !lowercased.contains("not manage "), "\(text)")
+            #expect(!lowercased.contains("local skill"), "\(text)")
+        }
     }
 
     @Test func abandonedNamesTheReplacement() {

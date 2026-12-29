@@ -35,7 +35,7 @@ public enum DetailCopy {
         "Update to \(version)…"
     }
 
-    /// The primary button of a not managed skill.
+    /// The primary button of an adoptable skill; without a recorded source only the menus offer it.
     public static let adopt = "Adopt…"
 
     /// The primary button of a skill that is not installed (`Sync`) or has a link to repair (`Repair`): the

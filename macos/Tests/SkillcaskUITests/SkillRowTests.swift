@@ -20,7 +20,8 @@ import Testing
             .state(.cooldown(until: "4.3.0 eligible 2026-10-30T09:14:00Z"))
         ),
         ("deploy-checklist", DesignFixtures.deployChecklist, .state(.changedOnDisk)),
-        ("caveman", DesignFixtures.caveman, .state(.notManaged)),
+        ("caveman", DesignFixtures.caveman, .state(.notManaged(adoptable: true))),
+        ("meeting-prep", DesignFixtures.meetingPrep, .state(.notManaged(adoptable: false))),
         ("safe-refactor", DesignFixtures.safeRefactor, .dependency),
         ("legacy-lint", DesignFixtures.legacyLint, .state(.unknown("abandoned"))),
         ("test-writer", DesignFixtures.testWriter, .state(.unknown("blocked by policy"))),
@@ -82,7 +83,10 @@ import Testing
         #expect(SkillRowTrailing.dependency.isQuiet)
         #expect(!SkillRowTrailing.update(to: "1.4.0").isQuiet)
         #expect(!SkillRowTrailing.findings(2).isQuiet)
-        #expect(!SkillRowTrailing.state(.notManaged).isQuiet)
+        for adoptable in [false, true] {
+            let slot = SkillRowTrailing.state(.notManaged(adoptable: adoptable))
+            #expect(slot.isQuiet && slot.severity == .neutral)
+        }
         #expect(!SkillRowTrailing.state(.notInstalled).isQuiet)
     }
 

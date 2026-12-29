@@ -8,7 +8,7 @@ extension PreviewRegistry {
         Entry(id: "P2-1", state: "vocabulary", size: CGSize(width: 620, height: 150)) {
             AnyView(VocabularyPreview())
         },
-        Entry(id: "P2-1", state: "labels", size: CGSize(width: 620, height: 560)) {
+        Entry(id: "P2-1", state: "labels", size: CGSize(width: 620, height: 590)) {
             AnyView(HealthLabelsPreview())
         },
     ]
@@ -28,7 +28,7 @@ private struct VocabularyPreview: View {
                 HStack(spacing: Spacing.xxl) {
                     StatusLabel(.installed)
                     StatusLabel(.updateAvailable(from: "1.2.0", to: "1.4.0"))
-                    StatusLabel(.notManaged)
+                    StatusLabel(.notManaged(adoptable: false))
                     StatusLabel(.changedOnDisk)
                 }
                 HStack(spacing: Spacing.xxl) {
@@ -63,7 +63,8 @@ private struct HealthLabelsPreview: View {
         Row(id: "projectSkill", health: .projectSkill, source: "value"),
         Row(id: "localSkill", health: .localSkill, source: "value"),
         Row(id: "updateAvailable", health: DesignFixtures.pdf.health, source: "pdf"),
-        Row(id: "notManaged", health: DesignFixtures.caveman.health, source: "caveman"),
+        Row(id: "notManaged(adoptable)", health: DesignFixtures.caveman.health, source: "caveman"),
+        Row(id: "notManaged", health: DesignFixtures.meetingPrep.health, source: "meeting-prep (personal)"),
         Row(id: "notLinked", health: .notLinked, source: "value"),
         Row(id: "findings(2)", health: DesignFixtures.myNotes.health, source: "my-notes"),
         Row(id: "findings(1)", health: DesignFixtures.standupSummary.health, source: "standup-summary (personal)"),
