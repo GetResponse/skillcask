@@ -356,14 +356,14 @@ fn strict_does_not_pass_a_branch_whose_history_it_could_not_read() {
     assert_eq!((code, &row["error"]), (Some(1), &json!(null)), "{row}");
     assert!(behind[0].as_str().unwrap().ends_with(&eligible[..12]), "{behind}");
 
-    // The same history on a server that does not send it: exit 1 as well, and `update` locks nothing.
+    // The same history on a server it cannot be read from: exit 1 as well, and `update` locks nothing.
     let unread = |p: &Project| {
         let (code, row, behind) = strict(p);
         assert_eq!((code, &row["error"]["code"], behind), (Some(1), &json!(1), json!([])), "{row}");
         let says = row["error"]["message"].as_str().unwrap();
-        assert!(says.contains("the server did not send the older ones; it becomes eligible at "), "{says}");
+        assert!(says.contains("the older ones could not be read from this server; it becomes eligible at "), "{says}");
         let before = p.read("skills.lock");
-        assert!(p.expect(&["update"], 1).contains("did not send the older ones"));
+        assert!(p.expect(&["update"], 1).contains("could not be read from this server"));
         assert_eq!(p.read("skills.lock"), before);
         p.ok(&["outdated"]);
     };
@@ -406,6 +406,19 @@ fn strict_passes_a_branch_with_every_commit_in_the_cooldown() {
     let (code, row, behind) = strict(&p);
     assert_eq!((code, &row["error"], behind), (Some(0), &json!(null), json!([])), "{row}");
     assert!(p.expect(&["update"], 1).contains("no older one was found"));
+
+    // One commit without a parent, as a branch that is squashed and force-pushed on each publication: there is
+    // nothing older to read, whatever the server supports.
+    git(r.path(), &["checkout", "-q", "--orphan", "squashed"]);
+    let root = commit(r.path(), &[("SKILL.md", &format!("{}squashed\n", skill_md("tool")))], 1, None);
+    git(r.path(), &["update-ref", "refs/heads/main", &root]);
+    for filter in ["true", "false"] {
+        git(r.path(), &["config", "uploadpack.allowFilter", filter]);
+        let (code, row, behind) = strict(&p);
+        assert_eq!((code, &row["error"], behind), (Some(0), &json!(null), json!([])), "filter={filter}: {row}");
+        assert_eq!(row["latest"], json!(root[..12]));
+        assert!(p.expect(&["update"], 1).contains("no older one was found"));
+    }
 }
 
 #[test]

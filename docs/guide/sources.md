@@ -89,5 +89,5 @@ the commit's object ids. Credentials come from the same places as for registries
 the credential helper, `$CI_JOB_TOKEN` in GitLab CI). Git servers keep no release or push times,
 so `min-release-age` uses commit dates, which the committer sets; a branch whose newest commit is
 too young falls back to an older commit when the server supports partial fetches (`filter`). On a
-server that does not, or whose copy of the repository is shallow, `update` fails and
+server that does not, or whose shallow copy ends before an old enough commit, `update` fails and
 `outdated --strict` exits 1 until the newest commit is old enough.

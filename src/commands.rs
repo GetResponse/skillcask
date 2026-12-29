@@ -2327,7 +2327,7 @@ pub fn outdated(ctx: &Ctx, strict: bool, json: bool) -> Result<()> {
 }
 
 /// `msg` led by the package it is about, unless it already is.
-fn led_by(package: &str, msg: &str) -> String {
+pub fn led_by(package: &str, msg: &str) -> String {
     let in_name = |c: char| c.is_ascii_alphanumeric() || "-_./".contains(c);
     match msg.strip_prefix(package) {
         Some(rest) if !rest.starts_with(in_name) => msg.to_string(),

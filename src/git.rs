@@ -640,7 +640,7 @@ pub fn resolve(http: &Http, req: &SkillReq, url: &str, min_age: SignedDuration, 
         Some(GitHub::Ref) => {
             let git_ref = &req.constraint;
             let mut sha = sha_of(&r, url, git_ref)?;
-            let mut time = commit_info(http, &r, url, &sha)?.0;
+            let (mut time, parent) = commit_info(http, &r, url, &sha)?;
             if time > cutoff {
                 let eligible = time.checked_add(min_age).unwrap_or(Timestamp::MAX).round(jiff::Unit::Second).unwrap_or(time);
                 if is_sha(git_ref) {
@@ -655,11 +655,13 @@ pub fn resolve(http: &Http, req: &SkillReq, url: &str, min_age: SignedDuration, 
                         min_age = crate::manifest::Age(min_age)
                     )
                 };
-                let (older, t) = match older_commit(http, &r, url, &sha, cutoff)? {
+                // A root commit has nothing older. One where a shallow repository ends still names its parent.
+                let older = if parent.is_none() { Older::TooNew } else { older_commit(http, &r, url, &sha, cutoff)? };
+                let (older, t) = match older {
                     Older::Found(older, t) => (older, t),
                     Older::TooNew => return Err(Error::no_candidate(failed("no older one was found"))),
                     // Whether `update` has something to lock stays open, so `outdated --strict` must not pass (D77).
-                    Older::Unread => return Err(Error::new(MANIFEST, failed("the server did not send the older ones"))),
+                    Older::Unread => return Err(Error::new(MANIFEST, failed("the older ones could not be read from this server"))),
                 };
                 crate::ui::note(format!("{name}: newer commits on {git_ref:?} are within policy.min-release-age; using {}", &older[..12]));
                 (sha, time) = (older, t);
