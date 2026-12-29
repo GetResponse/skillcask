@@ -6,18 +6,18 @@ import SwiftUI
 /// one trailing control. The lighter sibling of `FailureBanner`: no title row, no action row, no dismissal of its
 /// own. The text wraps when the column is too narrow for one line.
 ///
-/// Three densities, one per board: `.banner` is the Components callout (the not-managed banner), `.strip` the
+/// Three densities, one per board: `.banner` is the Components callout (the adopt banner), `.strip` the
 /// Detail-States and Contents line under a header, `.compact` the List-States offline line in the list header.
 public struct MessageStrip: View {
     /// What the strip reports; decides the tint, the text colour of the symbol and link, and the default symbol.
     public enum Kind: Hashable, Sendable, CaseIterable {
-        /// Grey: an explanation, not a problem (Detail-States "Dependency").
+        /// Grey: an explanation, not a problem (Detail-States "Dependency"; an untracked or adoptable skill).
         case neutral
         /// Green: nothing to do (Versions-States "Up to date").
         case ok
-        /// Blue: offline, details unavailable.
+        /// Blue: offline, details unavailable, skills that can be adopted.
         case info
-        /// Amber: not managed, abandoned, invisible characters.
+        /// Amber: abandoned, invisible characters.
         case warning
         /// Red: a failure that needs no action row.
         case error
@@ -70,7 +70,7 @@ public struct MessageStrip: View {
     nonisolated static let infoSymbol = FailureBanner.infoSymbol
     /// The symbol of an ok strip; the Versions-States board draws none, a strip always leads with one.
     nonisolated static let okSymbol = "checkmark.circle"
-    /// The symbol of a warning strip (Components, Overview-States not managed).
+    /// The symbol of a warning strip (Components).
     nonisolated static let warningSymbol = FailureBanner.warningSymbol
     /// The symbol of an error strip (Components).
     nonisolated static let errorSymbol = FailureBanner.errorSymbol
@@ -96,7 +96,7 @@ public struct MessageStrip: View {
 
     /// - Parameters:
     ///   - kind: The tint and text colour.
-    ///   - title: The bold lead before `text` (`Offline.`, `12 skills on this Mac are not managed yet.`).
+    ///   - title: The bold lead before `text` (`Offline.`, `Source unknown.`).
     ///   - text: The sentence, from `StripCopy`.
     ///   - monoFragment: The first occurrence in `text` drawn in mono (`‹U+202E›`, `acme/lint2`).
     ///   - emphasis: The first occurrence in `text` drawn semibold (`caveman` in the dependency strip); ignored
@@ -256,8 +256,7 @@ public struct MessageStrip: View {
 #Preview("MessageStrip, light") {
     VStack(spacing: Spacing.s) {
         MessageStrip(
-            .warning, title: StripCopy.notManagedTitle(count: 12), text: StripCopy.notManagedBody(count: 12),
-            trailing: .button(StripCopy.review, action: {}))
+            .info, text: StripCopy.adoptable(count: 9), trailing: .button(StripCopy.review, action: {}))
         MessageStrip(.info, title: StripCopy.offlineTitle, text: StripCopy.offlineBody)
         MessageStrip(.info, text: StripCopy.offlineHeader, density: .compact)
     }
@@ -269,8 +268,7 @@ public struct MessageStrip: View {
 #Preview("MessageStrip, dark") {
     VStack(spacing: Spacing.s) {
         MessageStrip(
-            .warning, title: StripCopy.notManagedTitle(count: 12), text: StripCopy.notManagedBody(count: 12),
-            trailing: .button(StripCopy.review, action: {}))
+            .info, text: StripCopy.adoptable(count: 9), trailing: .button(StripCopy.review, action: {}))
         MessageStrip(.info, title: StripCopy.offlineTitle, text: StripCopy.offlineBody)
         MessageStrip(.info, text: StripCopy.offlineHeader, density: .compact)
     }

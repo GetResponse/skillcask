@@ -7,7 +7,7 @@ extension PreviewRegistry {
     /// `detecting` the missing sheet while Try Again or Locate… re-detects, `locateRefused` after Locate… was given
     /// a file that is not the tool, `locateTooOld` after it was given the same old copy the sheet found (one copy,
     /// so the strip's version matches Found). `firstLaunch` is the window over
-    /// the fixture boot with no project: My Skills selected, its Overview with the not-managed banner, and the
+    /// the fixture boot with no project: My Skills selected, its Overview with the adopt banner, and the
     /// sidebar hint under Projects. The sheet is drawn alone: a window-modal sheet, its scrim and the unified
     /// toolbar are window chrome the offscreen renderer does not draw.
     static let onboarding: [Entry] = [

@@ -9,11 +9,11 @@ import Testing
 @Suite @MainActor struct BadgeTests {
     @Test func fixtureScopesShowTheBoardBadges() {
         let api = ScopeBadge(DesignFixtures.api.attention).model
-        #expect(api.needing == 8 && api.attentionSeverity == .error && api.updates == 3)
+        #expect(api.needing == 7 && api.attentionSeverity == .error && api.updates == 3)
         #expect(api.showsAttention && api.showsUpdates && !api.isHidden)
 
         let personal = ScopeBadge(DesignFixtures.personal.attention).model
-        #expect(personal.needing == 12 && personal.attentionSeverity == .warning && personal.updates == 0)
+        #expect(personal.needing == 1 && personal.attentionSeverity == .warning && personal.updates == 0)
         #expect(personal.showsAttention && !personal.showsUpdates)
 
         let website = ScopeBadge(DesignFixtures.website.attention).model

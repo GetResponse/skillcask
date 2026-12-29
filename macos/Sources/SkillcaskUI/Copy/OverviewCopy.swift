@@ -36,9 +36,8 @@ public enum OverviewCopy {
         count == 1 ? "needs a decision" : "need a decision"
     }
 
-    /// `not managed` of `12 not managed` (Overview-States "No projects yet"): when every warning row is a skill
-    /// another tool installed.
-    public static let notManagedWord = "not managed"
+    /// `untracked` of `11 untracked`: the neutral rows, adoptable or not. Overview-States words it "not managed".
+    public static let untrackedWord = "untracked"
 
     /// `updates` of `2 updates`.
     public static func updatesWord(_ count: Int) -> String {

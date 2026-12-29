@@ -302,10 +302,10 @@ import Testing
         defer { try? FileManager.default.removeItem(at: root) }
         let alert = RemoveAlert(
             skills: ["standup-summary"], store: store(.personal, DesignFixtures.personal), root: root)
-        #expect(alert.title == "standup-summary is not managed by Skillcask")
+        #expect(alert.title == "standup-summary is not tracked by Skillcask")
         #expect(
             alert.messageText
-                == "Skillcask does not manage this skill, so it has nothing to remove. Nothing in skills.toml or "
+                == "Skillcask does not track this skill, so it has nothing to remove. Nothing in skills.toml or "
                 + "skills.lock changes. To delete it, reveal it in Finder and move it to the Trash yourself.")
         let folder = root.standardizedFileURL.appending(path: ".claude/skills/standup-summary").standardizedFileURL
         #expect(alert.offer == .reveal(folder))
@@ -320,7 +320,7 @@ import Testing
         func entry(_ name: String, path: String? = nil) -> SkillEntry {
             SkillEntry(
                 id: name, name: name, kind: .notManaged(adopt: nil), source: nil, version: nil, state: .notManaged,
-                health: .notManaged, update: nil, findings: [], path: path, description: nil)
+                health: .notManaged(adoptable: false), update: nil, findings: [], path: path, description: nil)
         }
         let targets = try? JSONDecoder()
             .decode(

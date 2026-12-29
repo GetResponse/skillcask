@@ -17,6 +17,15 @@ import Testing
         #expect(SkillEntry.location(ofAdoptSpec: "owner/repo") == "owner/repo")
     }
 
+    @Test func onlyANotManagedRowWithARecordedSourceIsAdoptable() {
+        #expect(entry(kind: .notManaged(adopt: "github:juliusbrussee/caveman")).isAdoptable)
+        for kind: SkillEntry.Kind in [
+            .notManaged(adopt: nil), .handWritten, .project, .package("a/b"),
+        ] {
+            #expect(!entry(kind: kind).isAdoptable, "\(kind)")
+        }
+    }
+
     @Test func adoptLocationIsOnlyForNotManagedRowsWithASpec() {
         let notManaged = entry(kind: .notManaged(adopt: "github:juliusbrussee/caveman"))
         #expect(notManaged.adoptLocation == "juliusbrussee/caveman")

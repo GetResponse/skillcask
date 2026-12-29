@@ -18,7 +18,7 @@ public enum AdoptCopy {
     // MARK: - Titles
 
     /// The Skill menu item and the list header's button that open the batch (Adopt-States "Batch — Adopt All with
-    /// Known Sources…"; Flow-F4 "Button in the list header when the Not managed chip is active").
+    /// Known Sources…"; Flow-F4 "Button in the list header when the Untracked chip is active").
     public static let adoptAllMenu = "Adopt All with Known Sources…"
 
     /// `Adopt caveman` for one skill, `Adopt 12 skills` for a batch (Adopt-States).
@@ -84,8 +84,6 @@ public enum AdoptCopy {
         "If the source’s content differs from your copy, the source wins and your copy is kept in \(folder) to "
             + "compare."
     }
-    /// The quiet line under the strip (Adopt-States).
-    public static let keepLocal = "Or keep it as a local skill: it stays usable, without updates or a lock entry."
 
     /// Why a typed source is refused; nil while the field is empty (the button is simply disabled). Invented.
     public static func problem(_ problem: PackageSpec.Problem) -> String? {

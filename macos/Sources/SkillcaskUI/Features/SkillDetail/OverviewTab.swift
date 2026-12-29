@@ -77,33 +77,34 @@ struct OverviewTab: View {
         switch banner {
         case .offline:
             MessageStrip(
-                .info, text: StripCopy.detailsOffline, density: .strip,
+                banner.kind, text: StripCopy.detailsOffline, density: .strip,
                 trailing: .button(OutcomeCopy.retry, action: onRetry))
         case .rateLimited(let limit):
             MessageStrip(
-                .info, text: StripCopy.detailsRateLimited(limit), symbol: MessageStrip.rateLimitSymbol,
+                banner.kind, text: StripCopy.detailsRateLimited(limit), symbol: MessageStrip.rateLimitSymbol,
                 density: .strip, trailing: .button(OutcomeCopy.retry, action: onRetry))
         case .abandoned(let replacement):
             MessageStrip(
-                .warning, text: StripCopy.abandoned(replacement: replacement), monoFragment: replacement,
+                banner.kind, text: StripCopy.abandoned(replacement: replacement), monoFragment: replacement,
                 symbol: MessageStrip.abandonedSymbol, density: .strip,
                 trailing: replacement.map { .button(StripCopy.addReplacement($0), action: onAddReplacement) }
             )
             .disabled(!canAddReplacement)
         case .dependency(let skill, let requirers):
             MessageStrip(
-                .neutral, text: DetailOverviewCopy.dependency(skill, requiredBy: requirers),
+                banner.kind, text: DetailOverviewCopy.dependency(skill, requiredBy: requirers),
                 emphasis: OutcomeCopy.list(requirers), density: .strip,
                 trailing: requirers.first.map { first in
                     .accentLink(DetailOverviewCopy.show(first), action: { onShowSkill(first) })
                 })
-        case .notManaged(let spec):
+        case .notManaged(let spec, let securityChecks):
             MessageStrip(
-                .warning, text: DetailOverviewCopy.installedByAnotherTool(from: spec), monoFragment: spec,
-                density: .strip)
+                banner.kind,
+                text: DetailOverviewCopy.installedByAnotherTool(from: spec, securityChecks: securityChecks),
+                monoFragment: spec, density: .strip)
         case .sourceUnknown:
             MessageStrip(
-                .warning, title: DetailOverviewCopy.sourceUnknownTitle, text: DetailOverviewCopy.sourceUnknownBody,
+                banner.kind, title: DetailOverviewCopy.sourceUnknownTitle, text: DetailOverviewCopy.sourceUnknownBody,
                 density: .strip)
         }
     }

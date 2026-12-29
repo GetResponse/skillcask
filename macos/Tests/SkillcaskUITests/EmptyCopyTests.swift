@@ -82,7 +82,7 @@ import Testing
     @Test func noMatchesCountsInEnglish() {
         #expect(EmptyCopy.noMatchesBody(filter: .updates, matchesInAll: 1) == "in Updates. 1 skill matches in All.")
         #expect(EmptyCopy.noMatchesBody(filter: .updates, matchesInAll: 3) == "in Updates. 3 skills match in All.")
-        #expect(EmptyCopy.noMatchesBody(filter: .notManaged, matchesInAll: 0) == "in Not managed.")
+        #expect(EmptyCopy.noMatchesBody(filter: .notManaged, matchesInAll: 0) == "in Untracked.")
         #expect(EmptyCopy.noMatchesBody(filter: .all, matchesInAll: 0) == nil)
         let line =
             EmptyCopy.noMatchesTitle(query: "postgres") + " "

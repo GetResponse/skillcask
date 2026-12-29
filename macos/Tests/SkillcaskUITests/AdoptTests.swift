@@ -317,7 +317,7 @@ import Testing
         #expect(runner.toast?.text == "Adopted caveman (4.0.1)" && runner.toast?.emphasis == ["caveman"])
     }
 
-    /// Flow-F4: "Button in the list header when the Not managed chip is active and at least one known source exists."
+    /// Flow-F4: "Button in the list header when the Untracked chip is active and at least one known source exists."
     @Test func theHeaderButtonShowsForNotManagedInMySkillsWithAKnownSource() {
         let entries = DesignFixtures.personal.entries
         #expect(AdoptPlan.headerBatch(filter: .notManaged, entries: entries, scope: personal) == notManaged)

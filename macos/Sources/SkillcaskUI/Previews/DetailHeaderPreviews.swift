@@ -7,7 +7,7 @@ extension PreviewRegistry {
     /// the offline snapshot, where `outdated` never answered).
     ///
     /// The state line states `status.state` (`DetailHeader.stateHealth`), so `project` and
-    /// `notManagedUnknown` read "Project skill" / "Not managed" although their fixtures carry findings.
+    /// `notManagedUnknown` read "Project skill" / "Untracked" although their fixtures carry findings.
     /// `projectClean` is my-notes without findings and renders the same line. `notManaged` (caveman in the api
     /// project) is a planned shape: 0.9.4 reports not managed skills in the personal scope only. `narrow` is the
     /// header at `Size.detailMinWidth` with the longest name of the fixtures, cut on one line beside Remove…;

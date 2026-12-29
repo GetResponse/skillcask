@@ -3,7 +3,7 @@ import SkillcaskDomain
 
 /// The health strip under the Overview header, as data: `14 skills · 3 need sync · 5 need a decision · 2 updates`
 /// then `Checked 4 min ago` and Check Now (Overview), `3 skills · All match the lock` (Overview-States Healthy),
-/// `23 skills · 12 not managed` (No projects yet), the dashed `Not set up` (Folder without skills.toml) and
+/// `23 skills · 1 needs a decision · 11 untracked` (My Skills), the dashed `Not set up` (Folder without skills.toml) and
 /// `Folder not found` (a project whose folder is not on disk), or
 /// `Checking this project…` (Loading). "From status.ok + row counts + app-side lastChecked".
 struct OverviewStrip: Hashable {
@@ -57,13 +57,14 @@ struct OverviewStrip: Hashable {
         segments: [Segment(nil, OverviewCopy.folderMissing, dot: .notSetUp)], checked: nil, isLoading: false)
 
     /// The counts of a snapshot. Updates count packages (`availableUpdates`, as the Update All badge does), so
-    /// the board's "2 updates" for api. Warnings read "not managed" when every warning row is a skill another tool
-    /// installed (My Skills), else "need a decision" (api).
+    /// the board's "2 updates" for api. Skills Skillcask does not track are the last, grey segment; one with findings is
+    /// among "need a decision" instead. "All match the lock" is said only when there is none: they are not in it.
     static func ready(_ snapshot: ScopeSnapshot, now: Date = .now, showsCheckNow: Bool = true) -> OverviewStrip {
         let attention = snapshot.attention
         let updates = snapshot.availableUpdates.count
         var segments = [Segment(snapshot.entries.count, OverviewCopy.skillsWord(snapshot.entries.count))]
-        if attention.errors == 0 && attention.warnings == 0 && updates == 0 {
+        let untracked = snapshot.entries.filter { if case .notManaged = $0.health { true } else { false } }.count
+        if attention.errors == 0 && attention.warnings == 0 && updates == 0 && untracked == 0 {
             segments.append(Segment(nil, OverviewCopy.allMatch, dot: .severity(.ok)))
         } else {
             if attention.errors > 0 {
@@ -71,14 +72,16 @@ struct OverviewStrip: Hashable {
                     Segment(attention.errors, OverviewCopy.needSyncWord(attention.errors), dot: .severity(.error)))
             }
             if attention.warnings > 0 {
-                let warningRows = snapshot.entries.filter { $0.health.severity == .warning }
-                let words =
-                    warningRows.allSatisfy(\.isNotManaged)
-                    ? OverviewCopy.notManagedWord : OverviewCopy.needDecisionWord(attention.warnings)
-                segments.append(Segment(attention.warnings, words, dot: .severity(.warning)))
+                segments.append(
+                    Segment(
+                        attention.warnings, OverviewCopy.needDecisionWord(attention.warnings),
+                        dot: .severity(.warning)))
             }
             if updates > 0 {
                 segments.append(Segment(updates, OverviewCopy.updatesWord(updates), dot: .severity(.update)))
+            }
+            if untracked > 0 {
+                segments.append(Segment(untracked, OverviewCopy.untrackedWord, dot: .severity(.neutral)))
             }
         }
         let checked =

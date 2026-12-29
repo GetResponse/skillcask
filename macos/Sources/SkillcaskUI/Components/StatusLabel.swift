@@ -99,7 +99,8 @@ public struct StatusLabel: View {
     VStack(alignment: .leading, spacing: Spacing.s) {
         StatusLabel(.installed)
         StatusLabel(.updateAvailable(from: "1.2.0", to: "1.4.0"))
-        StatusLabel(.notManaged)
+        StatusLabel(.notManaged(adoptable: false))
+        StatusLabel(.notManaged(adoptable: true))
         StatusLabel(.changedOnDisk)
         StatusLabel(.neutral, Labels.requiredBy(["caveman"]))
         StatusLabel.notSetUp(Labels.unknown)
@@ -112,7 +113,8 @@ public struct StatusLabel: View {
     VStack(alignment: .leading, spacing: Spacing.s) {
         StatusLabel(.installed)
         StatusLabel(.updateAvailable(from: "1.2.0", to: "1.4.0"))
-        StatusLabel(.notManaged)
+        StatusLabel(.notManaged(adoptable: false))
+        StatusLabel(.notManaged(adoptable: true))
         StatusLabel(.changedOnDisk)
         StatusLabel(.neutral, Labels.requiredBy(["caveman"]))
         StatusLabel.notSetUp(Labels.unknown)

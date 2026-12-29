@@ -138,7 +138,8 @@ import Testing
 
     @Test func headerStatesTheStateNotTheFindings() {
         #expect(DetailHeader.stateHealth(for: DesignFixtures.myNotes) == .projectSkill)
-        #expect(DetailHeader.stateHealth(for: DesignFixtures.standupSummary) == .notManaged)
+        #expect(DetailHeader.stateHealth(for: DesignFixtures.standupSummary) == .notManaged(adoptable: false))
+        #expect(DetailHeader.stateHealth(for: DesignFixtures.caveman) == .notManaged(adoptable: true))
         #expect(DetailHeader.stateHealth(for: DesignFixtures.deployChecklist) == .changedOnDisk)
         #expect(DetailHeader.stateHealth(for: DesignFixtures.pdf) == .updateAvailable(from: "1.2.0", to: "1.4.0"))
         // The list row keeps the findings.
@@ -147,13 +148,45 @@ import Testing
 
     @Test func notManagedStripsFollowTheAdoptSpec() {
         let known = overview(DesignFixtures.caveman, info: nil)
-        #expect(known.banners == [.notManaged(spec: "github:juliusbrussee/caveman")])
+        #expect(known.banners == [.notManaged(spec: "github:juliusbrussee/caveman", securityChecks: false)])
         #expect(known.facts.isEmpty)
         #expect(known.place.map(\.label) == [DetailOverviewCopy.foundIn, DetailOverviewCopy.security])
         let unknown = overview(
             DesignFixtures.standupSummary, info: nil, snapshot: DesignFixtures.personal, scope: .personal)
         #expect(unknown.banners == [.sourceUnknown])
         #expect(unknown.state == .sourceUnknown)
+        #expect((known.banners + unknown.banners).map(\.kind) == [.neutral, .neutral])
+        #expect(OverviewContent.Banner.abandoned(replacement: nil).kind == .warning)
+        #expect(OverviewContent.Banner.offline.kind == .info)
+    }
+
+    @Test func notManagedStripsSayWhatAdoptingBringsAndWhereItIs() throws {
+        #expect(
+            DetailOverviewCopy.installedByAnotherTool(from: "github:juliusbrussee/caveman", securityChecks: true)
+                == "Installed by another tool from github:juliusbrussee/caveman. Adopt it to get updates and security "
+                + "checks.")
+        #expect(
+            DetailOverviewCopy.installedByAnotherTool(from: "github:juliusbrussee/caveman", securityChecks: false)
+                == "Installed by another tool from github:juliusbrussee/caveman. Adopt it to get updates.")
+        let caveman = DesignFixtures.caveman
+        let unaudited = SkillEntry(
+            id: caveman.id, name: caveman.name, kind: caveman.kind, source: nil, version: nil, state: caveman.state,
+            health: caveman.health, update: nil, findings: [], path: caveman.path, description: nil, reach: nil)
+        #expect(
+            overview(unaudited, info: nil).banners
+                == [.notManaged(spec: "github:juliusbrussee/caveman", securityChecks: true)])
+        // `audit` has not answered, or failed: nothing is known, so nothing is promised.
+        let rows: [(String, String?)] = [("caveman", "github:juliusbrussee/caveman")]
+        let unanswered = try FlowTests.untracked(rows, findings: nil)
+        #expect(!unanswered.isAudited)
+        #expect(
+            overview(unaudited, info: nil, snapshot: unanswered, scope: .personal).banners
+                == [.notManaged(spec: "github:juliusbrussee/caveman", securityChecks: false)])
+        #expect(DetailOverviewCopy.sourceUnknownTitle == "Source unknown.")
+        #expect(
+            DetailOverviewCopy.sourceUnknownBody
+                == "Nothing recorded where this came from. It stays usable, without updates. To adopt it, choose "
+                + "Adopt… in the Skill menu and enter its source.")
     }
 
     @Test func abandonedNamesTheReplacementAndTheNewestOutsideTheRange() {
