@@ -198,7 +198,8 @@ struct SkillListView: View {
     }
 
     /// What the list scrolls to; with the scope, since two scopes can have the same skill selected, and whether the
-    /// list has the row: a skill just added is selected before the refresh that brings its row.
+    /// list has the row: a skill just added is selected before the refresh that brings its row. The rows are the
+    /// visible ones, so the list also returns to the selected row when a search or filter that hid it is cleared.
     private struct ScrollTarget: Hashable {
         let scope: Scope
         let selection: SkillEntry.ID?
