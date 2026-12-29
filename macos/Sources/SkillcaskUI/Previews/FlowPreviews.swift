@@ -9,8 +9,8 @@ extension PreviewRegistry {
     /// already listed: Close alone), `findNone` (no hit) and `findFailed` (the command failed). The window at 1280 × 800: `setUpBefore` (infra-playbooks without
     /// skills.toml, the Set Up block), `setUpAfter` (the same folder once Set Up ran: the row drops "Not set up",
     /// the list shows "No skills yet · Add Skill…"), `launching` (Flow-F1 step 0: the CLI not located yet, My
-    /// Skills dimmed, the columns empty) and `reviewNotManaged` (first launch after the banner's Review: the Not
-    /// managed chip and its first row selected). Invented, at the same size: `folderMissing` (infra-playbooks with
+    /// Skills dimmed, the columns empty) and `reviewNotManaged` (first launch after the banner's Review: the
+    /// Untracked chip and its first adoptable row selected). Invented, at the same size: `folderMissing` (infra-playbooks with
     /// its folder gone: the row and the detail say "Folder not found", no Set Up) and `firstRun` (an empty home:
     /// My Skills before its first Set Up, no controls over the empty list column).
     static let flow: [Entry] = [

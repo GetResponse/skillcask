@@ -1,9 +1,11 @@
 import SwiftUI
 
 /// Lays subviews out left to right and wraps to a new line when the proposed width runs out: the reach pills of
-/// a `ChipGroup` and the package's skill pills on the Overview tab.
+/// a `ChipGroup`, the package's skill pills on the Overview tab and the counts of the Overview strip.
 struct FlowLayout: Layout {
     let spacing: CGFloat
+    /// Between lines; nil is `spacing`.
+    var lineSpacing: CGFloat?
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let frames = frames(for: subviews, width: proposal.width ?? .infinity)
@@ -29,7 +31,7 @@ struct FlowLayout: Layout {
             let size = subview.sizeThatFits(.unspecified)
             if x > 0 && x + size.width > width {
                 x = 0
-                y += lineHeight + spacing
+                y += lineHeight + (lineSpacing ?? spacing)
                 lineHeight = 0
             }
             frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))

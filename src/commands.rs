@@ -2093,7 +2093,13 @@ pub fn adopt_all(ctx: &Ctx) -> Result<()> {
             finish_add(ctx, &m, &[p])
         };
         if let Err(e) = one() {
-            ui::error(&e.msg, e.hint.as_deref());
+            // A reader pairs the first `error:` with the first `hint:` line, so only the first failure has one
+            // of its own, and a refusal for modified skills (D76) while there is no other failure before it.
+            if failed == 0 || (e.code == MODIFIED && modified == failed) {
+                ui::error(&e.msg, e.hint.as_deref());
+            } else {
+                ui::error(e.line(), None);
+            }
             failed += 1;
             modified += usize::from(e.code == MODIFIED);
         }
@@ -2310,8 +2316,14 @@ pub fn outdated(ctx: &Ctx, strict: bool, json: bool) -> Result<()> {
         let table: Vec<[String; 5]> = std::iter::once(head).chain(rows.iter().map(OutdatedRow::cells)).collect();
         ui::table(&table, |_, _| None);
     }
-    for (package, e) in &failed {
-        ui::error(led_by(package, &e.msg), e.hint.as_deref());
+    // A reader pairs the first `error:` with the first `hint:` line, so only the first failure has one of its
+    // own (D78).
+    for (i, (package, e)) in failed.iter().enumerate() {
+        if i == 0 {
+            ui::error(led_by(package, &e.msg), e.hint.as_deref());
+        } else {
+            ui::error(led_by(package, &e.line()), None);
+        }
     }
     let newer = (!behind.is_empty()).then(|| {
         let msg = format!("{} package(s) have a newer version within their constraint: {}", behind.len(), behind.join(", "));
@@ -2321,7 +2333,7 @@ pub fn outdated(ctx: &Ctx, strict: bool, json: bool) -> Result<()> {
         return newer.map_or(Ok(()), Err);
     }
     if let Some(e) = newer {
-        ui::error(&e.msg, e.hint.as_deref());
+        ui::error(e.line(), None);
     }
     bail!(MANIFEST, "{} of {} package(s) could not be checked", failed.len(), rows.len())
 }
@@ -2986,7 +2998,7 @@ fn advisory_findings(ctx: &Ctx, m: &Manifest, lock: &Lock) -> Result<AdvisoryChe
             match github::advisories(http, &p.repository, &p.name) {
                 Ok(Some(list)) => found(&list, p, &mut out),
                 Ok(None) => out.unchecked.push(p.name.clone()),
-                Err(e) => out.failed.push(format!("{}: {}", p.name, e.msg)),
+                Err(e) => out.failed.push(format!("{}: {}", p.name, e.line())),
             }
         } else if let Some(r) = repos.iter().find(|r| r.url == p.repository) {
             match composer.iter_mut().find(|(x, _)| x.url == r.url) {
@@ -3005,7 +3017,8 @@ fn advisory_findings(ctx: &Ctx, m: &Manifest, lock: &Lock) -> Result<AdvisoryChe
             Err(e) => {
                 // An unreadable root would fail every package again.
                 let prefix = format!("repository {}: ", r.name);
-                out.failed.push(format!("{prefix}{}", e.msg.strip_prefix(&prefix).unwrap_or(&e.msg)));
+                let line = e.line();
+                out.failed.push(format!("{prefix}{}", line.strip_prefix(&prefix).unwrap_or(&line)));
                 continue;
             }
         }
@@ -3016,16 +3029,29 @@ fn advisory_findings(ctx: &Ctx, m: &Manifest, lock: &Lock) -> Result<AdvisoryChe
                     ui::note(format!("{}: no longer in repository {}", p.name, r.name));
                     out.unchecked.push(p.name.clone());
                 }
-                Err(e) => out.failed.push(format!("{}: {}", p.name, e.msg)),
+                Err(e) => out.failed.push(format!("{}: {}", p.name, e.line())),
             }
         }
     }
     Ok(out)
 }
 
+/// `text` with a path under `home` written as `~`: a SARIF log is uploaded, and the home directory
+/// names the user. A path in a message follows a space, unlike the path of a URL.
+fn without_home(text: &str, home: Option<&Path>) -> String {
+    let home = home.map(|h| h.display().to_string()).unwrap_or_default();
+    let home = home.trim_end_matches(['/', '\\']);
+    if home.is_empty() {
+        return text.to_string();
+    }
+    ['/', '\\'].iter().fold(text.to_string(), |t, sep| t.replace(&format!(" {home}{sep}"), &format!(" ~{sep}")))
+}
+
 /// SARIF 2.1.0, which GitHub code scanning and GitLab read; one result per finding.
 /// `failed`: sources `--advisories` could not read, as tool execution notifications.
 fn sarif_log(findings: &[(String, Finding)], failed: &[String]) -> Value {
+    let home = crate::scope::home();
+    let shown = |f: &String| format!("advisories could not be read: {}", without_home(f, home.as_deref()));
     let rules: Vec<Value> = AUDIT_RULES
         .iter()
         .map(|(id, level, text)| json!({ "id": id, "shortDescription": { "text": text }, "defaultConfiguration": { "level": level } }))
@@ -3059,7 +3085,7 @@ fn sarif_log(findings: &[(String, Finding)], failed: &[String]) -> Value {
             "results": results,
             "invocations": [{
                 "executionSuccessful": failed.is_empty(),
-                "toolExecutionNotifications": failed.iter().map(|f| json!({ "level": "error", "message": { "text": format!("advisories could not be read: {f}") } })).collect::<Vec<_>>(),
+                "toolExecutionNotifications": failed.iter().map(|f| json!({ "level": "error", "message": { "text": shown(f) } })).collect::<Vec<_>>(),
             }],
         }],
     })
@@ -3101,7 +3127,7 @@ pub fn search(ctx: &Ctx, query: Option<&str>, json: bool, skills_sh: Option<bool
         } else {
             match registry::search_skills_sh(ctx.http()?, query) {
                 Ok(f) => found = f,
-                Err(e) => ui::warn(format!("skills.sh: {}", e.msg)),
+                Err(e) => ui::warn(format!("skills.sh: {}", e.line())),
             }
             // A GitHub URL prefix in allow-sources admits only some owners.
             found.retain(|(n, _)| {
@@ -3557,6 +3583,16 @@ fn healthy(state: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sarif_text_does_not_name_the_home_directory() {
+        let home = |t: &str, h: &str| without_home(t, Some(Path::new(h)));
+        assert_eq!(home("from /Users/al/x/auth.json; in /Users/al/y", "/Users/al"), "from ~/x/auth.json; in ~/y");
+        assert_eq!(home(r"from C:\Users\al\auth.json", r"C:\Users\al"), r"from ~\auth.json");
+        for (text, h) in [("in /Users/alice/x", "/Users/al"), ("https://h/root/x", "/root"), ("in /x", "/"), ("in /x", "")] {
+            assert_eq!(home(text, h), text);
+        }
+    }
 
     #[test]
     fn first_sentence_skips_abbreviations_and_caps_length() {

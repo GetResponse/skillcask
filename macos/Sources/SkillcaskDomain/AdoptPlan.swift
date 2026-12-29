@@ -43,8 +43,7 @@ public struct AdoptPlan: Hashable, Sendable {
             guard let entry = entries.first(where: { $0.id == id }), case .notManaged(let adopt) = entry.kind else {
                 return nil
             }
-            let spec = adopt.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
-            return Item(id: entry.id, name: entry.name, spec: spec, version: entry.version)
+            return Item(id: entry.id, name: entry.name, spec: adopt, version: entry.version)
         }
         isAvailable = scope.isPersonal
     }
@@ -64,16 +63,16 @@ public struct AdoptPlan: Hashable, Sendable {
         items.filter { !$0.hasSource }
     }
 
-    /// Adopt All with Known Sources… (Adopt-States "Batch", from the Not managed rows): every not managed row in
+    /// Adopt All with Known Sources… (Adopt-States "Batch", from the untracked rows): every not managed row in
     /// list order, so the checklist also shows the ones that need a source; nil when none has a recorded source.
     public static func batchSkills(_ entries: [SkillEntry]) -> [String]? {
         let rows = entries.filter(\.isNotManaged)
-        guard rows.contains(where: { if case .notManaged(_?) = $0.kind { true } else { false } }) else { return nil }
+        guard rows.contains(where: \.isAdoptable) else { return nil }
         return rows.map(\.id)
     }
 
-    /// The list header's "Adopt All with Known Sources…" (Flow-F4 "Button in the list header when the Not managed
-    /// chip is active and at least one known source exists"): the batch's skills while `filter` is Not managed in
+    /// The list header's "Adopt All with Known Sources…" (Flow-F4: a button in the list header when the Untracked
+    /// chip is active and at least one known source exists): the batch's skills while `filter` is Untracked in
     /// the personal scope (the only one the CLI adopts in) and a row has a recorded source; nil hides the button.
     public static func headerBatch(filter: Filter, entries: [SkillEntry], scope: Scope) -> [String]? {
         guard filter == .notManaged, scope.isPersonal else { return nil }

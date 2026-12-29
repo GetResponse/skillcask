@@ -34,7 +34,9 @@ import Testing
     @Test func stripSentencePerState() {
         let api = DesignFixtures.api
         let attention = state(api).strip(now: api.checkedAt.addingTimeInterval(4 * 60))
-        #expect(attention.sentence == "14 skills · 3 need sync · 5 need a decision · 2 updates · Checked 4 min ago")
+        #expect(
+            attention.sentence
+                == "14 skills · 3 need sync · 4 need a decision · 2 updates · 1 untracked · Checked 4 min ago")
 
         let website = DesignFixtures.website
         let healthy = state(website).strip(now: website.checkedAt.addingTimeInterval(2 * 60))
@@ -43,7 +45,8 @@ import Testing
 
         let personal = DesignFixtures.personal
         let noProjects = state(personal, isPersonal: true, hasProjects: false).strip(now: personal.checkedAt)
-        #expect(noProjects.sentence.hasPrefix("23 skills · 12 not managed"))
+        #expect(noProjects.sentence.hasPrefix("23 skills · 1 needs a decision · 11 untracked"))
+        #expect(noProjects.segments.last?.dot == .severity(.neutral))
         #expect(noProjects.sentence.hasSuffix("Checked just now"))
 
         #expect(attention.showsCheckNow)
@@ -54,6 +57,34 @@ import Testing
         #expect(state(nil, presentation: .loading).strip().isLoading)
         #expect(state(nil, isSetUp: false).strip().sentence == "Not set up")
         #expect(state(nil, isSetUp: false).strip().segments.first?.dot == .notSetUp)
+    }
+
+    /// Untracked skills alone: grey, no amber segment, and no "All match the lock", which they are not in.
+    @Test func untrackedSkillsAloneAreOneGreySegment() throws {
+        let snapshot = try Self.personal(#"{"skill":"a","adopt":null},{"skill":"b","adopt":"github:o/r/b"}"#)
+        #expect(snapshot.attention == Attention())
+        let strip = OverviewStrip.ready(snapshot)
+        #expect(strip.segments.map(\.text) == ["2 skills", "2 untracked"])
+        #expect(strip.segments.map(\.dot) == [nil, .severity(.neutral)])
+    }
+
+    @Test func theBannerNeedsAnAdoptableSkill() throws {
+        let untracked = try Self.personal(#"{"skill":"a","adopt":null}"#)
+        #expect(AdoptBanner(untracked.entries) == nil)
+        #expect(AdoptBanner(DesignFixtures.website.entries) == nil)
+        let mixed = try Self.personal(#"{"skill":"a","adopt":null},{"skill":"b","adopt":"github:o/r/b"}"#)
+        #expect(AdoptBanner(mixed.entries)?.text == "1 skill here can be adopted.")
+        let banner = AdoptBanner(DesignFixtures.personal.entries)
+        #expect(banner?.text == "9 skills here can be adopted." && banner?.kind == .info)
+    }
+
+    /// A global snapshot of not managed rows, each given as its `skill` and `adopt` keys.
+    private static func personal(_ rows: String) throws -> ScopeSnapshot {
+        let entries = rows.replacingOccurrences(
+            of: #"{"skill""#, with: #"{"package":null,"version":null,"state":"not managed","ok":true,"skill""#)
+        let status = try JSONDecoder()
+            .decode(StatusDocument.self, from: Data(#"{"ok":true,"entries":[\#(entries)],"policy":{}}"#.utf8))
+        return ScopeSnapshot(status: status, audit: nil, doctor: nil, outdated: nil)
     }
 
     @Test func failedLoadHasItsOwnStateWithoutTheLoadingStrip() {

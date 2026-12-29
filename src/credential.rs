@@ -17,6 +17,32 @@ pub fn enabled() -> bool {
     std::env::var("SKILLCASK_GIT_CREDENTIALS").map_or(true, |v| v != "0" && !v.eq_ignore_ascii_case("false"))
 }
 
+/// The host `auth set` and `auth remove` mean by `input`: `host`, `host:port` or an `https://` URL, whose
+/// path and username are ignored, keyed as `http::auth_key` looks it up. `None` for anything else a URL
+/// parser would still find a host in, such as `mailto:me@host`, a URL with a password or `8443`, an address.
+pub fn host_key(input: &str) -> Option<String> {
+    let input = input.trim();
+    // `git.example.com:8443` is also a valid URL, with the scheme `git.example.com`.
+    let rest = match input.split_once("://") {
+        Some((scheme, rest)) if scheme.eq_ignore_ascii_case("https") => rest,
+        Some(_) => return None,
+        None => input,
+    };
+    if rest.contains(|c: char| matches!(c, '?' | '#' | '\\') || c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    let authority = rest.split('/').next()?;
+    let (user, host) = authority.rsplit_once('@').unwrap_or(("", authority));
+    // A password would be dropped without a word; `file:/x` has an empty port.
+    if user.contains(':') || host.contains('%') || host.ends_with(':') {
+        return None;
+    }
+    let url = url::Url::parse(&format!("https://{host}")).ok()?;
+    // `8443` parses as the address 0.0.32.251.
+    let other_address = matches!(url.host(), Some(url::Host::Ipv4(ip)) if host.split(':').next() != Some(&*ip.to_string()));
+    if other_address || url.port() == Some(0) { None } else { crate::http::auth_key(&url) }
+}
+
 /// `git credential <action>` with `input` on stdin; `None` when git is missing or fails. Without
 /// `prompt` git must not ask: no terminal prompt, no askpass program, no credential manager UI.
 fn git(action: &str, input: &str, prompt: bool) -> Option<String> {
@@ -112,6 +138,60 @@ pub fn remove(host: &str, username: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_host_is_the_one_the_reader_sees() {
+        for (input, key) in [
+            ("git.example.com", "git.example.com"),
+            ("git.example.com:8443", "git.example.com:8443"),
+            ("localhost:8443", "localhost:8443"),
+            ("GIT.Example.com:443", "git.example.com"),
+            ("git.example.com:8443/group/project", "git.example.com:8443"),
+            ("git.example.com/", "git.example.com"),
+            ("https://git.example.com", "git.example.com"),
+            ("HTTPS://git.example.com:8443/a%20b", "git.example.com:8443"),
+            ("https://me@git.example.com/x", "git.example.com"),
+            ("me@git.example.com:8443", "git.example.com:8443"),
+            ("b\u{fc}cher.example", "xn--bcher-kva.example"),
+            ("127.0.0.1", "127.0.0.1"),
+            ("127.0.0.1:8443", "127.0.0.1:8443"),
+            ("[::1]", "[::1]"),
+            ("[::1]:8443", "[::1]:8443"),
+            ("https://[::1]:8443", "[::1]:8443"),
+            (" git.example.com ", "git.example.com"),
+        ] {
+            assert_eq!(host_key(input).as_deref(), Some(key), "{input:?}");
+        }
+        for input in [
+            "",
+            "https://",
+            "https:/x",
+            "https:x",
+            "https:///x",
+            "http://h.example",
+            "ftp://h.example",
+            "h.example:",
+            "h.example:0",
+            "h.example:port",
+            "h.example:99999",
+            "::1",
+            "file:/etc",
+            "mailto:me@h.example",
+            "me:secret@h.example",
+            "https://me:secret@h.example",
+            "h.example?x",
+            "h.example#x",
+            "h.example/?u=https://y",
+            "other.example\\@h.example",
+            "h.exa\tmple",
+            "h.exa\nmple",
+            "%68.example",
+            "8443",
+            "0x7f.1",
+        ] {
+            assert_eq!(host_key(input), None, "{input:?}");
+        }
+    }
 
     #[test]
     fn describes_and_reads_the_protocol() {

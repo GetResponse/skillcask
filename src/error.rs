@@ -36,6 +36,12 @@ impl Error {
         self
     }
 
+    /// Message and next step on one line, for a warning or a list: a `hint:` line of its own belongs to
+    /// the error that ends the command.
+    pub fn line(&self) -> String {
+        self.hint.iter().fold(self.msg.clone(), |m, h| format!("{m}; {h}"))
+    }
+
     /// Rewrites the message; the code and the hint stay.
     pub fn map_msg(mut self, f: impl FnOnce(String) -> String) -> Self {
         self.msg = f(self.msg);
@@ -91,6 +97,12 @@ mod tests {
         let io = std::io::Error::new(std::io::ErrorKind::NotFound, "gone");
         let e = Err::<(), _>(io).ctx("skills.toml").unwrap_err();
         assert_eq!((e.code, e.msg.as_str(), e.hint), (IO, "skills.toml: gone", None));
+    }
+
+    #[test]
+    fn line_ends_with_the_hint() {
+        assert_eq!(Error::new(AUTH, "denied").line(), "denied");
+        assert_eq!(Error::new(AUTH, "denied").hint("log in").line(), "denied; log in");
     }
 
     #[test]

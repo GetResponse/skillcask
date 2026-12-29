@@ -4,15 +4,17 @@ import SkillcaskDomain
 ///
 /// "Update to X… only when within ≠ locked, else the text 'Up to date' sits in its place (no button). Remove…
 /// always right, destructive style; hidden for dependency and project skills. Adopt… replaces Update for
-/// not-managed rows. Package + source pill hidden for project/local skills." Offline, `outdated` has not
-/// answered, so the slot reads "Updates unknown" (Detail-States) and the update strip stays hidden.
+/// not-managed rows. Package + source pill hidden for project/local skills." (Adopt… only for those with a recorded
+/// source, see 1.) Offline, `outdated` has not answered, so the slot reads "Updates unknown" (Detail-States) and the
+/// update strip stays hidden.
 ///
 /// Safety rule (Versions-States "Tag moved"): when the version in range comes from a tag that now points at other
 /// content (`Update.note`, Q3), Update is never the default: the slot is a plain "Review changes…" and the blue
 /// strip is hidden, since the Versions tab explains the move. Update stays reachable from the Review sheet.
 ///
 /// What fixes the skill takes the slot (DESIGN.md, Interaction; no board draws it). The first that applies:
-/// 1. A not managed skill offers Adopt…: skillcask installed and linked nothing of it.
+/// 1. A not managed skill with a recorded source offers Adopt…; without one nothing: there is nothing to adopt
+///    until the user names a source, so Adopt… stays in the row's ⋯ menu and the Skill menu.
 /// 2. A skill `status` calls not installed offers Sync.
 /// 3. A newer version inside the range offers Update to X… or Review changes…, as the Main board draws pdf, whose
 ///    Claude Code link is wrong: the update rules above.
@@ -81,7 +83,7 @@ public struct DetailActions: Hashable, Sendable {
         let primary: Primary?
         switch entry.kind {
         case .notManaged:
-            primary = .adopt
+            primary = updateSlot(of: entry, offline: offline)
         case .project, .handWritten, .package, .dependency, .packageOnly:
             let slot = updateSlot(of: entry, offline: offline)
             if entry.state == .notInstalled {
@@ -115,14 +117,14 @@ public struct DetailActions: Hashable, Sendable {
     }
 
     /// The update rules alone, as if nothing were there to fix: what the list row's hover Update… follows. Nil for
-    /// a project or local skill, which has no versions.
+    /// a project or local skill, which has no versions, and for a not managed one without a recorded source.
     public static func updateSlot(of entry: SkillEntry, offline: Bool) -> Primary? {
         let target = offline ? nil : updateTarget(of: entry)
         switch entry.kind {
         case .project, .handWritten:
             return nil
         case .notManaged:
-            return .adopt
+            return entry.isAdoptable ? .adopt : nil
         case .package, .dependency, .packageOnly:
             if target != nil, isTagMoved(entry) {
                 return .reviewChanges

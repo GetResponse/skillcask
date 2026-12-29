@@ -7,7 +7,7 @@ import SwiftUI
 /// rows of two (two columns that become one when the column is narrower than `twoColumnMinWidth`), their quiet
 /// one-line forms in a healthy project, the skeleton while loading, the Set Up block for a folder without
 /// skills.toml (My Skills before its first Set Up has its own words), the "Folder not found" block for a project
-/// whose folder is not on disk, or the not-managed banner and the add-a-project hint when the sidebar has no
+/// whose folder is not on disk, or the adopt banner and the add-a-project hint when the sidebar has no
 /// project.
 struct ScopeOverviewView: View {
     let store: ScopeStore
@@ -144,7 +144,9 @@ struct ScopeOverviewView: View {
     }
 
     /// The counts, then `Checked 4 min ago  Check Now` at the trailing end; the counts over the checked line when
-    /// the column is narrow (the board's `flex-wrap: wrap`). Loading: spinner, words and a skeleton bar.
+    /// the column is narrow (the board's `flex-wrap: wrap`), and on as many lines as they need: a count moves to
+    /// the next line whole, with its dot, and nothing else is drawn between two counts. Loading: spinner,
+    /// words and a skeleton bar.
     @ViewBuilder private func strip(_ strip: OverviewStrip) -> some View {
         Group {
             if strip.isLoading {
@@ -160,7 +162,7 @@ struct ScopeOverviewView: View {
                         checked(strip)
                     }
                     VStack(alignment: .leading, spacing: Spacing.xs) {
-                        HStack(spacing: Self.stripGap) { counts(strip) }
+                        FlowLayout(spacing: Self.stripGap, lineSpacing: Spacing.xs) { counts(strip) }
                         checked(strip)
                     }
                 }
@@ -261,14 +263,12 @@ struct ScopeOverviewView: View {
         }
     }
 
-    /// Overview-States "No projects yet": the not-managed banner, then the add-a-project hint block.
+    /// Overview-States "No projects yet": the adopt banner, then the add-a-project hint block.
     private func noProjects(_ snapshot: ScopeSnapshot) -> some View {
-        let notManaged = snapshot.entries.filter(\.isNotManaged).count
-        return VStack(spacing: Self.gridGap) {
-            if notManaged > 0 {
+        VStack(spacing: Self.gridGap) {
+            if let banner = AdoptBanner(snapshot.entries) {
                 MessageStrip(
-                    .warning, title: StripCopy.notManagedTitle(count: notManaged),
-                    text: StripCopy.notManagedBody(count: notManaged),
+                    banner.kind, text: banner.text,
                     trailing: .button(StripCopy.review) { Self.reviewNotManaged(in: store) })
             }
             EmptyState(
@@ -298,7 +298,8 @@ struct ScopeOverviewView: View {
 
     private func health(_ snapshot: ScopeSnapshot) -> some View {
         HealthCard(
-            snapshot: snapshot, isBusy: runner.isRunning, onRepair: { runner.start(.repair, in: store) },
+            snapshot: snapshot, isStale: store.isSnapshotStale, isBusy: runner.isRunning,
+            onRepair: { runner.start(.repair, in: store) },
             onSync: { app.sync(store, runner: runner) }, onCheckAgain: { runner.start(.check, in: store) },
             onTitleTap: { show(Self.filter(for: .health)) })
     }
@@ -340,15 +341,18 @@ struct ScopeOverviewView: View {
         store.filter = filter
     }
 
-    /// The not-managed banner's Review (Flow-F1 step 3): the Not managed chip, and its first row selected (the
-    /// detail loads it through its `.task(id: selection)`). A search query that hides every not-managed row is
-    /// cleared first, so Review never lands on an empty list.
+    /// The adopt banner's Review (Flow-F1 step 3): the Untracked chip, and its first adoptable row without
+    /// findings selected (the detail loads it through its `.task(id: selection)`), else, when every adoptable row
+    /// has findings, the first of those. A search query that hides every such row is cleared first.
     static func reviewNotManaged(in store: ScopeStore) {
         store.filter = .notManaged
-        if store.visibleEntries.isEmpty {
+        let isClean = { (entry: SkillEntry) in entry.health == .notManaged(adoptable: true) }
+        let hasClean = store.snapshot?.entries.contains(where: isClean) ?? false
+        let isTarget = hasClean ? isClean : { $0.isAdoptable }
+        if !store.visibleEntries.contains(where: isTarget) {
             store.query = ""
         }
-        store.selection = store.visibleEntries.first?.id
+        store.selection = store.visibleEntries.first(where: isTarget)?.id
     }
 
     private func openFolder() {

@@ -163,7 +163,7 @@ import Testing
         #expect(api?.snapshot?.entries.count == 14 && api?.selection == "pdf")
         #expect(api?.detail?.info?.package == "anthropics/skills")
         #expect(api?.detail?.text?.body.hasPrefix("## When to use") == true)
-        #expect(stores.app.visitedStore(for: .personal)?.snapshot?.attention.warnings == 12)
+        #expect(stores.app.visitedStore(for: .personal)?.snapshot?.attention.warnings == 1)
         #expect(!Boot.usesFixtures || ProcessInfo.processInfo.environment[Boot.fixturesVariable] == "1")
     }
 }

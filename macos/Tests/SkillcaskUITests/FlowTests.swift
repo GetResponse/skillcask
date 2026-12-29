@@ -331,28 +331,100 @@ import Testing
 
     // MARK: - 5. Review
 
-    /// The banner's Review: the Not managed chip, its first row selected (Flow-F1 step 3), no sheet.
-    @Test func reviewAppliesTheChipAndSelectsTheFirstNotManagedRow() throws {
-        let store = ScopeStore(scope: .personal, client: client, capabilities: capabilities)
-        store.preload(snapshot: DesignFixtures.personal)
-        ScopeOverviewView.reviewNotManaged(in: store)
-        #expect(store.filter == .notManaged)
-        let first = try #require(store.visibleEntries.first)
-        #expect(first.isNotManaged)
-        #expect(store.selection == first.id)
+    /// The banner's Review: the Untracked chip, its first adoptable row selected (Flow-F1 step 3), no sheet. The
+    /// row above it (standup-summary, amber) has no source to adopt from; a selection made before is replaced.
+    @Test func reviewAppliesTheChipAndSelectsTheFirstAdoptableRow() {
+        for before in [nil, "review-pr", "standup-summary"] {
+            let store = ScopeStore(scope: .personal, client: client, capabilities: capabilities)
+            store.preload(snapshot: DesignFixtures.personal)
+            store.selection = before
+            ScopeOverviewView.reviewNotManaged(in: store)
+            #expect(store.filter == .notManaged)
+            #expect(store.visibleEntries.first?.id == "standup-summary")
+            #expect(store.selection == "caveman", "\(before ?? "none")")
+        }
     }
 
-    /// A query that hides every not-managed row is cleared, so Review lands on a row; one that matches is kept.
-    @Test func reviewClearsAQueryThatHidesEveryNotManagedRow() throws {
+    /// Review skips a row without a source and an adoptable one with findings; only when every adoptable row has
+    /// findings does it land on one of those.
+    @Test func reviewPrefersAnAdoptableRowWithoutFindings() throws {
+        let cases: [(rows: [(String, String?)], findings: Set<String>, expected: String)] = [
+            ([("a", nil), ("b", "github:o/r/b")], [], "b"),
+            ([("a", "github:o/r/a"), ("b", "github:o/r/b")], ["a"], "b"),
+            ([("a", nil), ("b", "github:o/r/b"), ("c", "github:o/r/c")], ["a", "b", "c"], "b"),
+        ]
+        for (rows, findings, expected) in cases {
+            let store = ScopeStore(scope: .personal, client: client, capabilities: capabilities)
+            store.preload(snapshot: try Self.untracked(rows, findings: findings))
+            ScopeOverviewView.reviewNotManaged(in: store)
+            #expect(store.visibleEntries.first?.id == "a")
+            #expect(store.selection == expected)
+        }
+    }
+
+    /// An adoptable skill with findings needs attention like any other and still offers Adopt.
+    @Test func anAdoptableSkillWithFindingsIsAmberCountedAndAdoptable() throws {
+        let snapshot = try Self.untracked([("a", "github:o/r/a"), ("b", "github:o/r/b")], findings: ["a"])
+        let entry = try #require(snapshot.entry(id: "a"))
+        #expect(entry.health == .findings(1) && entry.health.severity == .warning)
+        #expect(SkillRowTrailing.resolve(entry).severity == .warning)
+        #expect(snapshot.attention == Attention(warnings: 1))
+        #expect(ScopeBadge.Model(snapshot.attention).needing == 1)
+        #expect(Filter.needsAttention.apply(snapshot.entries).map(\.id) == ["a"])
+        #expect(DetailActions.resolve(entry, offline: false).primary == .adopt)
+    }
+
+    /// A global snapshot of not managed rows (name, `adopt`), the named ones with one audit finding; nil: `audit` did not answer.
+    static func untracked(_ rows: [(String, String?)], findings: Set<String>?) throws -> ScopeSnapshot {
+        let entries = rows.map { name, adopt in
+            let adopt = adopt.map { "\"\($0)\"" } ?? "null"
+            return #"{"package":null,"version":null,"skill":"\#(name)","state":"not managed","ok":true,"adopt":"#
+                + adopt + "}"
+        }
+        let skills = (findings ?? []).sorted()
+            .map { name in
+                #"{"skill":"\#(name)","kind":"not managed","path":".claude/skills/\#(name)","findings":"#
+                    + #"[{"rule":"invisible-character","path":"SKILL.md","message":"U+202E"}],"commands":[],"#
+                    + #""network":[],"paths":[],"env":[],"scripts":[]}"#
+            }
+        let status = #"{"ok":true,"entries":[\#(entries.joined(separator: ","))],"policy":{}}"#
+        let audit = #"{"ok":false,"skills":[\#(skills.joined(separator: ","))]}"#
+        return try ScopeSnapshot(
+            status: JSONDecoder().decode(StatusDocument.self, from: Data(status.utf8)),
+            audit: findings == nil ? nil : JSONDecoder().decode(AuditDocument.self, from: Data(audit.utf8)),
+            doctor: nil, outdated: nil)
+    }
+
+    /// A query that hides every adoptable row is cleared, so Review lands on one; one that matches is kept.
+    @Test func reviewClearsAQueryThatHidesEveryAdoptableRow() {
         let store = ScopeStore(scope: .personal, client: client, capabilities: capabilities)
         store.preload(snapshot: DesignFixtures.personal)
-        store.query = "no-such-skill"
+        // "retro" matches an untracked skill without a source.
+        for query in ["no-such-skill", "retro"] {
+            store.query = query
+            ScopeOverviewView.reviewNotManaged(in: store)
+            #expect(store.query.isEmpty, "\(query)")
+            #expect(store.selection == "caveman", "\(query)")
+        }
+        store.query = "xlsx"
         ScopeOverviewView.reviewNotManaged(in: store)
-        #expect(store.query.isEmpty)
-        #expect(store.selection == store.visibleEntries.first?.id && store.selection != nil)
-        store.query = "caveman"
-        ScopeOverviewView.reviewNotManaged(in: store)
-        #expect(store.query == "caveman" && store.selection == "caveman")
+        #expect(store.query == "xlsx" && store.selection == "xlsx")
+    }
+
+    /// With findings on every adoptable row, a query that shows one of them hides nothing better and is kept; one
+    /// that hides a row without findings is cleared.
+    @Test func reviewKeepsAQueryThatHidesNothingBetter() throws {
+        let cases: [(findings: Set<String>, query: String, kept: String, expected: String)] = [
+            (["a", "b"], "b", "b", "b"), (["a", "b"], "none", "", "a"), (["b"], "b", "", "a"),
+        ]
+        for (findings, query, kept, expected) in cases {
+            let store = ScopeStore(scope: .personal, client: client, capabilities: capabilities)
+            store.preload(
+                snapshot: try Self.untracked([("a", "github:o/r/x"), ("b", "github:o/r/y")], findings: findings))
+            store.query = query
+            ScopeOverviewView.reviewNotManaged(in: store)
+            #expect(store.query == kept && store.selection == expected, "\(findings) \(query)")
+        }
     }
 
     // MARK: - 7. Rows from status first

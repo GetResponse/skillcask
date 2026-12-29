@@ -43,6 +43,23 @@ struct ScopeToolbar: ToolbarContent {
         store.flatMap { app.sync($0, runner: runner) }
     }
 
+    /// Why Sync is disabled; nil enables it. A scope whose first read found no skills.toml counts as not set up:
+    /// My Skills before its first Set Up, which the manifest check behind `isSetUp` does not cover.
+    var syncBlock: ToolbarRules.SyncBlock? {
+        guard let store else { return .noScope }
+        let foundNoManifest = store.snapshot == nil && store.presentation == .noManifest
+        return ToolbarRules.syncBlock(
+            store.snapshot, isSetUp: isSetUp && !foundNoManifest, hasFolder: hasFolder, isBusy: runner.isRunning)
+    }
+
+    /// The Sync button's tooltip: why it is disabled, else what it does.
+    var syncHelp: String {
+        if let syncBlock {
+            return ShellCopy.syncHelp(blockedBy: syncBlock, isStale: store?.isSnapshotStale ?? false)
+        }
+        return ActionRunner.syncResolves(snapshot) ? ShellCopy.resolveHelp : ShellCopy.syncHelp
+    }
+
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
             Button {
@@ -70,8 +87,8 @@ struct ScopeToolbar: ToolbarContent {
             } label: {
                 Label(ShellCopy.sync, systemImage: "arrow.triangle.2.circlepath").labelStyle(.titleOnly)
             }
-            .help(ActionRunner.syncResolves(snapshot) ? ShellCopy.resolveHelp : ShellCopy.syncHelp)
-            .disabled(!isIdle || !ToolbarRules.canSync(snapshot))
+            .help(syncHelp)
+            .disabled(syncBlock != nil)
             Button {
                 if let store {
                     runner.start(.check, in: store)

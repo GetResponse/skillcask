@@ -29,8 +29,8 @@ import SwiftUI
 /// for a not managed row, `src/commands.rs` 1843–1844); the note under it names no constraint or version; a finished batch
 /// row reads "Adopted 4.0.1 · copy kept" only when the CLI printed `adopted …` for it, and has no "your copy
 /// differed" variant (the CLI does not compare); the batch adopts with the CLI's default rule (no popover per row);
-/// and "Keep as Local Skill" is not offered (no CLI command does it; Cancel leaves the skill as it is, which the
-/// sentence under the strip already says).
+/// and "Keep as Local Skill" is not offered (no CLI command does it; Cancel leaves the skill as it is), nor
+/// is the board's sentence about it under the strip of an unknown source.
 struct AdoptSheet: View {
     /// The not-managed skills to adopt: one from a row or the detail, several from the Skill menu.
     let skills: [String]
@@ -264,10 +264,12 @@ struct AdoptSheet: View {
                 } else {
                     MessageStrip(.warning, text: AdoptCopy.differs(folder: adoptedFolder), density: .sheet)
                 }
-                Text(known ? AdoptCopy.knownNote(skill: item.name) : AdoptCopy.keepLocal)
-                    .font(Font.Token.caption)
-                    .foregroundStyle(Color.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                if known {
+                    Text(AdoptCopy.knownNote(skill: item.name))
+                        .font(Font.Token.caption)
+                        .foregroundStyle(Color.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .padding(.top, Spacing.xs)
             .padding(.horizontal, Spacing.l)

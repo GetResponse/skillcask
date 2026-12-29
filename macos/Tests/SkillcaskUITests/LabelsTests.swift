@@ -13,7 +13,8 @@ import Testing
         (.projectSkill, "Project skill"),
         (.localSkill, "Local skill"),
         (.updateAvailable(from: "1.2.0", to: "1.4.0"), "Update 1.2.0 → 1.4.0"),
-        (.notManaged, "Not managed"),
+        (.notManaged(adoptable: false), "Untracked"),
+        (.notManaged(adoptable: true), "Adoptable"),
         (.notLinked, "Not linked to agents"),
         (.findings(2), "2 findings"),
         (.cooldown(until: nil), "Cooldown"),
@@ -43,7 +44,8 @@ import Testing
         #expect(Labels.health(DesignFixtures.testWriter.health) == "Blocked by policy")
         #expect(Labels.health(DesignFixtures.legacyLint.health) == "Abandoned")
         #expect(Labels.health(DesignFixtures.deployChecklist.health) == "Changed on disk")
-        #expect(Labels.health(DesignFixtures.caveman.health) == "Not managed")
+        #expect(Labels.health(DesignFixtures.caveman.health) == "Adoptable")
+        #expect(Labels.health(DesignFixtures.meetingPrep.health) == "Untracked")
     }
 
     @Test func findingsPluralise() {
@@ -107,8 +109,8 @@ import Testing
         (.dependency("juliusbrussee/safe-refactor", via: ["caveman"]), "Dependency"),
         (.project, "Project skill"),
         (.handWritten, "Local skill"),
-        (.notManaged(adopt: "github:juliusbrussee/caveman"), "Not managed"),
-        (.notManaged(adopt: nil), "Not managed"),
+        (.notManaged(adopt: "github:juliusbrussee/caveman"), "Adoptable"),
+        (.notManaged(adopt: nil), "Untracked"),
     ]
 
     @Test(arguments: kindLabels)

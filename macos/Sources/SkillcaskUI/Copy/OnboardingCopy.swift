@@ -3,7 +3,7 @@ import SkillcaskCore
 
 /// The words of the S13 onboarding sheet (Onboarding and Onboarding-States boards), verbatim, and the links it
 /// opens. `CLIOnboardingSheet` draws them; views never spell them. The first-launch banner and the sidebar hint
-/// reuse `StripCopy.notManagedTitle(count:)` and `EmptyCopy` (`noProjectsTitle`, `openFolder`, `findProjects`).
+/// reuse `StripCopy.adoptable(count:)` and `EmptyCopy` (`noProjectsTitle`, `openFolder`, `findProjects`).
 ///
 /// The Homebrew commands are the release's: `dist-workspace.toml` publishes the formula `skillcask` to the tap
 /// `GetResponse/homebrew-tap` (README "Install": `brew install getresponse/tap/skillcask`). The upgrade command names the

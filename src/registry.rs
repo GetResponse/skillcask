@@ -281,12 +281,8 @@ impl Registry {
 
     fn read_root(&self, repo: &Repository) -> Result<Root> {
         let url = packages_url(repo)?;
-        let json = self.http.get_json(url.as_str())?.ok_or_else(|| {
-            // GitLab answers 404, not 401, for a private project read without a token.
-            let hint = match crate::http::auth_key(&url) {
-                Some(host) if !self.http.has_credential(url.as_str()) => format!(" (private repository? `skillcask auth set {host}`)"),
-                _ => String::new(),
-            };
+        let json = self.http.json_or_missing(url.as_str())?.map_err(|m| {
+            let hint = if m.elsewhere { String::new() } else { self.http.not_found_hint(&url) };
             Error::new(MANIFEST, format!("repository {}: {} not found{hint}", repo.name, crate::http::redact(&url)))
         })?;
         Ok(Rc::new((url, json)))
@@ -375,7 +371,9 @@ impl Registry {
                 Err(e) => {
                     failures.push(e.clone());
                     let prefix = format!("repository {}: ", repo.name);
-                    crate::ui::warn(if e.msg.starts_with(&prefix) { e.msg.clone() } else { format!("{prefix}{}", e.msg) });
+                    // When every repository failed, the last failure is also the error, which prints its hint.
+                    let line = if errors + 1 == repos.len() { e.msg.clone() } else { e.line() };
+                    crate::ui::warn(if line.starts_with(&prefix) { line } else { format!("{prefix}{line}") });
                     (failed, errors) = (Some(e), errors + 1);
                 }
             }

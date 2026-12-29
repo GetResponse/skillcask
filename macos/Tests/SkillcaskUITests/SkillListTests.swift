@@ -137,7 +137,7 @@ import Testing
         #expect(noMatches.showsShowAll)
         #expect(!noMatches.showsClearSearch)
         #expect(noMatches.matchesInAll == DesignFixtures.website.entries.count)
-        #expect(ListCopy.nothingIn(.notManaged) == "Nothing in Not managed")
+        #expect(ListCopy.nothingIn(.notManaged) == "Nothing in Untracked")
         #expect(noMatches.body == nil)
     }
 
@@ -218,6 +218,8 @@ import Testing
         #expect(actions.menu.contains(.adopt))
         #expect(actions.menu.contains(.remove))
         #expect(!actions.showsUpdate)
+        // Without a recorded source the detail has no Adopt… button, so the menu is where it stays.
+        #expect(SkillRowActions.resolve(DesignFixtures.meetingPrep, offline: false).menu.contains(.adopt))
         #expect(!SkillRowActions.resolve(DesignFixtures.pdf, offline: false).menu.contains(.adopt))
     }
 

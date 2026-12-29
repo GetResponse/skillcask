@@ -265,7 +265,7 @@ fn strict_does_not_pass_an_unchecked_package() {
     assert_eq!(code, 1, "{err}");
     let d: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(d["behind"], json!(["acme/one 1.0.0 -> 1.1.0"]));
-    assert!(err.contains("have a newer version within their constraint: acme/one 1.0.0 -> 1.1.0\n  hint: run skillcask update"), "{err}");
+    assert!(err.contains("have a newer version within their constraint: acme/one 1.0.0 -> 1.1.0; run skillcask update\n"), "{err}");
     assert!(err.ends_with("error: 1 of 2 package(s) could not be checked\n"), "{err}");
 
     // Nothing behind: the failure alone is exit 1.
@@ -352,6 +352,45 @@ fn strict_reports_a_commit_list_it_cannot_read() {
     s.put("/repos/acme/tools/commits", "[]");
     p.expect(&["update"], 1);
     p.ok(&["outdated", "--strict"]);
+}
+
+/// `acme/one` in one registry and `corp/two` in another, both of which refuse the token of `COMPOSER_AUTH`;
+/// `extra` entries come from the first.
+fn refused_by_two(s: &Server, other: &Server, extra: &str) -> Project {
+    let mut p = Project::new(s);
+    trust(&mut p, &[s, other]);
+    let host = |s: &Server| s.base.trim_start_matches("https://").to_string();
+    p.env.push(("COMPOSER_AUTH".into(), json!({ "bearer": { host(s): "s3cret", host(other): "s3cret" } }).to_string()));
+    let repo = |name: &str, s: &Server| format!("{name} = {{ type = \"composer\", url = \"{}\" }}\n", s.url("/packages.json"));
+    p.write(
+        "skills.toml",
+        &format!(
+            "[repositories]\n{}{}\n[skills]\n\"acme/one\" = {{ version = \"^1.0\", repository = \"fix\" }}\n\"corp/two\" = {{ version = \"^1.0\", repository = \"corp\" }}\n{extra}\n[policy]\npackagist = false\n",
+            repo("fix", s),
+            repo("corp", other)
+        ),
+    );
+    s.simple("acme/one", "1.0.0", "one");
+    other.simple("corp/two", "1.0.0", "two");
+    s.respond(&p2("acme/one"), 403, &[], "");
+    other.respond(&p2("corp/two"), 403, &[], "");
+    p
+}
+
+const REMEDY: &str = "; the refused token came from COMPOSER_AUTH; replace it in COMPOSER_AUTH";
+
+#[test]
+fn only_the_first_failure_has_a_hint_line() {
+    let (s, other) = (Server::start(), Server::start());
+    s.simple("acme/zed", "1.0.0", "zed");
+    let p = refused_by_two(&s, &other, "\"acme/zed\" = { version = \"^1.0\", repository = \"fix\" }\n");
+    let (code, _, err) = run(&p, &["outdated"]);
+    assert_eq!(code, 1, "{err}");
+    let lines: Vec<&str> = err.lines().collect();
+    assert!(lines[0].starts_with("error: acme/one: https://") && lines[0].ends_with("came from COMPOSER_AUTH"), "{err}");
+    assert!(lines[1].starts_with("  hint: replace it in COMPOSER_AUTH"), "{err}");
+    assert!(lines[2].starts_with("error: corp/two: https://") && lines[2].contains(REMEDY), "{err}");
+    assert_eq!((err.matches("  hint: ").count(), err.contains("s3cret")), (1, false), "{err}");
 }
 
 #[test]

@@ -33,16 +33,16 @@ public enum RemoveCopy {
     /// The only button of an alert that removes nothing. Invented.
     public static let ok = "OK"
 
-    /// The title for not managed skills: `standup-summary is not managed by Skillcask`. Invented.
+    /// The title for not managed skills: `standup-summary is not tracked by Skillcask`. Invented.
     public static func notManagedTitle(_ skills: [String]) -> String {
         skills.count == 1
-            ? "\(skills[0]) is not managed by Skillcask" : "\(skills.count) skills are not managed by Skillcask"
+            ? "\(skills[0]) is not tracked by Skillcask" : "\(skills.count) skills are not tracked by Skillcask"
     }
 
     /// Why nothing is removed, with the board's last sentence. Invented around it.
     public static func notManagedBody(_ skills: [String]) -> String {
         let one = skills.count == 1
-        return "Skillcask does not manage \(one ? "this skill" : "these skills"), so it has nothing to remove. "
+        return "Skillcask does not track \(one ? "this skill" : "these skills"), so it has nothing to remove. "
             + "Nothing in skills.toml or skills.lock changes. To delete \(one ? "it" : "them"), reveal "
             + "\(one ? "it" : "them") in Finder and move \(one ? "it" : "them") to the Trash yourself."
     }
@@ -112,7 +112,7 @@ public enum RemoveCopy {
         case .handWritten(let skill):
             "\(skill) was written by hand, is not a package, and stays."
         case .notManaged(let skill):
-            "\(skill) is not managed by Skillcask and stays."
+            "\(skill) is not tracked by Skillcask and stays."
         }
     }
 

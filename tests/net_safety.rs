@@ -337,14 +337,21 @@ fn a_github_429_is_retried_then_named_a_rate_limit() {
 
 #[test]
 fn a_github_refusal_without_rate_limit_signals_stays_an_authentication_failure() {
-    let said = "check auth.json / COMPOSER_AUTH for 127.0.0.1 or run `skillcask auth set 127.0.0.1` \
-                (GitHub: GITHUB_TOKEN, also for the anonymous rate limit)";
     let quota_left: Headers = &[("x-ratelimit-remaining", "41"), ("x-ratelimit-reset", "1796700000")];
     let cases = [(401, &[][..], r#"{"message":"Bad credentials"}"#), (403, &[][..], ""), (403, quota_left, "Forbidden")];
     for (status, headers, body) in cases {
         for token in [None, Some("ghp_s3cret")] {
-            let (out, _s) = add_refused(status, headers, body, token, 2);
-            assert!(out.contains(&format!("/repos/acme/x/tags?%E2%80%A6: HTTP {status}; {said}")), "{out}");
+            let (out, s) = add_refused(status, headers, body, token, 2);
+            let host = s.base.trim_start_matches("https://");
+            // D78: the port is part of the host, and the token that was sent is named by its source.
+            let said = match token {
+                None => format!(
+                    "or run `skillcask auth set {host} --username oauth2` (GitHub: GITHUB_TOKEN, also for the anonymous rate limit)\n"
+                ),
+                Some(_) => "; the refused token came from GITHUB_TOKEN\n  hint: replace it in GITHUB_TOKEN;".into(),
+            };
+            let lead = format!("/repos/acme/x/tags?%E2%80%A6: HTTP {status}; check auth.json / COMPOSER_AUTH for {host}");
+            assert!(out.contains(&lead) && out.contains(&said), "{out}");
             assert!(!out.contains("rate limit reached") && !out.contains("ghp_s3cret"), "{out}");
         }
     }
@@ -483,4 +490,26 @@ fn composer_404_names_auth_set_once_when_no_token_is_set() {
     // A missing or private repository is configuration (exit 1), as on GitHub and git (D65).
     let out = p.expect(&["add", "acme/one"], 1);
     assert!(out.contains("not found") && !out.contains("auth set"), "{out}");
+}
+
+#[test]
+fn a_refused_composer_token_names_the_variable_or_the_file() {
+    let s = Server::start();
+    s.respond("/packages.json", 401, &[], "");
+    let host = s.base.trim_start_matches("https://").to_string();
+    let auth = json!({ "http-basic": { &host: { "username": "us3r", "password": "s3cret" } } }).to_string();
+    let mut p = Project::new(&s);
+    p.manifest(&s, "");
+    p.write("auth.json", &auth);
+    let out = p.expect(&["add", "acme/x"], 2);
+    let lead = format!("packages.json: HTTP 401; check auth.json / COMPOSER_AUTH for {host}; the refused token came from ");
+    let from = out.split(&lead).nth(1).and_then(|t| t.lines().next()).unwrap_or_else(|| panic!("{out}"));
+    assert!(from.ends_with("auth.json") && std::path::Path::new(from).is_file(), "{out}");
+    assert!(out.contains(&format!("hint: replace it in {from};")), "{out}");
+    assert!(!out.contains("us3r") && !out.contains("s3cret"), "{out}");
+
+    p.env.push(("COMPOSER_AUTH".into(), auth));
+    let out = p.expect(&["add", "acme/x"], 2);
+    assert!(out.contains(&format!("{lead}COMPOSER_AUTH\n  hint: replace it in COMPOSER_AUTH;")), "{out}");
+    assert!(!out.contains("us3r") && !out.contains("s3cret"), "{out}");
 }

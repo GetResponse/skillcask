@@ -49,7 +49,7 @@ func update(
 @Suite struct HealthMappingTests {
     @Test(arguments: [
         (SkillState.ok, Health.installed), (.project, .projectSkill), (.handWritten, .localSkill),
-        (.notManaged, .notManaged),
+        (.notManaged, .notManaged(adoptable: false)),
         (.notLinked, .notLinked), (.notInstalled, .notInstalled), (.modified, .changedOnDisk),
         (.notInLock, .needsSync(reason: "not in skills.lock")),
         (.notInManifest, .needsSync(reason: "not in skills.toml")),
@@ -69,7 +69,39 @@ func update(
         #expect(HealthMapping.health(state: .project, update: nil, findings: risky + [invisible]) == .findings(2))
         #expect(HealthMapping.health(state: .ok, update: newer, findings: [modified]) == .changedOnDisk)
         #expect(HealthMapping.health(state: .notInstalled, update: newer, findings: risky) == .notInstalled)
-        #expect(HealthMapping.health(state: .notManaged, update: nil, findings: risky) == .findings(1))
+        for adoptable in [false, true] {
+            #expect(
+                HealthMapping.health(state: .notManaged, update: nil, findings: risky, adoptable: adoptable)
+                    == .findings(1))
+        }
+    }
+
+    /// A blank `adopt` is no source for any reader of the kind.
+    @Test func aBlankAdoptIsNoSource() throws {
+        for (adopt, expected) in [
+            ("null", nil), (#""""#, nil), (#""  ""#, nil), (#""github:o/r""#, "github:o/r"),
+        ] as [(String, String?)] {
+            let entry = try JSONDecoder()
+                .decode(
+                    StatusDocument.Entry.self,
+                    from: Data(
+                        #"{"package":null,"version":null,"skill":"a","state":"not managed","ok":true,"adopt":\#(adopt)}"#
+                            .utf8))
+            let kind = HealthMapping.kind(of: entry)
+            #expect(kind == .notManaged(adopt: expected), "\(adopt)")
+            #expect(kind.isAdoptable == (expected != nil), "\(adopt)")
+        }
+    }
+
+    /// The two not managed healths follow the recorded source; every other state ignores it.
+    @Test func adoptableOnlyTellsNotManagedApart() {
+        #expect(
+            HealthMapping.health(state: .notManaged, update: nil, findings: [], adoptable: true)
+                == .notManaged(adoptable: true))
+        #expect(
+            HealthMapping.stateHealth(state: .notManaged, update: nil, findings: [], adoptable: true)
+                == .notManaged(adoptable: true))
+        #expect(HealthMapping.health(state: .handWritten, update: nil, findings: [], adoptable: true) == .localSkill)
     }
 
     @Test func updatesAndCooldowns() throws {
@@ -100,7 +132,10 @@ func update(
             Severity.neutral < Severity.ok && Severity.ok < Severity.update && Severity.update < Severity.warning
                 && Severity.warning < Severity.error)
         #expect(Health.installed.severity == .ok && Health.updateAvailable(from: "a", to: "b").severity == .update)
-        #expect(Health.findings(1).severity == .warning && Health.notManaged.severity == .warning)
+        #expect(Health.findings(1).severity == .warning && Health.localSkill.severity == .ok)
+        #expect(
+            Health.notManaged(adoptable: false).severity == .neutral
+                && Health.notManaged(adoptable: true).severity == .neutral)
         #expect(Health.notInstalled.severity == .error && Health.needsSync(reason: "").severity == .error)
     }
 }

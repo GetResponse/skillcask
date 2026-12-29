@@ -99,6 +99,8 @@ public struct ScopeSnapshot: Hashable, Sendable {
     public let targets: StatusDocument.Targets?
     public let repositories: [StatusDocument.Repository]
     public let doctor: Doctor?
+    /// `audit` answered: a row without `reach` is one it does not list, not one it has yet to report.
+    public let isAudited: Bool
     /// Packages `outdated` lists as behind their constraint's newest; nil until updates were checked.
     public let updates: [Update]?
     public let checkedAt: Date
@@ -127,7 +129,8 @@ public struct ScopeSnapshot: Hashable, Sendable {
             let update = entry.package.flatMap { updates?[$0] }
             return SkillEntry(
                 id: name, name: name, kind: kind, source: entry.source, version: entry.version, state: state,
-                health: HealthMapping.health(state: state, update: update, findings: findings), update: update,
+                health: HealthMapping.health(
+                    state: state, update: update, findings: findings, adoptable: kind.isAdoptable), update: update,
                 findings: findings, path: skill?.path, description: entry.description, reach: skill.map(Reach.init),
                 via: entry.via, released: entry.released.flatMap(Update.date))
         }
@@ -141,6 +144,7 @@ public struct ScopeSnapshot: Hashable, Sendable {
         self.doctor = doctor.map {
             Doctor(ok: $0.ok, passed: $0.passed, problems: $0.problems, fixed: $0.fixed, warnings: $0.warnings)
         }
+        isAudited = audit != nil
         self.updates = updates.map { Array($0.values).sorted { $0.package < $1.package } }
         self.checkedAt = checkedAt
     }
