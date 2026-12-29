@@ -10,6 +10,21 @@ import SkillcaskDomain
 /// skills.toml here). The tab's actions are the cooldown callout's "Read the changes…" (the Review sheet) and the
 /// Allowed range row's "Reveal skills.toml"; an update within range is offered by the header's strip, not a row.
 struct VersionsContent: Hashable {
+    /// What a callout's trailing link does.
+    enum Link: Hashable {
+        /// The cooldown's "Read the changes…": the Review sheet.
+        case readChanges
+        /// Check Now: runs the check for updates.
+        case checkNow
+
+        var title: String {
+            switch self {
+            case .readChanges: VersionsCopy.readChanges
+            case .checkNow: OverviewCopy.checkNow
+            }
+        }
+    }
+
     /// The callout above the rows.
     struct Callout: Hashable {
         let kind: MessageStrip.Kind
@@ -20,9 +35,8 @@ struct VersionsContent: Hashable {
         let mono: String?
         /// An SF Symbol replacing the kind's default (the cooldown's hourglass, the moved tag's crossed-out tag).
         var symbol: String? = nil
-        /// The trailing link in the status text colour, which opens the Review sheet (the cooldown's "Read the
-        /// changes…").
-        var link: String? = nil
+        /// The trailing link in the status text colour.
+        var link: Link? = nil
     }
 
     /// How a row's version is coloured: the board tints the version a row is about.
@@ -64,14 +78,18 @@ struct VersionsContent: Hashable {
     ///   - model: The Domain facts.
     ///   - versions: `info.versions` when known (the session cache), for "skipped 1.3.0".
     ///   - agents: The scope's agent names for the Installed row's "Linked into …".
-    ///   - checkedAt: When `outdated` answered, for the up-to-date callout.
+    ///   - checkedAt: When `outdated` last answered (`ScopeSnapshot.updatesCheckedAt`), for the up-to-date callout.
+    ///   - offersCheck: Check Now in the not-checked and up-to-date callouts (`DetailActions.offersCheck`).
+    ///   - isChecking: A check for updates is in flight: those callouts say so, without a link.
     ///   - timeZone: The zone dates read in: the Mac's; tests pass `.gmt`.
     init(
         model: VersionsModel, versions: [String]?, agents: [String], checkedAt: Date?, now: Date,
-        timeZone: TimeZone = .current
+        offersCheck: Bool = true, isChecking: Bool = false, timeZone: TimeZone = .current
     ) {
         self.model = model
-        callout = Self.callout(model, checkedAt: checkedAt, now: now, timeZone: timeZone)
+        callout = Self.callout(
+            model, checkedAt: checkedAt, now: now, checkNow: offersCheck && !isChecking ? .checkNow : nil,
+            isChecking: isChecking, timeZone: timeZone)
         rows = Self.rows(model, versions: versions ?? [], agents: agents, timeZone: timeZone)
         switch model.status {
         case .available: footnote = VersionsCopy.reviewFootnote
@@ -82,16 +100,23 @@ struct VersionsContent: Hashable {
 
     // MARK: - Callout
 
-    private static func callout(_ model: VersionsModel, checkedAt: Date?, now: Date, timeZone: TimeZone) -> Callout? {
+    private static func callout(
+        _ model: VersionsModel, checkedAt: Date?, now: Date, checkNow: Link?, isChecking: Bool, timeZone: TimeZone
+    ) -> Callout? {
         switch model.status {
         case .unchecked:
             return Callout(
-                kind: .info, title: VersionsCopy.notCheckedTitle, text: VersionsCopy.notCheckedBody, mono: nil)
+                kind: .info, title: isChecking ? ShellCopy.checkingForUpdates : VersionsCopy.notCheckedTitle,
+                text: isChecking ? "" : VersionsCopy.notCheckedBody, mono: nil,
+                link: checkNow)
         case .upToDate:
             guard let version = model.installed else { return nil }
             return Callout(
                 kind: .ok, title: VersionsCopy.newestVersion(version),
-                text: checkedAt.map { VersionsCopy.checked($0, now: now, timeZone: timeZone) } ?? "", mono: nil)
+                text: isChecking
+                    ? ShellCopy.checkingForUpdates
+                    : checkedAt.map { VersionsCopy.checked($0, now: now, timeZone: timeZone) } ?? "", mono: nil,
+                link: checkNow)
         case .available:
             // The header's update strip already says "1.4.0 is available … Review changes…" on every tab.
             return nil
@@ -101,7 +126,7 @@ struct VersionsContent: Hashable {
                 title: VersionsCopy.cooldownTitle(cooldown.version, eligible: cooldown.eligible, timeZone: timeZone),
                 text: VersionsCopy.cooldownBody(
                     minimumAge: model.minimumAge, released: cooldown.released, timeZone: timeZone), mono: nil,
-                symbol: MessageStrip.cooldownSymbol, link: VersionsCopy.readChanges)
+                symbol: MessageStrip.cooldownSymbol, link: .readChanges)
         case .outsideRange(let version):
             return Callout(
                 kind: .neutral, title: VersionsCopy.needsRangeChange(version),

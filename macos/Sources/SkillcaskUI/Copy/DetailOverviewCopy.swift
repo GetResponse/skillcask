@@ -191,16 +191,18 @@ public enum DetailOverviewCopy {
 
     // MARK: - Footnote
 
-    /// The mono word of the footnote.
+    /// The lock's name, as rows and sentences quote it.
     public static let lockFile = "skills.lock"
 
-    /// `Last checked 4 min ago from skills.lock. Numbers come from the command-line tool, never estimated.`
+    /// `Updates last checked 4 min ago. Numbers come from the command-line tool, never estimated.` The Main board
+    /// says "Last checked 4 min ago from skills.lock."; the time is the last successful check for updates, which
+    /// asks the sources, not the lock.
     public static func lastChecked(_ date: Date, now: Date = .now, timeZone: TimeZone = .current) -> String {
-        "Last checked \(checkedAgo(date, now: now, timeZone: timeZone)) from \(lockFile). Numbers come from the command-line tool, never "
-            + "estimated."
+        "Updates last checked \(checkedAgo(date, now: now, timeZone: timeZone)). Numbers come from the command-line "
+            + "tool, never estimated."
     }
 
-    /// `just now`, `1 min ago`, `4 min ago`, or `30 Oct` after an hour: when the footnote's documents were read.
+    /// `just now`, `1 min ago`, `4 min ago`, or `30 Oct` after an hour: how long ago `date` was.
     static func checkedAgo(_ date: Date, now: Date, timeZone: TimeZone = .current) -> String {
         let minutes = Int(now.timeIntervalSince(date) / 60)
         switch minutes {

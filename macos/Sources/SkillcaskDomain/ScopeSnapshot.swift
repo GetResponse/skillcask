@@ -103,11 +103,17 @@ public struct ScopeSnapshot: Hashable, Sendable {
     public let isAudited: Bool
     /// Packages `outdated` lists as behind their constraint's newest; nil until updates were checked.
     public let updates: [Update]?
+    /// When the local documents (`status`, `audit`, `doctor`) were read.
     public let checkedAt: Date
+    /// When `outdated` answered: the time of the last successful check for updates, which no local refresh moves;
+    /// nil until one succeeded.
+    public let updatesCheckedAt: Date?
 
+    /// - Parameter updatesCheckedAt: When `outdated` answered. Never guessed: left out, no check time is shown.
+    ///   Ignored without `outdated`.
     public init(
         status: StatusDocument, audit: AuditDocument?, doctor: DoctorDocument?, outdated: OutdatedDocument?,
-        checkedAt: Date = Date()
+        checkedAt: Date = Date(), updatesCheckedAt: Date? = nil
     ) {
         // A fresh `status` that shows the version `outdated` offered means the update was applied since the check:
         // the row is current without waiting for the next network check (`Update.settled(installed:)`).
@@ -147,6 +153,7 @@ public struct ScopeSnapshot: Hashable, Sendable {
         isAudited = audit != nil
         self.updates = updates.map { Array($0.values).sorted { $0.package < $1.package } }
         self.checkedAt = checkedAt
+        self.updatesCheckedAt = outdated == nil ? nil : updatesCheckedAt
     }
 
     public var updatesChecked: Bool {

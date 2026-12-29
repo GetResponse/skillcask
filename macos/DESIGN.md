@@ -338,6 +338,51 @@ them by number; the numbers have gaps.
   Open Settings. Exit 2 there (no token was sent) keeps Open Settings and says a token lifts the
   limit. Neither is Offline: a check names it in the Overview header and leaves the scope online
   (also after an offline check), and a skill's details say it in place of the offline strip.
+- Checking for updates (`outdated`) is always asked for (D53): Check Now in the Overview header,
+  beside "Updates unknown" in a skill's header, and in the Versions tab's not-checked and up-to-date
+  callouts; ⌘R; and Scope › Check Skills for Updates, with any skill or tab selected (the app menu's
+  Check for Updates… is the app's own). All but ⌘R are disabled while a check or a refresh is in
+  flight. A dependency has no Check Now once a check succeeded: `outdated` lists only what
+  skills.toml names.
+- "Checked 4 min ago" (Overview header, Versions) and the detail's footnote "Updates last checked 4
+  min ago." (the Main board says "… from skills.lock.", which a check does not read from) are the
+  time of the last check that succeeded (`ScopeSnapshot.updatesCheckedAt`). No refresh and no failed
+  check moves it; before the first success the header says "Updates not checked" and the footnote is
+  absent. Health and Security keep the time the files were read (`checkedAt`).
+- While a check runs, "Checking for updates…" stands in a skill's header in place of "Up to date" or
+  "Updates unknown", and in the two Versions callouts, which then have no Check Now.
+- A check that failed, other than offline, is a strip in the Overview header and under the tabs of a
+  selected skill (every tab, since a check can start with any selected; no board): what happened,
+  then "Updates are from the last check." only when one succeeded, with Details, which scroll past
+  132 pt so a long transcript never pushes the pane away. Only the network exit is offline; any
+  later failure ends it, so the strip can name its own reason.
+- `SignInFailure` tells the exit 2 answers apart as `src/http.rs` words them. HTTP 401 from
+  `api.github.com` is a refused token: "Couldn’t check for updates: GitHub refused the stored token.
+  Replace or remove it in Settings." The CLI sends a token from `auth.json`, `COMPOSER_AUTH`,
+  `GITHUB_TOKEN` or `GH_TOKEN` before the one Settings stores, so the strip stops blaming the stored
+  one once this session replaced a refused one ("GitHub refused the token again."), naming those
+  four, or removed it ("GitHub refused a token that is not saved in Settings."), naming git's
+  credential helper too: it can hold another login. HTTP 403 is not a refused token (a
+  valid one may lack access or SSO authorisation, and a request without one can get it): "GitHub
+  denied access." Another host is named, and an `auth.json` that does not read is the CLI's own
+  sentence.
+- When the CLI gives a hint with GitHub's 401 or 403 it knows which token it sent, so the hint is the
+  one instruction and nothing is guessed: "GitHub refused the token it was sent." (or "GitHub denied
+  access." and its cause), then the hint. One that starts with the command Settings runs
+  (`skillcask auth set api.github.com --username oauth2`) reads "Save a new token in Settings."; any
+  other stands as the CLI wrote it. After a 403 the former reads "Check it on GitHub, or save another
+  one in Settings.", since a new token need not lift it. The strip, its Details and a failure banner
+  give the same instruction. The sentences above are for a CLI that gives none.
+- Open Settings, in that strip and in a failure banner, shows only where the GitHub token can help:
+  a 401 or 403 from `api.github.com`, unless a hint points elsewhere than Settings, or a rate limit a
+  token lifts (a banner also keeps it for an exit 2 whose message the app does not know). It lands on
+  Settings › Updates (`AppStore.showSettings`); ⌘, opens the tab used last.
+- Update All's tooltip says what the button does while it has updates, else why it is disabled: a
+  command is running, not checked yet, checking, the failed check's sentence, "No newer versions as
+  of 30 Oct, 16:23." (`outdated` lists only what skills.toml names), or how many packages have newer
+  versions only outside their range or inside the minimum release age. A clock time, since a
+  tooltip is not redrawn. Skill › Update… and Update All are disabled while a run is in flight, as
+  the toolbar is.
 - Activity (⌥⌘L) is a drawer in the list column with one row per run this session: title, command,
   exit word, duration and the full transcript. It opens by itself only from a failure's Details.
 - The skill detail's primary action is what fixes the skill (no board draws it); the first of
@@ -509,6 +554,35 @@ them by number; the numbers have gaps.
   `-g config`, read-only where the environment wins, the system config.toml enforces the key (D60) or
   `allow-sources` holds a redacted URL. A key only the system file sets has no Unset: the user's file
   does not hold it.
+- Settings › Updates never knows of a stored token by itself, only of this session's Save and Sign
+  Out, and of GitHub's answers: after a check or a run of any scope met HTTP 401 the GitHub row reads
+  "Token refused", after a 403 "Access denied", with Remove Token (not once this session removed it)
+  and the token field, also when this session signed in. The note names the scopes it was for
+  ("api, web and 3 more"), since a scope without GitHub packages checks fine with a bad token, and
+  always says that a token from `auth.json`, `COMPOSER_AUTH`, `GITHUB_TOKEN` or `GH_TOKEN` is sent
+  before the one saved here. A hint of the CLI, the same for all of them, takes the place of that and
+  of the advice; one that Settings can follow reads "Enter a new one below."
+- What ends such a refusal: saving or removing a token, in every scope, with its strips; nothing is
+  checked (D53), and an answer about the old token that lands later is dropped. A refusal a check met
+  also ends when GitHub answers a later check of that scope for the repository it had refused: the
+  package is in `outdated` with a `latest` and no release time, which only a registry's package has.
+  A refusal an install, update or add met does not end that way: no run's success tells whether it
+  sent the token (a Sync that matches the lock contacts no host), and a check of a Composer registry
+  never sends the token its downloads need. A failure for another reason (offline, a timeout, a rate
+  limit) ends nothing.
+- So "Token refused" and "Access denied" can outlive their cause, which never blocks a command: after
+  a run was refused and the token was put right outside the app, also as the CLI's hint said, or
+  authorised for SSO; after a check was refused for a package that then left the project, or whose
+  repository has no version tag (no `latest`); and after an answer whose address names no repository
+  (a renamed one answers from `/repositories/<id>/…`). Ways out: save a token, Remove Token, remove
+  the project from the sidebar and add it again, choose the command-line tool again in Settings ›
+  General, or relaunch.
+- `outdated` names no source, so a refused `github:owner/repo` replaced by a package of the same name
+  from git, or from a registry or an older CLI that gives no release time, ends a check's refusal at
+  the next check.
+- "Again" is per scope: only a scope refused before the token was replaced here says it, until GitHub
+  answers a check of that scope for the repository it had refused to a check or a run, or the project
+  or the command-line tool changes as above. Another scope's success leaves it.
 
 ## Safety
 

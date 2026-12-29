@@ -55,4 +55,11 @@ public struct OutdatedDocument: Decodable, Hashable, Sendable {
     public let packages: [Package]
     /// Packages whose locked version is behind their constraint's newest, by name.
     public let behind: [String]
+
+    /// Whether GitHub answered this check for the package `repository` (`owner/repo`). A row alone does not say so:
+    /// one that could not be checked has no `latest`, and one with a release time is a registry's package of that name
+    /// (GitHub and git sources have none).
+    public func gitHubAnswered(for repository: String) -> Bool {
+        packages.contains { $0.package == repository && $0.latest != nil && $0.latestReleased == nil }
+    }
 }

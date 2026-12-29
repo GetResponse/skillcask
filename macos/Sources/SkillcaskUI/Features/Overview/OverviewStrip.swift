@@ -85,8 +85,7 @@ struct OverviewStrip: Hashable {
             }
         }
         let checked =
-            snapshot.updatesChecked
-            ? OverviewCopy.checked(snapshot.checkedAt, now: now) : OverviewCopy.updatesNotChecked
+            snapshot.updatesCheckedAt.map { OverviewCopy.checked($0, now: now) } ?? OverviewCopy.updatesNotChecked
         return OverviewStrip(segments: segments, checked: checked, isLoading: false, showsCheckNow: showsCheckNow)
     }
 }

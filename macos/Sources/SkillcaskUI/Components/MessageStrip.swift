@@ -3,8 +3,8 @@ import SwiftUI
 
 /// A one-line status-tinted message (Components "Progress block, toast, banners", List-States, Overview-States,
 /// Contents, Detail-States): a symbol in the status text colour, an optional bold lead, the sentence, and at most
-/// one trailing control. The lighter sibling of `FailureBanner`: no title row, no action row, no dismissal of its
-/// own. The text wraps when the column is too narrow for one line.
+/// one trailing control (two for a failed check: Open Settings and Details). The lighter sibling of `FailureBanner`: no
+/// title row, no action row, no dismissal of its own. The text wraps when the column is too narrow for one line.
 ///
 /// Three densities, one per board: `.banner` is the Components callout (the adopt banner), `.strip` the
 /// Detail-States and Contents line under a header, `.compact` the List-States offline line in the list header.
@@ -92,7 +92,9 @@ public struct MessageStrip: View {
     private let emphasis: String?
     private let symbol: String
     private let density: Density
+    private let secondary: Trailing?
     private let trailing: Trailing?
+    private let isTrailingEnabled: Bool
 
     /// - Parameters:
     ///   - kind: The tint and text colour.
@@ -104,10 +106,13 @@ public struct MessageStrip: View {
     ///   - symbol: An SF Symbol replacing the kind's default (`invisibleSymbol`, `abandonedSymbol`,
     ///     `cooldownSymbol`, `tagMovedSymbol`); nil keeps the default.
     ///   - density: Which board's proportions.
+    ///   - secondary: A control before `trailing`; only the failed-check strip has one.
     ///   - trailing: The one control at the trailing end; nil when the board draws none.
+    ///   - isTrailingEnabled: Whether `trailing` can be pressed; the text stays readable and selectable.
     public init(
         _ kind: Kind, title: String? = nil, text: String, monoFragment: String? = nil, emphasis: String? = nil,
-        symbol: String? = nil, density: Density = .banner, trailing: Trailing? = nil
+        symbol: String? = nil, density: Density = .banner, secondary: Trailing? = nil, trailing: Trailing? = nil,
+        isTrailingEnabled: Bool = true
     ) {
         self.kind = kind
         self.title = title
@@ -116,7 +121,9 @@ public struct MessageStrip: View {
         self.emphasis = emphasis
         self.symbol = symbol ?? Self.symbol(for: kind)
         self.density = density
+        self.secondary = secondary
         self.trailing = trailing
+        self.isTrailingEnabled = isTrailingEnabled
     }
 
     /// The kind's default symbol, as the Components board draws it.
@@ -148,14 +155,19 @@ public struct MessageStrip: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            if let secondary {
+                control(secondary)
+            }
             if trailingTitle != nil, let trailing {
                 control(trailing)
+                    .disabled(!isTrailingEnabled)
             }
         }
         .padding(.vertical, verticalPadding)
         .padding(.horizontal, horizontalPadding)
         .background(Color.statusTint(kind.severity), in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-        .accessibilityElement(children: .combine)
+        // One element with one action, or, with two controls, each to be reached by itself.
+        .accessibilityElement(children: secondary == nil ? .combine : .contain)
     }
 
     // MARK: - Subviews

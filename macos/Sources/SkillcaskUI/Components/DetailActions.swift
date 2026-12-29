@@ -138,6 +138,15 @@ public struct DetailActions: Hashable, Sendable {
         }
     }
 
+    /// Check Now beside "Updates unknown" and in the Versions tab: a check may tell. Not for a dependency once one
+    /// succeeded: `outdated` lists only what skills.toml names, so another check would leave it unknown.
+    static func offersCheck(_ entry: SkillEntry, snapshot: ScopeSnapshot?) -> Bool {
+        if case .dependency = entry.kind, snapshot?.updatesChecked == true, entry.update == nil {
+            return false
+        }
+        return true
+    }
+
     /// Whether "Available to" names a link `doctor --fix` puts right: missing, wrong, or a project skill's broken
     /// store link.
     public static func repairs(_ agents: AgentReach) -> Bool {

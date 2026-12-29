@@ -158,12 +158,12 @@ import Testing
                 == "GitHub’s rate limit was reached. Description, license, versions and dependencies will load when "
                 + "you try again later, or add a GitHub token in Settings for a far higher limit.")
         #expect(
-            StripCopy.checkFailure(Self.secondaryLimit)
+            StripCopy.checkFailure(Self.secondaryLimit, hadCheck: true)
                 == "GitHub’s rate limit was reached: updates are from the last check.")
-        #expect(StripCopy.checkFailure(Self.spentQuotaWithoutToken) == StripCopy.checkRateLimited)
+        #expect(StripCopy.checkFailure(Self.spentQuotaWithoutToken, hadCheck: true) == StripCopy.checkRateLimited)
         #expect(
-            StripCopy.checkFailure(.failed(code: .problem, message: "x", hint: nil, stderr: ""))
-                == StripCopy.checkFailed)
+            StripCopy.checkFailure(.failed(code: .problem, message: "it broke", hint: nil, stderr: ""), hadCheck: true)
+                == "Couldn’t check for updates. It broke. Updates are from the last check.")
     }
 
     // MARK: - Hints

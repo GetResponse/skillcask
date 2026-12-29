@@ -30,6 +30,19 @@ public struct DetailHeader: View {
     /// and the Scope menu (`DetailActions.canRun`).
     public let snapshot: ScopeSnapshot?
     public let isBusy: Bool
+    /// Check Now beside "Updates unknown" is enabled (`ScopeStore.canCheckUpdates`).
+    public let canCheckUpdates: Bool
+    /// Runs the check for updates; nil draws no Check Now.
+    public let onCheckUpdates: (() -> Void)?
+    /// A check for updates is in flight: said in place of "Up to date" and "Updates unknown".
+    public let isCheckingUpdates: Bool
+    /// The last check failed: the Overview's strip, under the tabs, since a check can be started with a skill
+    /// selected (Check Now here and in Versions, ⌘R, the Scope menu).
+    public let checkFailure: CheckFailureNotice?
+    /// Previews and tests: that strip starts with its Details open.
+    var showsFailureDetails = false
+    /// Opens Settings › Updates from that strip.
+    public let onOpenSettings: () -> Void
     public let onUpdate: () -> Void
     public let onAdopt: () -> Void
     public let onRemove: () -> Void
@@ -41,7 +54,10 @@ public struct DetailHeader: View {
     public init(
         entry: SkillEntry, isOffline: Bool = false, selectedTab: Binding<DetailTab>, requiredBy: [String]? = nil,
         allowedRange: String? = nil, now: Date = .now, agents: AgentReach = .none, snapshot: ScopeSnapshot? = nil,
-        isBusy: Bool = false, onUpdate: @escaping () -> Void = {},
+        isBusy: Bool = false, canCheckUpdates: Bool = true, onCheckUpdates: (() -> Void)? = nil,
+        isCheckingUpdates: Bool = false, checkFailure: CheckFailureNotice? = nil,
+        onOpenSettings: @escaping () -> Void = {},
+        onUpdate: @escaping () -> Void = {},
         onAdopt: @escaping () -> Void = {},
         onRemove: @escaping () -> Void = {}, onReviewChanges: @escaping () -> Void = {},
         onRun: @escaping (ActionRunner.Action) -> Void = { _ in }
@@ -55,6 +71,11 @@ public struct DetailHeader: View {
         self.agents = agents
         self.snapshot = snapshot
         self.isBusy = isBusy
+        self.canCheckUpdates = canCheckUpdates
+        self.onCheckUpdates = onCheckUpdates
+        self.isCheckingUpdates = isCheckingUpdates
+        self.checkFailure = checkFailure
+        self.onOpenSettings = onOpenSettings
         self.onUpdate = onUpdate
         self.onAdopt = onAdopt
         self.onRemove = onRemove
@@ -90,6 +111,15 @@ public struct DetailHeader: View {
             Rectangle()
                 .fill(Color.separator)
                 .frame(height: Size.hairline)
+            if let checkFailure {
+                PartialRefreshStrip(
+                    checkFailure, showsDetails: showsFailureDetails, openSettings: onOpenSettings
+                )
+                // Its Details close with the failure they belong to.
+                .id(checkFailure)
+                .padding(.horizontal, Size.columnPadding)
+                .padding(.top, Spacing.l)
+            }
             if actions.showsStrip, let target = DetailActions.updateTarget(of: entry) {
                 updateStrip(to: target)
                     .padding(.horizontal, Size.columnPadding)
@@ -229,10 +259,20 @@ public struct DetailHeader: View {
                     .tint(Color.accent)
             case .sync, .repair:
                 EmptyView()
+            case .upToDate where isCheckingUpdates, .updatesUnknown where isCheckingUpdates:
+                quiet(ShellCopy.checkingForUpdates)
             case .upToDate:
                 quiet(DetailCopy.upToDate)
             case .updatesUnknown:
                 quiet(DetailCopy.updatesUnknown)
+                if let onCheckUpdates, DetailActions.offersCheck(entry, snapshot: snapshot) {
+                    Button(OverviewCopy.checkNow, action: onCheckUpdates)
+                        .buttonStyle(.plain)
+                        .font(Font.Token.calloutSemibold)
+                        .foregroundStyle(Color.accent)
+                        .fixedSize()
+                        .disabled(!canCheckUpdates)
+                }
             case nil:
                 EmptyView()
             }

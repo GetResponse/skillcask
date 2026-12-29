@@ -30,9 +30,14 @@ import Testing
 
     /// The trio one refresh needs.
     func scriptTrio(_ status: String, gate: Gate? = nil) async {
+        await Self.script(client, in: scope, status: status, gate: gate)
+    }
+
+    /// The same for any client and scope.
+    static func script(_ client: FakeCLIClient, in scope: Scope, status: String, gate: Gate? = nil) async {
         await client.json(.status, in: scope, status, gate: gate)
-        await client.json(.audit, in: scope, Self.emptyAudit)
-        await client.json(.doctor(fix: false), in: scope, Self.cleanDoctor)
+        await client.json(.audit, in: scope, emptyAudit)
+        await client.json(.doctor(fix: false), in: scope, cleanDoctor)
     }
 
     @Test(.timeLimit(.minutes(1))) func lateResultFromAnOlderRefreshIsDropped() async {

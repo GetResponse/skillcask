@@ -42,6 +42,8 @@ import SkillcaskDomain
         public fileprivate(set) var lines: [OutputLine] = []
         /// Lines dropped from the front of `lines` to keep a long run within `ActivityEntry.transcriptLimit`.
         public fileprivate(set) var omittedLines = 0
+        /// `ScopeStore.tokenGeneration` when the command started, after the wait for its turn in the queue.
+        fileprivate var tokenGeneration = 0
         fileprivate let task: Task<RunEnd, Never>?
 
         /// Terminates the child (SIGTERM, then SIGKILL after the grace period); the outcome reads `Cancelled.`
@@ -587,7 +589,9 @@ import SkillcaskDomain
                 id: id, title: title, failure: failureTitle, command: ActionCopy.unbuilt, startedAt: Date(),
                 duration: .zero, status: nil, error: error, transcript: [], outcomeText: report, origin: origin,
                 announce: announce, store: store,
-                record: .init(isMutation: false, expectsDocument: false, emphasis: emphasis, tone: tone),
+                record: .init(
+                    isMutation: false, expectsDocument: false, tokenGeneration: store.tokenGeneration,
+                    emphasis: emphasis, tone: tone),
                 isInstall: Self.isInstall(command))
             onEnd?(end, id)
             return end
@@ -610,10 +614,12 @@ import SkillcaskDomain
             do {
                 if invocation.isMutation {
                     result = .success(
-                        try await queue.enqueue(in: invocation.scope) {
-                            try await client.run(invocation, onLine: onLine)
+                        try await queue.enqueue(in: invocation.scope) { [weak self] in
+                            await self?.noteStart(of: id, in: store)
+                            return try await client.run(invocation, onLine: onLine)
                         })
                 } else {
+                    self?.noteStart(of: id, in: store)
                     result = .success(try await client.run(invocation, onLine: onLine))
                 }
             } catch let error as CLIError {
@@ -657,6 +663,12 @@ import SkillcaskDomain
 
     // MARK: - Bookkeeping
 
+    /// The command of run `id` is about to start: it is sent the token stored now.
+    private func noteStart(of id: UUID, in store: ScopeStore) {
+        guard current?.id == id else { return }
+        current?.tokenGeneration = store.tokenGeneration
+    }
+
     private func append(_ line: OutputLine, to id: UUID) {
         guard current?.id == id else { return }
         current?.lines.append(line)
@@ -675,6 +687,8 @@ import SkillcaskDomain
     private struct Record {
         let isMutation: Bool
         let expectsDocument: Bool
+        /// `RunningAction.tokenGeneration`.
+        let tokenGeneration: Int
         var environmentOverrides: [String] = []
         var omittedLines = 0
         /// The toast's semibold parts.
@@ -692,7 +706,8 @@ import SkillcaskDomain
     private func complete(
         id: UUID, title: String, failure: String, invocation: Invocation, result: Result<RunResult, CLIError>,
         outcomeText: @escaping @Sendable (String, [OutputLine]) -> String, emphasis: [String], tone: Tone?,
-        origin: Origin, announce: Bool, store: ScopeStore, onEnd: (@MainActor @Sendable (RunEnd, UUID) -> Void)?,
+        origin: Origin, announce: Bool, store: ScopeStore,
+        onEnd: (@MainActor @Sendable (RunEnd, UUID) -> Void)?,
         onStdout: (@MainActor @Sendable ([OutputLine]) -> Void)? = nil
     ) async -> RunEnd {
         guard let running = current, running.id == id else {
@@ -704,7 +719,8 @@ import SkillcaskDomain
         var repair: DoctorDocument?
         var record = Record(
             isMutation: invocation.isMutation, expectsDocument: invocation.expectsDocument,
-            omittedLines: running.omittedLines, emphasis: emphasis, tone: tone)
+            tokenGeneration: running.tokenGeneration, omittedLines: running.omittedLines, emphasis: emphasis, tone: tone
+        )
         switch result {
         case .success(let run):
             status = run.status
@@ -757,6 +773,8 @@ import SkillcaskDomain
             if !isInstall, message.action == ErrorCopy.modifiedUnreadAction {
                 message.action = ErrorCopy.modifiedUnreadOtherAction
             }
+            // The banner opens Settings › Updates, which then says what GitHub answered.
+            store.noteTokenFailure(error, of: .run, sentAt: record.tokenGeneration)
             let refused = ModifiedSkills(error)
             if case .failed(code: .modified, _, _, _, _) = error {
                 // Only a CLI with the guard exits 6, whatever its version says: from here on it is sent `--force=`.

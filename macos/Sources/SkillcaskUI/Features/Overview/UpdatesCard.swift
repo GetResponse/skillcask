@@ -19,11 +19,11 @@ struct UpdatesCard: View {
 
     private var outside: [Update] { Self.outside(snapshot) }
 
-    static func cooldowns(_ snapshot: ScopeSnapshot) -> [Update] {
+    nonisolated static func cooldowns(_ snapshot: ScopeSnapshot) -> [Update] {
         (snapshot.updates ?? []).filter { $0.available == nil && $0.cooldown != nil }
     }
 
-    static func outside(_ snapshot: ScopeSnapshot) -> [Update] {
+    nonisolated static func outside(_ snapshot: ScopeSnapshot) -> [Update] {
         (snapshot.updates ?? []).filter { $0.available == nil && $0.cooldown == nil && $0.outsideRange != nil }
     }
 

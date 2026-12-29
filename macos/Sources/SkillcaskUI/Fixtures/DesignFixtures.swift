@@ -383,6 +383,14 @@ public enum DesignFixtures {
             code: .file, message: "cannot read skills.lock: Permission denied (os error 13)", hint: nil,
             stderr: "error: cannot read skills.lock: Permission denied (os error 13)\n"))
 
+    /// What `outdated` prints when GitHub refuses the token it was sent (`src/http.rs`). Invented (no board).
+    static let tokenRefused = CLIError.failed(
+        code: .signIn,
+        message: "https://api.github.com/repos/acme/skills/tags: HTTP 401; check auth.json / COMPOSER_AUTH for "
+            + "api.github.com or run `skillcask auth set api.github.com` (GitHub: GITHUB_TOKEN, also for the anonymous "
+            + "rate limit)",
+        hint: nil, stderr: "")
+
     public struct Banner: Hashable, Sendable {
         public let title: String
         public let error: CLIError
@@ -513,11 +521,12 @@ public enum DesignFixtures {
     static func snapshot(
         status: String, audit: String?, doctor: String?, outdated: String?, checkedSecondsAgo: Double
     ) -> ScopeSnapshot {
-        ScopeSnapshot(
+        let checkedAt = Date(timeIntervalSinceNow: -checkedSecondsAgo)
+        return ScopeSnapshot(
             status: decode(StatusDocument.self, status), audit: audit.map { decode(AuditDocument.self, $0) },
             doctor: doctor.map { decode(DoctorDocument.self, $0) },
-            outdated: outdated.map { decode(OutdatedDocument.self, $0) },
-            checkedAt: Date(timeIntervalSinceNow: -checkedSecondsAgo))
+            outdated: outdated.map { decode(OutdatedDocument.self, $0) }, checkedAt: checkedAt,
+            updatesCheckedAt: checkedAt)
     }
 
     static func entry(_ id: String, in snapshot: ScopeSnapshot) -> SkillEntry {
