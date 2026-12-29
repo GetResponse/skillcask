@@ -8,6 +8,8 @@ import SwiftUI
 /// answered there is nothing to show, and the title opens the filtered list as the other cards' titles do.
 struct HealthCard: View {
     let snapshot: ScopeSnapshot
+    /// The last refresh failed: `snapshot` is an older one, and the footnote says so.
+    let isStale: Bool
     let isBusy: Bool
     let onRepair: () -> Void
     let onSync: () -> Void
@@ -94,7 +96,7 @@ struct HealthCard: View {
                     }
                     passed(doctor)
                 }
-                Text(OverviewCopy.healthFootnote)
+                Text(OverviewCopy.healthFootnote(snapshot, isStale: isStale))
                     .font(Font.Token.caption)
                     .foregroundStyle(Color.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)

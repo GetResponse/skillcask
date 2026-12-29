@@ -141,6 +141,28 @@ public enum OverviewCopy {
     public static let healthFootnote =
         "Repair fixes links, the git index and .gitignore. It downloads nothing. Sync installs exactly what "
         + "skills.lock pins."
+
+    /// The footnote's second half when a row needs sync, after `ShellCopy.resolveHelp`. Invented.
+    public static let healthResolves = "Sync resolves skills.toml, updates skills.lock and installs."
+
+    /// The footnote for a snapshot, in step with the toolbar's Sync tooltip: what Sync does, or, while it has
+    /// nothing to do, why it is disabled. `doctor` can be older than `status` (kept from an earlier read): while
+    /// one of its lines says that Sync fixes it, the footnote does not deny that. A run in flight changes nothing.
+    /// `isStale` as in `ShellCopy.syncHelp(blockedBy:isStale:)`.
+    public static func healthFootnote(_ snapshot: ScopeSnapshot, isStale: Bool) -> String {
+        if ActionRunner.syncResolves(snapshot) {
+            return RunningCopy.repairFootnote + " " + healthResolves
+        }
+        let offersSync =
+            snapshot.doctor.map { doctor in
+                (doctor.problemItems + doctor.warningItems).contains { doctor.remedy(of: $0) == .sync }
+            } ?? false
+        guard !offersSync,
+            let block = ToolbarRules.syncBlock(snapshot, isSetUp: true, hasFolder: true, isBusy: false)
+        else { return healthFootnote }
+        return RunningCopy.repairFootnote + " " + ShellCopy.syncHelp(blockedBy: block, isStale: isStale)
+    }
+
     /// Health-States: `doctor` has not answered. Invented.
     public static let healthUnknown = "not checked"
     /// The accessibility hint of the passed-checks disclosure. Invented.
