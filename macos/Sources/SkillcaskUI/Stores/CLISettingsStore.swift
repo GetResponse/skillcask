@@ -64,7 +64,7 @@ import SkillcaskDomain
         case unknown
         case signedIn
         case signedOut
-        /// GitHub refused the token in a command of a scope (HTTP 401), and no check of it succeeded since.
+        /// GitHub refused the token in a command of a scope (HTTP 401), and nothing ended that since (`note(_:in:)`).
         case refused(RefusedToken)
         /// The same for a denied access (HTTP 403).
         case denied
@@ -101,7 +101,7 @@ import SkillcaskDomain
     public private(set) var skillsShFailure: UserMessage?
     public private(set) var gitHub: GitHub = .unknown
     /// Who met a refusal. Per scope and per kind of command (`ScopeStore.TokenAnswer.Source`), since a check that
-    /// GitHub accepted ends a check's refusal in its scope and no run's.
+    /// GitHub answers ends a check's refusal in its scope and no run's.
     private struct Asker: Hashable {
         let scope: Scope
         let source: ScopeStore.TokenAnswer.Source
@@ -114,7 +114,8 @@ import SkillcaskDomain
 
     /// What GitHub answered with 401 or 403 (`ScopeStore.onTokenAnswer`).
     private var refusals: [Asker: Refusal] = [:]
-    /// The scopes refused with a token that was since replaced or removed here, each until GitHub accepts one there.
+    /// The scopes refused with a token that was since replaced or removed here, each until GitHub answers a
+    /// check there for the repository it had refused.
     private var refusedBefore: Set<Scope> = []
     /// Called when a token was stored or removed; `AppStore` ends the scopes' refusals.
     @ObservationIgnored var onTokenChanged: (@MainActor () -> Void)?
@@ -425,8 +426,11 @@ import SkillcaskDomain
         switch answer {
         case .failed(let failure, let hint, let source):
             refusals[Asker(scope: scope, source: source)] = Refusal(failure: failure, hint: hint)
-        case .accepted:
-            refusals[Asker(scope: scope, source: .check)] = nil
+        case .accepted(let source):
+            // A check does not end a run's refusal: a registry's package can share the name.
+            if source == .check {
+                refusals[Asker(scope: scope, source: source)] = nil
+            }
             refusedBefore.remove(scope)
         case .forgotten:
             refusals = refusals.filter { $0.key.scope != scope }
@@ -437,11 +441,12 @@ import SkillcaskDomain
     /// The scope stores were dropped, and their checks with them.
     func forgetChecks() {
         refusals = [:]
+        refusedBefore = []
     }
 
     private func tokenChanged() {
         refusedBefore.formUnion(scopes(refused: true))
-        forgetChecks()
+        refusals = [:]
         onTokenChanged?()
     }
 

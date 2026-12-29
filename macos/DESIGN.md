@@ -351,11 +351,13 @@ them by number; the numbers have gaps.
   one instruction and nothing is guessed: "GitHub refused the token it was sent." (or "GitHub denied
   access." and its cause), then the hint. One that starts with the command Settings runs
   (`skillcask auth set api.github.com --username oauth2`) reads "Save a new token in Settings."; any
-  other stands as the CLI wrote it. The sentences above are for a CLI that gives none.
+  other stands as the CLI wrote it. After a 403 the former reads "Check it on GitHub, or save another
+  one in Settings.", since a new token need not lift it. The sentences above are for a CLI that gives
+  none.
 - Open Settings, in that strip and in a failure banner, shows only where the GitHub token can help:
   a 401 or 403 from `api.github.com`, unless a hint points elsewhere than Settings, or a rate limit a
-  token lifts (a banner also keeps it for an exit 2 whose message the app does not know). It lands on Settings › Updates
-  (`AppStore.showSettings`); ⌘, opens the tab used last.
+  token lifts (a banner also keeps it for an exit 2 whose message the app does not know). It lands on
+  Settings › Updates (`AppStore.showSettings`); ⌘, opens the tab used last.
 - Update All's tooltip says what the button does while it has updates, else why it is disabled: a
   command is running, not checked yet, checking, the failed check's sentence, "No newer versions as
   of 30 Oct, 16:23." (`outdated` lists only what skills.toml names), or how many packages have newer
@@ -526,19 +528,29 @@ them by number; the numbers have gaps.
   and the token field, also when this session signed in. The note names the scopes it was for
   ("api, web and 3 more"), since a scope without GitHub packages checks fine with a bad token, and
   always says that a token from `auth.json`, `COMPOSER_AUTH`, `GITHUB_TOKEN` or `GH_TOKEN` is sent
-  before the one saved here; a hint of the CLI that points elsewhere than Settings, the same for all
-  of them, takes the place of that and of the advice.
+  before the one saved here. A hint of the CLI, the same for all of them, takes the place of that and
+  of the advice; one that Settings can follow reads "Enter a new one below."
 - What ends such a refusal: saving or removing a token, in every scope, with its strips; nothing is
   checked (D53), and an answer about the old token that lands later is dropped. A refusal a check met
-  also ends when a later check of that scope succeeds and lists the repository GitHub refused, since
-  it asked GitHub for it again; without that repository it may have asked GitHub nothing. A refusal
-  an install, update or add met has no other end while the scope stays in the sidebar: no run's
-  success tells whether it sent the token (a Sync that matches the lock contacts no host), and a
-  check of a Composer registry never sends the token its downloads need. So the row can still say
-  "Token refused" after the token was put right outside the app; saving one here, or a relaunch,
-  clears it. A failure for another reason (offline, a timeout, a rate limit) ends nothing.
-- "Again" is per scope: only a scope refused before the token was replaced here says it, until such a
-  check of that scope succeeds. Another scope's success leaves it.
+  also ends when GitHub answers a later check of that scope for the repository it had refused: the
+  package is in `outdated` with a `latest` and no release time, which only a registry's package has.
+  A refusal an install, update or add met does not end that way: no run's success tells whether it
+  sent the token (a Sync that matches the lock contacts no host), and a check of a Composer registry
+  never sends the token its downloads need. A failure for another reason (offline, a timeout, a rate
+  limit) ends nothing.
+- So "Token refused" and "Access denied" can outlive their cause, which never blocks a command: after
+  a run was refused and the token was put right outside the app, also as the CLI's hint said, or
+  authorised for SSO; after a check was refused for a package that then left the project, or whose
+  repository has no version tag (no `latest`); and after an answer whose address names no repository
+  (a renamed one answers from `/repositories/<id>/…`). Ways out: save a token, Remove Token, remove
+  the project from the sidebar and add it again, choose the command-line tool again in Settings ›
+  General, or relaunch.
+- `outdated` names no source, so a refused `github:owner/repo` replaced by a package of the same name
+  from git, or from a registry or an older CLI that gives no release time, ends a check's refusal at
+  the next check.
+- "Again" is per scope: only a scope refused before the token was replaced here says it, until GitHub
+  answers a check of that scope for the repository it had refused to a check or a run, or the project
+  or the command-line tool changes as above. Another scope's success leaves it.
 
 ## Safety
 

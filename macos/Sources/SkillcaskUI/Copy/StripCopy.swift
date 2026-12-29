@@ -60,6 +60,8 @@ public enum StripCopy {
     /// The same strip for GitHub's HTTP 403, which a valid token gets too, and a request without one. Invented.
     public static let checkAccessDenied =
         couldNotCheck + ": GitHub denied access. " + deniedCause
+    /// `ErrorCopy.saveTokenAction` after a 403, which a new token need not lift. Invented.
+    static let checkOrSaveToken = "Check it on GitHub, or save another one in Settings."
     /// Why GitHub answers 403. Invented.
     static let deniedCause =
         "The token it was sent, if any, may lack access to a repository or need SSO authorisation."
@@ -93,7 +95,9 @@ public enum StripCopy {
         let cause: String
         switch CheckFailure(error) {
         case .tokenRefused: cause = hint.map { checkTokenRefusedHinted + " " + $0 } ?? tokenRefused(token)
-        case .accessDenied: cause = hint.map { checkAccessDenied + " " + $0 } ?? checkAccessDenied
+        case .accessDenied:
+            let action = hint == ErrorCopy.saveTokenAction ? checkOrSaveToken : hint
+            cause = action.map { checkAccessDenied + " " + $0 } ?? checkAccessDenied
         case .rateLimited: return hadCheck ? checkRateLimited : checkRateLimitedFirst
         case .hostRefused(let host): cause = couldNotCheck + ": \(host) needs you to sign in."
         case .hostDenied(let host): cause = couldNotCheck + ": \(host) denied access."

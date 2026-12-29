@@ -136,9 +136,9 @@ import SkillcaskDomain
             case run
         }
 
-        /// GitHub accepted the token: a check succeeded that asked it for the repository it had refused a check
-        /// for. No run says this: its success does not tell whether it sent the token.
-        case accepted
+        /// GitHub answered a check for the repository it had refused to a command of this kind. No run's success says
+        /// this: it does not tell whether the run sent the token.
+        case accepted(Source)
         /// GitHub answered with 401 or 403; `hint` is the CLI's, which can name where the token came from.
         case failed(SignInFailure, hint: String?, Source)
         /// The scope's documents are gone, and what its commands said with them.
@@ -150,8 +150,8 @@ import SkillcaskDomain
     @ObservationIgnored var onTokenAnswer: (@MainActor (TokenAnswer) -> Void)?
     /// Counts token changes (`tokenChanged()`): a command started before one says nothing about the new token.
     @ObservationIgnored private(set) var tokenGeneration = 0
-    /// The GitHub repository a check was last refused for, until a check that asks for it succeeds.
-    @ObservationIgnored private var refusedRepository: String?
+    /// The GitHub repository the last check and the last run that were refused had asked for.
+    @ObservationIgnored private var refusedRepositories: [TokenAnswer.Source: String] = [:]
 
     /// The last refresh started; `landedRefresh` compares to it.
     @ObservationIgnored private(set) var generation = 0
@@ -461,7 +461,7 @@ import SkillcaskDomain
         isCheckingUpdates = false
         checkError = nil
         checkFailedOffline = false
-        refusedRepository = nil
+        refusedRepositories = [:]
         onTokenAnswer?(.forgotten)
         documents = Documents()
         snapshot = nil
@@ -503,11 +503,10 @@ import SkillcaskDomain
             checkError = nil
             checkFailedOffline = false
             rebuild()
-            if token == tokenGeneration, let repository = refusedRepository,
-                document.packages.contains(where: { $0.package == repository })
-            {
-                refusedRepository = nil
-                onTokenAnswer?(.accepted)
+            if token == tokenGeneration {
+                for (source, repository) in refusedRepositories where document.gitHubAnswered(for: repository) {
+                    onTokenAnswer?(.accepted(source))
+                }
             }
         case .failure(.cancelled):
             break
@@ -517,9 +516,6 @@ import SkillcaskDomain
             checkError = error
             // Only the network exit is offline. Any other failure is named by the strip, which offline hides.
             checkFailedOffline = CheckFailure(error) == .offline
-            if SignInFailure(error)?.isGitHub == true {
-                refusedRepository = SignInFailure.gitHubRepository(of: error)
-            }
             noteTokenFailure(error, of: .check, sentAt: token)
             if snapshot != nil, checkFailedOffline {
                 presentation = .offline
@@ -545,6 +541,7 @@ import SkillcaskDomain
     /// or removed since is dropped.
     func noteTokenFailure(_ error: CLIError, of source: TokenAnswer.Source, sentAt generation: Int) {
         guard let failure = SignInFailure(error), failure.isGitHub, generation == tokenGeneration else { return }
+        refusedRepositories[source] = SignInFailure.gitHubRepository(of: error)
         onTokenAnswer?(.failed(failure, hint: error.hint, source))
     }
 

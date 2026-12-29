@@ -7,7 +7,7 @@ import SkillcaskCore
 ///
 /// Invented (no board draws them): `chosenInSettings`, `toolNotFound`, `chooseTool`, `skillsShNotSet`,
 /// `couldNotSaveSkillsSh`, `skillsShNotSaved`, `gitHubUnknown`, `gitHubSignedIn`, `signOut`, `unknownNote`,
-/// `gitHubTokenRefused`, `gitHubAccessDenied`, `removeToken`, `tokenOrder`, `tokenNote(_:scopes:)`,
+/// `gitHubTokenRefused`, `gitHubAccessDenied`, `removeToken`, `tokenOrder`, `tokenNote(_:scopes:hint:)`,
 /// `couldNotSignIn`, `couldNotSignOut`, `redacted`, `tokenStored`, `tokenStoredByHelper`, `tokenNoteNeutral`,
 /// `credentialsNotSaved`, `refusedVariable`, `removeVariable` (the board's
 /// aria-label "Remove" with the name), `adoptedSummary(folders:bytes:)`'s singular and empty forms, `noAdopted`,
@@ -124,18 +124,19 @@ public enum SettingsCopy {
     static let tokenOrder = "A token from \(StripCopy.otherTokenSources) is sent before the one saved here."
 
     /// Under a refused token or a denied access: what GitHub answered, for which `scopes` (sidebar names), since
-    /// another scope's checks may work, and what to do: the CLI's `hint` where it points elsewhere than here. Nil for
-    /// the other states. Invented.
+    /// another scope's checks may work, and what to do. With the CLI's `hint`, which knows where the token came from,
+    /// nothing is guessed. Nil for the other states. Invented.
     static func tokenNote(
         _ status: CLISettingsStore.TokenStatus, scopes: [String], hint: String? = nil
     ) -> String? {
         let place = AddSkillCopy.some(scopes)
         let refused = "GitHub refused the token it was sent for \(place)"
         let denied = "GitHub denied access for \(place). " + StripCopy.deniedCause
-        if let action = ErrorCopy.action(forHint: hint), action != ErrorCopy.saveTokenAction {
+        if let action = ErrorCopy.action(forHint: hint) {
+            let isHere = action == ErrorCopy.saveTokenAction
             switch status {
-            case .refused: return refused + ". " + action
-            case .denied: return denied + " " + action
+            case .refused: return refused + ". " + (isHere ? "Enter a new one below." : action)
+            case .denied: return denied + " " + (isHere ? "Check it on GitHub, or enter another one below." : action)
             case .unknown, .signedIn, .signedOut: return nil
             }
         }
