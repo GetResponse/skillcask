@@ -442,24 +442,33 @@ fn commit_of(objects: &HashMap<Id, (u8, Vec<u8>)>, url: &str, sha: &str) -> Resu
     }
 }
 
+enum Older {
+    Found(String, Timestamp),
+    /// Read to the root or `HISTORY` commits back, and all are after the cutoff.
+    TooNew,
+    /// The server cannot leave out trees, or did not send every commit on the way (a shallow repository).
+    Unread,
+}
+
 /// The newest commit on `sha`'s first-parent line committed at or before `cutoff`, reading up
-/// to `HISTORY` commits without their trees. `None`: none of them, or the server cannot filter.
-fn older_commit(http: &Http, r: &Remote, url: &str, sha: &str, cutoff: Timestamp) -> Result<Option<(String, Timestamp)>> {
+/// to `HISTORY` commits without their trees.
+fn older_commit(http: &Http, r: &Remote, url: &str, sha: &str, cutoff: Timestamp) -> Result<Older> {
     if !r.has("filter") || !r.has("shallow") {
-        return Ok(None);
+        return Ok(Older::Unread);
     }
     let limits = Limits::default();
     let objects = parse_pack(&fetch_pack(http, r, url, sha, HISTORY, true, limits.download)?, limits.unpacked)?;
     let mut at = hex_id(sha);
     for _ in 0..HISTORY {
-        let Some((1, data)) = at.and_then(|id| objects.get(&id)) else { break };
-        let Some(c) = parse_commit(data) else { break };
+        let Some(id) = at else { break };
+        let Some((1, data)) = objects.get(&id) else { return Ok(Older::Unread) };
+        let Some(c) = parse_commit(data) else { return Ok(Older::Unread) };
         if c.time <= cutoff {
-            return Ok(Some((hex::encode(at.expect("set")), c.time)));
+            return Ok(Older::Found(hex::encode(id), c.time));
         }
         at = c.parent;
     }
-    Ok(None)
+    Ok(Older::TooNew)
 }
 
 /// A commit's files as a zip under one top directory, like a GitHub zipball, and the sha256 the
@@ -640,11 +649,17 @@ pub fn resolve(http: &Http, req: &SkillReq, url: &str, min_age: SignedDuration, 
                         min_age = crate::manifest::Age(min_age)
                     )));
                 }
-                let Some((older, t)) = older_commit(http, &r, url, &sha, cutoff)? else {
-                    return Err(Error::no_candidate(format!(
-                        "{name}: the newest commit on {git_ref:?} is newer than policy.min-release-age ({min_age}) and no older one was found; it becomes eligible at {eligible}",
+                let failed = |why: &str| {
+                    format!(
+                        "{name}: the newest commit on {git_ref:?} is newer than policy.min-release-age ({min_age}) and {why}; it becomes eligible at {eligible}",
                         min_age = crate::manifest::Age(min_age)
-                    )));
+                    )
+                };
+                let (older, t) = match older_commit(http, &r, url, &sha, cutoff)? {
+                    Older::Found(older, t) => (older, t),
+                    Older::TooNew => return Err(Error::no_candidate(failed("no older one was found"))),
+                    // Whether `update` has something to lock stays open, so `outdated --strict` must not pass (D77).
+                    Older::Unread => return Err(Error::new(MANIFEST, failed("the server did not send the older ones"))),
                 };
                 crate::ui::note(format!("{name}: newer commits on {git_ref:?} are within policy.min-release-age; using {}", &older[..12]));
                 (sha, time) = (older, t);

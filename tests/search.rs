@@ -325,13 +325,13 @@ fn when_every_repository_fails_the_error_names_a_request_that_was_sent() {
 
     p.write("skills.toml", &manifest(&(repo("a", &s) + &repo("c", &s))));
     let e = ends(&p.expect(&["search", "x"], 3));
-    assert!(e.contains("/a.json: HTTP 429") && !e.contains("not asked again"), "{e}");
+    assert!(e.contains("/a.json: HTTP 429") && !e.contains("not asked"), "{e}");
     assert_eq!(s.log().len(), 1, "c is on the same server: {:?}", s.log());
 
     // The exit code stays that of the last failure.
     p.write("skills.toml", &manifest(&(repo("a", &s) + &repo("b", &other) + &repo("c", &s))));
     let e = ends(&p.expect(&["search", "x"], 3));
-    assert!(e.contains("/a.json: HTTP 429") && !e.contains("not asked again"), "{e}");
+    assert!(e.contains("/a.json: HTTP 429") && !e.contains("not asked"), "{e}");
     p.write("skills.toml", &manifest(&(repo("a", &s) + &repo("b", &other))));
     assert!(ends(&p.expect(&["search", "x"], 2)).contains("/b.json: HTTP 403"));
 }

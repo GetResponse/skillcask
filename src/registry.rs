@@ -382,7 +382,7 @@ impl Registry {
         }
         if let Some(e) = failed.filter(|_| errors == repos.len()) {
             // An error that ends the command names a request that was sent, with the same exit code.
-            let sent = |f: &Error| !f.msg.ends_with(crate::http::NOT_ASKED);
+            let sent = |f: &Error| !f.msg.contains(crate::http::NOT_ASKED);
             let original = failures.into_iter().find(|f| !sent(&e) && sent(f) && f.code == e.code);
             return Err(original.unwrap_or(e));
         }

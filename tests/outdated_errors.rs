@@ -168,8 +168,11 @@ fn a_registry_that_limits_requests_is_not_asked_for_the_other_packages() {
     assert_eq!(asked(&s, "/p2/") - before, 2, "acme/zed is not asked for");
     assert_eq!(d["packages"][0]["error"], Value::Null);
     let zed = d["packages"][2]["error"]["message"].as_str().unwrap();
-    let not_asked = " (not asked again: this server already failed)";
-    assert!(zed.ends_with(&format!("/p2/acme/zed.json: HTTP 429 (Retry-After: 3600){not_asked}")), "{zed}");
+    let repeats = |answer: &str| {
+        let url = |n: &str| s.url(&p2(n));
+        format!("{}: not asked, this server already failed: {}: {answer}", url("acme/zed"), url("acme/two"))
+    };
+    assert_eq!(zed, repeats("HTTP 429 (Retry-After: 3600)"));
     assert!(!d["packages"][1]["error"]["message"].as_str().unwrap().contains("not asked"), "{d}");
 
     // A 429 that names no wait and no quota left is not retried, and is remembered too.
@@ -178,7 +181,7 @@ fn a_registry_that_limits_requests_is_not_asked_for_the_other_packages() {
     let d = doc(&p, &["outdated", "--json"], 1);
     assert_eq!(asked(&s, "/p2/") - before, 2);
     let zed = d["packages"][2]["error"]["message"].as_str().unwrap();
-    assert!(zed.ends_with(&format!("/p2/acme/zed.json: HTTP 429{not_asked}")), "{zed}");
+    assert_eq!(zed, repeats("HTTP 429"));
 }
 
 #[test]
@@ -288,7 +291,12 @@ fn a_strict_failure_keeps_the_versions_read_before_it() {
     let d = doc(&p, &["outdated", "--strict", "--json"], 1);
     let r = &d["packages"][1];
     assert_eq!((&r["within"], &r["latest"], &r["error"]["code"]), (&json!(sha[..12]), &json!(sha[..12]), &json!(3)), "{r}");
-    doc(&p, &["outdated", "--json"], 0);
+    let d = doc(&p, &["outdated", "--json"], 0);
+    // The macOS app takes a row with `latest` and no `latest-released` as answered by GitHub, not by a
+    // registry, which dates its versions (D67).
+    let r = &d["packages"][1];
+    assert_eq!((&r["latest"], &r["within-released"], &r["latest-released"]), (&json!(sha[..12]), &Value::Null, &Value::Null), "{r}");
+    assert!(d["packages"][0]["latest-released"].is_string(), "{d}");
 }
 
 #[test]

@@ -11,7 +11,7 @@ use ratatui::layout::{Constraint, Layout};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, List, ListItem, ListState, Paragraph, Wrap};
-use ratatui::{DefaultTerminal, Frame};
+use ratatui::{DefaultTerminal, Frame, Terminal, backend::Backend};
 use serde_json::Value;
 
 use crate::error::{Error, IO, MANIFEST, Result};
@@ -58,24 +58,26 @@ pub fn run(global: bool) -> Result<()> {
 fn event_loop(term: &mut DefaultTerminal, app: &mut App) -> std::io::Result<()> {
     let mut job = Some(Job::Refresh);
     while !app.quit {
-        match job.take().or_else(|| app.missing_detail()) {
-            Some(j) => {
-                app.message = "working…".into();
-                term.draw(|f| draw(f, app))?;
-                app.message.clear();
-                perform(app, j);
-            }
-            None => {
-                term.draw(|f| draw(f, app))?;
-                // Windows reports key releases too.
-                if let Event::Key(k) = event::read()?
-                    && k.kind == KeyEventKind::Press
-                {
-                    job = app.key(k);
-                }
-            }
+        work(term, app, job.take())?;
+        // Windows reports key releases too.
+        if let Event::Key(k) = event::read()?
+            && k.kind == KeyEventKind::Press
+        {
+            job = app.key(k);
         }
     }
+    Ok(())
+}
+
+/// Does `job`, then reads the details the selected row lacks, and draws what the next key acts on.
+fn work<B: Backend>(term: &mut Terminal<B>, app: &mut App, mut job: Option<Job>) -> std::result::Result<(), B::Error> {
+    while let Some(j) = job.take().or_else(|| app.missing_detail()) {
+        app.message = "working…".into();
+        term.draw(|f| draw(f, app))?;
+        app.message.clear();
+        perform(app, j);
+    }
+    term.draw(|f| draw(f, app))?;
     Ok(())
 }
 
@@ -88,6 +90,8 @@ struct Row {
     ok: bool,
     adopt: Option<String>,
     update: Option<String>,
+    /// `outdated` could not check the package, so no `update` does not mean that it is current.
+    unchecked: bool,
     /// For a dependency, the packages that require it.
     via: Option<String>,
 }
@@ -195,6 +199,9 @@ struct App {
     scroll: u16,
     mode: Mode,
     message: String,
+    /// What the last refresh could not check, shown while `message` is empty: every job clears that one,
+    /// and the details of the selected row are read by a job right after a refresh.
+    warning: String,
     quit: bool,
 }
 
@@ -219,6 +226,7 @@ impl App {
             scroll: 0,
             mode: Mode::List,
             message: String::new(),
+            warning: String::new(),
             quit: false,
         }
     }
@@ -440,6 +448,7 @@ impl App {
 
     fn refreshed(&mut self, status: &Out, outdated: &Out, audit: &Out) {
         self.details.clear();
+        self.warning.clear();
         self.audit = json(audit).ok().and_then(|a| a["skills"].as_array().cloned()).unwrap_or_default();
         match json(status) {
             Ok(st) => {
@@ -447,13 +456,13 @@ impl App {
                 self.skills_sh = st["skills-sh"].clone();
                 self.skills_sh_from = crate::policy::outer().map_or(crate::policy::CONFIG, |o| o.label(crate::policy::SKILLS_SH, false));
                 let od = json(outdated).unwrap_or_else(|e| {
-                    self.message = format!("outdated: {e}");
+                    self.warning = format!("outdated: {e}");
                     Value::Null
                 });
                 let failed: Vec<&Value> = od["packages"].as_array().into_iter().flatten().filter(|p| !p["error"].is_null()).collect();
                 if let Some(p) = failed.first() {
                     let why = p["error"]["message"].as_str().unwrap_or_default();
-                    self.message = format!("outdated: {} package(s) could not be checked: {why}", failed.len());
+                    self.warning = format!("outdated: {} package(s) could not be checked: {why}", failed.len());
                 }
                 self.rows = rows(&st, &od);
             }
@@ -526,6 +535,7 @@ fn perform(app: &mut App, job: Job) {
             if app.no_manifest() {
                 app.rows.clear();
                 app.details.clear();
+                app.warning.clear();
                 app.message = match &app.project {
                     Some(p) => format!("no skills.toml in {}: press i to run init, g for global, p to pick a project", p.display()),
                     None => "no project here: press g for global or p to pick a project".into(),
@@ -639,7 +649,8 @@ fn json(out: &Out) -> std::result::Result<Value, String> {
     })
 }
 
-/// `status --json` entries with the version `update` would lock from `outdated --json`.
+/// `status --json` entries with the version `update` would lock from `outdated --json`, `Null` when that
+/// command had no document.
 fn rows(status: &Value, outdated: &Value) -> Vec<Row> {
     let s = |v: &Value| v.as_str().map(String::from);
     let updates: HashMap<&str, &str> = outdated["packages"]
@@ -649,6 +660,8 @@ fn rows(status: &Value, outdated: &Value) -> Vec<Row> {
         .filter(|p| p["within"] != p["locked"])
         .filter_map(|p| Some((p["package"].as_str()?, p["within"].as_str()?)))
         .collect();
+    // Without a document nothing was checked.
+    let unchecked = |p: &str| outdated["packages"].as_array().is_none_or(|a| a.iter().any(|o| o["package"] == p && !o["error"].is_null()));
     status["entries"]
         .as_array()
         .into_iter()
@@ -657,6 +670,8 @@ fn rows(status: &Value, outdated: &Value) -> Vec<Row> {
             let package = s(&e["package"]);
             let via = e["via"].as_array().map(|v| v.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "));
             Row {
+                // `outdated` never lists a dependency.
+                unchecked: via.is_none() && package.as_deref().is_some_and(unchecked),
                 via,
                 update: package.as_deref().and_then(|p| updates.get(p)).map(|u| u.to_string()),
                 package,
@@ -823,6 +838,9 @@ fn draw(f: &mut Frame, app: &App) {
                 if let Some(u) = &r.update {
                     line.push(span(format!("  ↑ {u}"), Color::Yellow));
                 }
+                if r.unchecked {
+                    line.push(span("  ? not checked".into(), Color::Yellow));
+                }
                 ListItem::new(Line::from(line))
             })
             .collect();
@@ -851,6 +869,7 @@ fn draw(f: &mut Frame, app: &App) {
         Mode::Input { prompt, text, .. } => format!("{prompt}: {text}_"),
         Mode::Confirm { question, .. } => question.clone(),
         Mode::AskSkillsSh(_) => "also search skills.sh? it receives your queries (y/n)".into(),
+        Mode::Pick { .. } | Mode::List if app.message.is_empty() => app.warning.clone(),
         Mode::Pick { .. } | Mode::List => app.message.clone(),
     };
     f.render_widget(Paragraph::new(clean(&line).join(" ")), msg);
@@ -859,7 +878,6 @@ fn draw(f: &mut Frame, app: &App) {
 
 #[cfg(test)]
 mod tests {
-    use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use serde_json::json;
 
@@ -909,7 +927,7 @@ mod tests {
     }
 
     #[test]
-    fn a_package_that_could_not_be_checked_is_named_in_the_message() {
+    fn a_package_that_could_not_be_checked_is_marked_and_named_until_the_next_refresh() {
         let status = out(&json!({ "entries": [
             { "package": "acme/one", "version": "1.0.0", "skill": "one", "state": "ok", "ok": true },
             { "package": "acme/two", "version": "1.0.0", "skill": "two", "state": "ok", "ok": true },
@@ -920,16 +938,34 @@ mod tests {
             { "package": "acme/one", "locked": "1.0.0", "within": "1.1.0", "latest": "1.1.0", "note": null, "error": null },
             { "package": "acme/two", "locked": "1.0.0", "within": null, "latest": null, "note": null, "error": failed },
         ], "behind": [] });
+        // What is on the screen when the next key is read: the details of the selected row are a job of
+        // their own after the refresh (here without a binary to run, which only empties them).
+        let screen = |a: &mut App| {
+            let mut t = Terminal::new(TestBackend::new(160, 14)).unwrap();
+            work(&mut t, a, None).unwrap();
+            assert!(a.details.contains_key("one"), "the details were read");
+            t.backend().buffer().content().iter().map(|c| c.symbol()).collect::<String>()
+        };
         let mut a = app(Vec::new(), false);
+        a.exe = "/nonexistent/skillcask".into();
         a.refreshed(&status, &Out { code: Some(1), ..out(&od.to_string()) }, &out("{}"));
-        assert_eq!(a.message, "outdated: 1 package(s) could not be checked: https://r.example/p2/acme/two.json: HTTP 500");
+        let s = screen(&mut a);
+        assert!(s.contains("outdated: 1 package(s) could not be checked: https://r.example/p2/acme/two.json: HTTP 500"), "{s}");
+        assert_eq!((s.matches("? not checked").count(), s.contains("↑ 1.1.0")), (1, true), "{s}");
         assert_eq!(a.rows.iter().map(|r| r.update.as_deref()).collect::<Vec<_>>(), [Some("1.1.0"), None]);
 
         // Nothing checked: no document, and the error is shown rather than a warning before it.
         let stderr = "warning: u: HTTP 500; retrying in 1s\nerror: u: HTTP 500\n".to_string();
         a.refreshed(&status, &Out { code: Some(3), stdout: String::new(), stderr }, &out("{}"));
-        assert_eq!(a.message, "outdated: error: u: HTTP 500");
-        assert_eq!(a.rows.len(), 2);
+        let s = screen(&mut a);
+        assert!(s.contains("outdated: error: u: HTTP 500"), "{s}");
+        assert_eq!(s.matches("? not checked").count(), 2, "{s}");
+
+        // Both go with a refresh that checked everything.
+        let od = od.to_string().replace(&failed.to_string(), "null");
+        a.refreshed(&status, &out(&od), &out("{}"));
+        let s = screen(&mut a);
+        assert!(!s.contains("outdated: ") && !s.contains("not checked"), "{s}");
     }
 
     #[test]

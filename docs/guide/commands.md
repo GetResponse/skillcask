@@ -81,10 +81,10 @@ uncoloured, tab-separated output with only the rows that need action; it is on b
 
 A failed connection, HTTP 429 or a 5xx response is retried twice, after 1 s and 2 s or after the
 `Retry-After` seconds the server sends. A `Retry-After` above 60 s, a spent GitHub rate limit, a
-timeout or a TLS error fails at once. A server that could not be reached or that limits the request
-rate is not asked again by the same command, and once one request got 5xx on every attempt, a later
-5xx from that server is not retried. A GitHub rate limit that a token would not lift is exit code 3, not 2, and its
-message says when to try again
+timeout or a TLS error fails at once. A server that could not be reached, that did not finish its
+answer in time or that limits the request rate is not asked again by the same command, and once one
+request got 5xx on every attempt, a later 5xx from that server is not retried. A GitHub rate limit
+that a token would not lift is exit code 3, not 2, and its message says when to try again
 ([see Sources](sources.md#skills-from-github-and-skillssh)).
 
 `add`, `update` and `outdated` warn about a package its registry marks `abandoned` and name the
