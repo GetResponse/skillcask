@@ -439,8 +439,8 @@ fn run(cli: Cli) -> Result<(), Error> {
 fn auth(cmd: &AuthCmd) -> Result<(), Error> {
     let (AuthCmd::Set { host, username } | AuthCmd::Remove { host, username }) = cmd;
     let Some(key) = credential::host_key(host) else {
-        return Err(Error::new(MANIFEST, format!("invalid host {:?}", credential::shown_host(host)))
-            .hint("give a host, host:port or https:// URL, without a password"));
+        // Not repeated: a token pasted in the wrong place would end up in a log.
+        return Err(Error::new(MANIFEST, "invalid host").hint("give a host, host:port or https:// URL, without a password"));
     };
     match cmd {
         AuthCmd::Set { .. } => {

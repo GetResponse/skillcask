@@ -43,25 +43,6 @@ pub fn host_key(input: &str) -> Option<String> {
     if other_address || url.port() == Some(0) { None } else { crate::http::auth_key(&url) }
 }
 
-/// `input` for the error that refuses it, without what may be a secret: whatever stands before an `@`, after
-/// a `/` or in a query, and what is in the place of a port but is no number.
-pub fn shown_host(input: &str) -> String {
-    let input = input.trim();
-    let (lead, rest) = match (input.rfind('@'), input.find("://")) {
-        (Some(at), _) => ("…@", &input[at + 1..]),
-        (None, Some(i)) => input.split_at(i + 3),
-        (None, None) => ("", input),
-    };
-    let (authority, tail) = rest.split_at(rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len()));
-    let tail = tail.chars().next().map(|c| format!("{c}…")).unwrap_or_default();
-    match authority.split_once(':') {
-        Some((host, port)) if !port.bytes().all(|b| b.is_ascii_digit()) && authority.parse::<std::net::Ipv6Addr>().is_err() => {
-            format!("{lead}{host}:…")
-        }
-        _ => format!("{lead}{authority}{tail}"),
-    }
-}
-
 /// `git credential <action>` with `input` on stdin; `None` when git is missing or fails. Without
 /// `prompt` git must not ask: no terminal prompt, no askpass program, no credential manager UI.
 fn git(action: &str, input: &str, prompt: bool) -> Option<String> {
@@ -209,29 +190,6 @@ mod tests {
             "0x7f.1",
         ] {
             assert_eq!(host_key(input), None, "{input:?}");
-        }
-    }
-
-    #[test]
-    fn a_refused_host_is_shown_without_what_may_be_a_secret() {
-        for (input, shown) in [
-            ("h:s3cret", "h:…"),
-            ("https://u:s3cret", "https://u:…"),
-            ("h:s3cret:99", "h:…"),
-            ("h:s3/cret", "h:…"),
-            ("u:s3cret@h", "…@h"),
-            ("u:s3cret@x://y", "…@x:/…"),
-            ("https://h/?private_token=s3cret", "https://h/…"),
-            ("h#s3cret", "h#…"),
-            ("h:99999", "h:99999"),
-            ("h:0", "h:0"),
-            ("h:", "h:"),
-            ("::1", "::1"),
-            ("ftp://h:21", "ftp://h:21"),
-            ("8443", "8443"),
-            ("", ""),
-        ] {
-            assert_eq!(shown_host(input), shown, "{input:?}");
         }
     }
 

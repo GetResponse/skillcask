@@ -427,24 +427,57 @@ fn auth_takes_a_dns_name_with_a_port() {
         p.ok(&["auth", "remove", host]);
         assert!(!file.exists(), "{host}");
     }
+}
+
+#[test]
+fn a_refused_auth_argument_is_not_repeated() {
+    let s = Server::start();
+    let p = Project::new(&s);
+    keychain(&p);
     for arg in [
-        "git.example.com:",
-        "ftp://us3r:s3cret@x",
-        "us3r:s3cret@x",
-        "us3r:s3cret@x://y",
-        "https://us3r:s3cret@x",
-        "https://x/?private_token=s3cret",
         "h:s3cret",
-        "https://h:s3cret",
+        "https://u:s3cret@h",
+        "https://u:s3cret",
+        "us3r:s3cret@h",
+        "ftp://us3r:s3cret@h",
+        "me:pa@s3cret:x",
+        "us3r:s3cret://y",
+        "h/s3cret://y",
+        "h#s3cret://",
+        "h/cb?private_token=s3cret&u=https://y",
+        "h s3cret",
+        "h\ts3cret",
+        "h\ns3cret",
+        "h\u{1b}[31ms3cret",
+        "h\\s3cret",
+        "%s3cret",
+        "h:za\u{17c}\u{f3}\u{142}\u{107}-s3cret",
+        "h:99999",
+        "git.example.com:",
+        "",
     ] {
         for action in ["set", "remove"] {
             let o = p.run_input(&["auth", action, arg], "n3w");
-            let out = String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).into_owned();
-            assert_eq!(o.status.code(), Some(1), "{out}");
-            assert!(out.contains("invalid host") && !out.contains("s3cret") && !out.contains("us3r"), "{action} {arg}: {out}");
-            assert!(!file.exists());
+            assert_eq!((o.status.code(), &*o.stdout), (Some(1), &b""[..]), "{action} {arg:?}");
+            let fixed = "error: invalid host\n  hint: give a host, host:port or https:// URL, without a password\n";
+            assert_eq!(String::from_utf8_lossy(&o.stderr), fixed, "{action} {arg:?}");
+            assert!(!p.home().join("token-PRIVATE-TOKEN").exists());
         }
     }
+}
+
+/// An `http://` API is refused, and its host does not get the token over https.
+#[test]
+fn a_github_token_is_not_loaded_for_an_http_api() {
+    let s = Server::start();
+    s.require_auth(Some("nothing"));
+    let mut p = Project::new(&s);
+    p.env.push(("SKILLCASK_GITHUB_API".into(), format!("http://{}/api/v3", host_of(&s))));
+    p.env.push(("GITHUB_TOKEN".into(), "0ld".into()));
+    p.manifest(&s, "");
+    let out = p.expect(&["add", &format!("git:{}/acme/x.git", s.base)], 2);
+    assert_eq!(last_header(&s, "authorization"), None, "{out}");
+    assert!(!out.contains("GITHUB_TOKEN"), "{out}");
 }
 
 /// GitHub Enterprise, one host for the API and git, where git takes HTTP Basic only.

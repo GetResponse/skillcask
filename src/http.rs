@@ -90,7 +90,9 @@ impl Auth {
             }
         }
         let token = ["GITHUB_TOKEN", "GH_TOKEN"].iter().find_map(|k| Some((k, std::env::var(k).ok().filter(|t| !t.is_empty())?)));
-        if let (Some((k, t)), Some(host)) = (token, Url::parse(&crate::github::trusted_api()).ok().as_ref().and_then(auth_key)) {
+        // An http:// API is refused; its host must not get the token over https either.
+        let api = Url::parse(&crate::github::trusted_api()).ok().filter(|u| u.scheme() == "https");
+        if let (Some((k, t)), Some(host)) = (token, api.as_ref().and_then(auth_key)) {
             auth.0.push((host, Cred::Bearer(t), Origin::Named(k.to_string())));
         }
         auth.1 = crate::credential::enabled();
@@ -291,9 +293,10 @@ impl Refused<'_> {
                 let source = if matches!(&**from, "GITHUB_TOKEN" | "GH_TOKEN") { "auth.json" } else { from };
                 let basic = both(source).filter(|_| self.bearer);
                 // Some git servers take Bearer and some do not (D74), so the token may be good or wrong.
+                let there = if source == from { "there" } else { "in auth.json" };
                 let or_basic = if self.bearer && self.endpoint == Endpoint::Git {
                     format!(
-                        ", or, if this git server takes no Bearer token, add `http-basic` for {host} there with the token as its password"
+                        ", or, if this git server takes no Bearer token, add `http-basic` for {host} {there} with the token as its password"
                     )
                 } else {
                     String::new()
@@ -887,10 +890,11 @@ mod tests {
                 r.hint.unwrap()
             };
             assert_eq!(hint(GitHubGit), BOTH.replace("for H in auth.json", &format!("for h in {source}")));
+            let there = if source == from { "there" } else { "in auth.json" };
             assert_eq!(
                 hint(Git),
                 format!(
-                    "replace it in {from}, or, if this git server takes no Bearer token, add `http-basic` for h there with the token as its password"
+                    "replace it in {from}, or, if this git server takes no Bearer token, add `http-basic` for h {there} with the token as its password"
                 )
             );
             for endpoint in [GitHubApi, Registry] {
