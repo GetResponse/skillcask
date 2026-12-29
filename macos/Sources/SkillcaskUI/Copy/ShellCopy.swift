@@ -40,9 +40,15 @@ public enum ShellCopy {
     /// Sync's help when a row needs sync: plain `install` resolves skills.toml and rewrites the lock. Invented.
     public static let resolveHelp = "Resolve skills.toml, update skills.lock and install"
 
-    /// Sync's help while it is disabled: why. Invented.
-    public static func syncHelp(blockedBy block: ToolbarRules.SyncBlock) -> String {
+    /// Sync's help while it is disabled: why. `isStale`: the last refresh failed and the snapshot is an older one
+    /// (`ScopeStore.isSnapshotStale`), so what was read from it is told as past, in the words of
+    /// `StripCopy.refreshFailed`. The other reasons do not come from a snapshot. Invented.
+    public static func syncHelp(blockedBy block: ToolbarRules.SyncBlock, isStale: Bool) -> String {
         switch block {
+        case .notFixable where isStale:
+            "Couldn’t refresh: when last read, some skills had a state Sync cannot fix. See the list."
+        case .nothingToSync where isStale:
+            "Couldn’t refresh: every locked skill matched skills.lock when last read."
         case .noScope: "Nothing to sync: no skills are open."
         case .folderMissing: "Nothing to sync: this project’s folder was not found."
         case .notSetUp: "Nothing to sync: there is no skills.toml here yet."

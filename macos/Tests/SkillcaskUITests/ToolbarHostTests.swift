@@ -37,7 +37,7 @@ import Testing
         .timeLimit(.minutes(1)),
         arguments: [
             (Boot.apiScope, ShellCopy.syncHelp, true),
-            (Boot.websiteScope, ShellCopy.syncHelp(blockedBy: .nothingToSync), false),
+            (Boot.websiteScope, ShellCopy.syncHelp(blockedBy: .nothingToSync, isStale: false), false),
         ])
     func syncSaysItsTooltipEnabledOrNot(scope: Scope, tooltip: String, isEnabled: Bool) throws {
         _ = NSApplication.shared

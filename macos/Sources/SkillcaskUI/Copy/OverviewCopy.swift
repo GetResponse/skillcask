@@ -148,7 +148,8 @@ public enum OverviewCopy {
     /// The footnote for a snapshot, in step with the toolbar's Sync tooltip: what Sync does, or, while it has
     /// nothing to do, why it is disabled. `doctor` can be older than `status` (kept from an earlier read): while
     /// one of its lines says that Sync fixes it, the footnote does not deny that. A run in flight changes nothing.
-    public static func healthFootnote(_ snapshot: ScopeSnapshot) -> String {
+    /// `isStale` as in `ShellCopy.syncHelp(blockedBy:isStale:)`.
+    public static func healthFootnote(_ snapshot: ScopeSnapshot, isStale: Bool) -> String {
         if ActionRunner.syncResolves(snapshot) {
             return RunningCopy.repairFootnote + " " + healthResolves
         }
@@ -159,7 +160,7 @@ public enum OverviewCopy {
         guard !offersSync,
             let block = ToolbarRules.syncBlock(snapshot, isSetUp: true, hasFolder: true, isBusy: false)
         else { return healthFootnote }
-        return RunningCopy.repairFootnote + " " + ShellCopy.syncHelp(blockedBy: block)
+        return RunningCopy.repairFootnote + " " + ShellCopy.syncHelp(blockedBy: block, isStale: isStale)
     }
 
     /// Health-States: `doctor` has not answered. Invented.

@@ -54,7 +54,9 @@ struct ScopeToolbar: ToolbarContent {
 
     /// The Sync button's tooltip: why it is disabled, else what it does.
     var syncHelp: String {
-        if let syncBlock { return ShellCopy.syncHelp(blockedBy: syncBlock) }
+        if let syncBlock {
+            return ShellCopy.syncHelp(blockedBy: syncBlock, isStale: store?.isSnapshotStale ?? false)
+        }
         return ActionRunner.syncResolves(snapshot) ? ShellCopy.resolveHelp : ShellCopy.syncHelp
     }
 

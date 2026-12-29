@@ -25,7 +25,7 @@ public enum ToolbarRules {
             }
     }
 
-    /// Why the toolbar's Sync is disabled; its tooltip says it (`ShellCopy.syncHelp(blockedBy:)`).
+    /// Why the toolbar's Sync is disabled; its tooltip says it (`ShellCopy.syncHelp(blockedBy:isStale:)`).
     public enum SyncBlock: Hashable, Sendable, CaseIterable {
         /// No scope is shown: the CLI is not located (yet), or nothing is selected.
         case noScope

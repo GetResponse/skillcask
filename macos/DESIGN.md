@@ -352,7 +352,10 @@ them by number; the numbers have gaps.
   skills are open, the folder was not found, there is no skills.toml yet, a command is running, the
   skills have not been checked yet, or the reported state is not one Sync fixes. The footnote of an
   open Health card follows the tooltip: what Sync does (also that it resolves skills.toml), or why
-  there is nothing to sync, unless a line above it says that Sync fixes it.
+  there is nothing to sync, unless a line above it says that Sync fixes it. After a failed refresh
+  the older snapshot stays, and with it whether Sync is enabled; a reason read from it is then told
+  as past, in the tooltip and the footnote: "Couldn’t refresh: every locked skill matched
+  skills.lock when last read.", and likewise for a state Sync does not fix.
 - Sync and Update ask before they replace an edited skill the app can see (Q15). Plain `install`
   and `update` both end by putting back every locked skill of the scope whose folder differs from
   skills.lock, also in packages an update does not touch, and keep no copy. The snapshot on
