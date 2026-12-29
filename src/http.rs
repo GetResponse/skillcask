@@ -195,7 +195,7 @@ fn global_auth_paths(var: impl Fn(&str) -> Option<std::ffi::OsString>, home: Opt
 }
 
 /// `redact` for a string that is not a valid URL: everything up to the last `@` may be userinfo.
-pub fn redact_raw(s: &str) -> String {
+fn redact_raw(s: &str) -> String {
     let start = s.find("://").map_or(0, |i| i + 3);
     let mut out = match s.rfind('@').filter(|&at| at >= start) {
         Some(at) => format!("{}…@{}", &s[..start], &s[at + 1..]),
@@ -290,7 +290,15 @@ impl Refused<'_> {
                 // goes out as HTTP Basic has only its value at fault. The variables hold nothing but a token.
                 let source = if matches!(&**from, "GITHUB_TOKEN" | "GH_TOKEN") { "auth.json" } else { from };
                 let basic = both(source).filter(|_| self.bearer);
-                let hint = basic.unwrap_or_else(|| format!("replace it in {from}{first}"));
+                // Some git servers take Bearer and some do not (D74), so the token may be good or wrong.
+                let or_basic = if self.bearer && self.endpoint == Endpoint::Git {
+                    format!(
+                        ", or, if this git server takes no Bearer token, add `http-basic` for {host} there with the token as its password"
+                    )
+                } else {
+                    String::new()
+                };
+                let hint = basic.unwrap_or_else(|| format!("replace it in {from}{or_basic}{first}"));
                 return self.message(shown, status, &format!("; the refused token came from {from}"), Some(hint));
             }
             Some(Origin::Helper(user)) if *user == PRIVATE_TOKEN => (
@@ -863,6 +871,12 @@ mod tests {
             assert_eq!((e.code, e.msg), (AUTH, format!("{lead}{}", named(tail))));
             assert_eq!(e.hint.unwrap_or_default(), named(hint));
         }
+        // What went out as HTTP Basic has only its value at fault.
+        for endpoint in [Git, GitHubGit] {
+            let from = named("COMPOSER_AUTH");
+            let r = Refused { host: "h", origin: from.as_ref(), bearer: false, endpoint, github_token: false, helper: false };
+            assert_eq!(r.error("https://h/x", 401).hint.unwrap(), "replace it in COMPOSER_AUTH");
+        }
         // A Bearer token refused by git on the API's host: the source that takes `http-basic` before it.
         for (from, source) in
             [("GITHUB_TOKEN", "auth.json"), ("GH_TOKEN", "auth.json"), ("COMPOSER_AUTH", "COMPOSER_AUTH"), ("/p/a", "/p/a")]
@@ -873,9 +887,27 @@ mod tests {
                 r.hint.unwrap()
             };
             assert_eq!(hint(GitHubGit), BOTH.replace("for H in auth.json", &format!("for h in {source}")));
-            for endpoint in [GitHubApi, Git, Registry] {
+            assert_eq!(
+                hint(Git),
+                format!(
+                    "replace it in {from}, or, if this git server takes no Bearer token, add `http-basic` for h there with the token as its password"
+                )
+            );
+            for endpoint in [GitHubApi, Registry] {
                 assert_eq!(hint(endpoint), format!("replace it in {from}"));
             }
+        }
+    }
+
+    #[test]
+    fn a_404_hint_quotes_an_ipv6_host_in_the_command() {
+        let mut http = Http::new(Path::new("/nonexistent"), false).unwrap();
+        let url = Url::parse("https://[::1]:8443/packages.json").unwrap();
+        for found in [None, Some((Cred::Basic("u".into(), "p".into()), Origin::GitLogin))] {
+            // Remembered answers, so no helper is asked.
+            http.auth = Auth(Vec::new(), true, vec![("[::1]:8443".to_string(), found)].into());
+            let hint = http.not_found_hint(&url);
+            assert!(hint.contains("`skillcask auth set \"[::1]:8443\"`"), "{hint}");
         }
     }
 

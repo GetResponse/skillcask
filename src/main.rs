@@ -439,9 +439,7 @@ fn run(cli: Cli) -> Result<(), Error> {
 fn auth(cmd: &AuthCmd) -> Result<(), Error> {
     let (AuthCmd::Set { host, username } | AuthCmd::Remove { host, username }) = cmd;
     let Some(key) = credential::host_key(host) else {
-        // Whatever comes before the last `@` may be a password.
-        let shown = host.rfind('@').map_or(host.clone(), |at| format!("…{}", &host[at..]));
-        return Err(Error::new(MANIFEST, format!("invalid host {:?}", http::redact_raw(&shown)))
+        return Err(Error::new(MANIFEST, format!("invalid host {:?}", credential::shown_host(host)))
             .hint("give a host, host:port or https:// URL, without a password"));
     };
     match cmd {

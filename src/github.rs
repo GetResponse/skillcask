@@ -50,9 +50,10 @@ pub fn is_api_host(url: &url::Url) -> bool {
 /// How to authenticate to the API in use: `GITHUB_TOKEN` reaches the trusted host only.
 pub fn token_hint() -> String {
     let Ok(u) = url::Url::parse(&api()) else { return "GITHUB_TOKEN".into() };
-    if on_trusted_host(&u) {
-        return "GITHUB_TOKEN".into();
-    }
+    if on_trusted_host(&u) { "GITHUB_TOKEN".into() } else { stored_token_hint(&u) }
+}
+
+fn stored_token_hint(u: &url::Url) -> String {
     let host = u.host_str().unwrap_or_default();
     format!(
         "a token for {host} (`skillcask auth set {} --username oauth2`, or github-oauth in auth.json)",
@@ -356,6 +357,13 @@ pub fn advisories(http: &Http, repository: &str, package: &str) -> Result<Option
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_token_hint_quotes_an_ipv6_host_in_the_command() {
+        let hint = |u: &str| stored_token_hint(&url::Url::parse(u).unwrap());
+        assert!(hint("https://[::1]:8443/api/v3").contains("`skillcask auth set \"https://[::1]:8443\" --username oauth2`"));
+        assert!(hint("https://ghe.example.com/api/v3").contains("`skillcask auth set https://ghe.example.com --username oauth2`"));
+    }
 
     #[test]
     fn discovers_outermost_skills() {

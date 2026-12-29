@@ -434,6 +434,8 @@ fn auth_takes_a_dns_name_with_a_port() {
         "us3r:s3cret@x://y",
         "https://us3r:s3cret@x",
         "https://x/?private_token=s3cret",
+        "h:s3cret",
+        "https://h:s3cret",
     ] {
         for action in ["set", "remove"] {
             let o = p.run_input(&["auth", action, arg], "n3w");
@@ -522,5 +524,38 @@ fn a_404_from_the_host_of_a_redirect_names_no_token() {
         a.redirect("/repos/acme/x/tags", &location);
         let out = p.expect(&["add", "github:acme/x"], 1);
         assert!(out.contains("not found") && out.contains("GITHUB_TOKEN") == named, "{out}");
+    }
+}
+
+/// GitLab's git takes a personal access token as HTTP Basic only (D74); other servers take Bearer.
+#[test]
+fn a_bearer_token_refused_by_a_git_server_may_need_http_basic() {
+    let s = Server::start();
+    s.require_auth(Some("Basic b2F1dGgyOm4zdw==")); // oauth2:n3w
+    let host = host_of(&s);
+    let git = format!("git:{}/acme/x.git", s.base);
+    let basic = format!(r#""http-basic":{{"{host}":{{"username":"oauth2","password":"n3w"}}}}"#);
+    let said =
+        format!(", or, if this git server takes no Bearer token, add `http-basic` for {host} there with the token as its password; ");
+    for kind in ["bearer", "gitlab-oauth", "github-oauth"] {
+        let bearer = format!(r#""{kind}":{{"{host}":"n3w"}}"#);
+        for variable in [false, true] {
+            let mut p = Project::new(&s);
+            p.manifest(&s, "");
+            let set = |p: &mut Project, auth: String| {
+                if variable { p.env = vec![("COMPOSER_AUTH".into(), auth)] } else { p.write("auth.json", &auth) }
+            };
+            set(&mut p, format!("{{{bearer}}}"));
+            let out = p.expect(&["add", &git], 2);
+            assert_eq!(last_header(&s, "authorization").as_deref(), Some("Bearer n3w"));
+            let source = if variable { "COMPOSER_AUTH" } else { "auth.json" };
+            assert!(out.contains("  hint: replace it in ") && out.contains(&format!("{source}{said}")), "{out}");
+            hides_secrets(&out);
+            // Followed with the Bearer entry still there.
+            set(&mut p, format!("{{{bearer},{basic}}}"));
+            let out = p.expect(&["add", &git], 1);
+            assert!(!out.contains("HTTP 401"), "{out}");
+            assert_eq!(last_header(&s, "authorization").as_deref(), Some("Basic b2F1dGgyOm4zdw=="));
+        }
     }
 }
