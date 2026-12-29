@@ -75,7 +75,8 @@ import Testing
         #expect(DesignFixtures.myNotes.health == .findings(2) && DesignFixtures.myNotes.kind == .project)
         #expect(DesignFixtures.myNotes.path == ".skills/my-notes")
         // `status` prints a not managed row without a version (src/commands.rs 1843–1844).
-        #expect(DesignFixtures.caveman.health == .notManaged && DesignFixtures.caveman.version == nil)
+        #expect(DesignFixtures.caveman.health == .notManaged(adoptable: true))
+        #expect(DesignFixtures.caveman.version == nil)
         #expect(DesignFixtures.caveman.kind == .notManaged(adopt: "github:juliusbrussee/caveman"))
         #expect(
             DesignFixtures.safeRefactor.kind
@@ -92,8 +93,8 @@ import Testing
     @Test func apiOverviewCounts() {
         let api = DesignFixtures.api
         // Three rows have an update (test-writer shares pdf's package); the toolbar badge counts the two packages.
-        #expect(api.attention == Attention(errors: 3, warnings: 5, updates: 3))
-        #expect(api.availableUpdates.count == 2 && api.attention.needing == 8)
+        #expect(api.attention == Attention(errors: 3, warnings: 4, updates: 3))
+        #expect(api.availableUpdates.count == 2 && api.attention.needing == 7)
         #expect(api.availableUpdates.map(\.package) == ["acme/review-pr", "anthropics/skills"])
         #expect(
             api.doctor?.problems.count == 6 && api.doctor?.warnings.isEmpty == true && api.doctor?.passed.count == 2)
@@ -105,7 +106,7 @@ import Testing
         #expect(api.policy.map(\.value) == ["3d", "packagist, acme", "true"])
         #expect(api.policy.map(\.from) == ["config.toml, enforced", "config.toml, enforced", "skills.toml"])
         #expect(api.targets?.entries == ["claude", "cursor"] && api.targets?.from == "skills.toml")
-        #expect(Filter.needsAttention.apply(api.entries).count == 8)
+        #expect(Filter.needsAttention.apply(api.entries).count == 7)
         #expect(Filter.updates.apply(api.entries).map(\.name) == ["test-writer", "pdf", "review-pr"])
         #expect(Filter.notManaged.apply(api.entries).map(\.name) == ["caveman"])
         #expect(Filter.projectSkills.apply(api.entries).map(\.name) == ["deploy-checklist", "my-notes"])
@@ -129,7 +130,12 @@ import Testing
         #expect(personal.entries.count == 23)
         #expect(personal.entries.filter(\.isNotManaged).count == 12)
         #expect(personal.entries.filter { $0.health == .installed }.count == 11)
-        #expect(personal.attention == Attention(errors: 0, warnings: 12, updates: 0))
+        #expect(personal.attention == Attention(errors: 0, warnings: 1, updates: 0))
+        // Only the one with findings needs attention; the chip still lists all twelve.
+        #expect(Filter.needsAttention.apply(personal.entries).map(\.name) == ["standup-summary"])
+        #expect(Filter.notManaged.apply(personal.entries).count == 12)
+        #expect(personal.entries.filter { $0.health == .notManaged(adoptable: true) }.count == 9)
+        #expect(personal.entries.filter { $0.health == .notManaged(adoptable: false) }.count == 2)
         #expect(personal.availableUpdates.isEmpty && personal.doctor?.passed.count == 5)
         #expect(personal.targets?.entries == ["claude", "codex"])
         #expect(DesignFixtures.personalCaveman.kind == .notManaged(adopt: "github:juliusbrussee/caveman"))

@@ -121,17 +121,20 @@ public enum DetailOverviewCopy {
         "Show \(skill)"
     }
 
-    /// `Installed by another tool from github:juliusbrussee/caveman. …` (Detail-States, `status.adopt`).
-    public static func installedByAnotherTool(from spec: String) -> String {
-        "Installed by another tool from \(spec). Not in skills.toml, so it gets no updates or security checks "
-            + "until adopted."
+    /// `Installed by another tool from github:juliusbrussee/caveman. …` (`status.adopt`; Detail-States' first
+    /// sentence, the second is invented). Adopting brings security checks only
+    /// to a skill `audit` answered without (`securityChecks`).
+    public static func installedByAnotherTool(from spec: String, securityChecks: Bool) -> String {
+        "Installed by another tool from \(spec). Adopt it to get updates\(securityChecks ? " and security checks" : "")."
     }
 
     /// The bold lead of the source-unknown strip (Detail-States).
     public static let sourceUnknownTitle = "Source unknown."
-    /// The sentence after `sourceUnknownTitle`.
+    /// The sentence after `sourceUnknownTitle`: the header has no Adopt… here, the Skill menu does. Invented after
+    /// Detail-States' first sentence.
     public static let sourceUnknownBody =
-        "Nothing recorded where this came from. Adopt asks you for a source; or keep it as a local skill."
+        "Nothing recorded where this came from. It stays usable, without updates. To adopt it, choose "
+        + "\(DetailCopy.adopt) in the \(ShellCopy.skillMenu) menu and enter its source."
 
     // MARK: - info `why` lines
 

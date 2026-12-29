@@ -110,7 +110,8 @@ public struct DetailHeader: View {
     /// The health the state line states: `HealthMapping.stateHealth` (state and update; findings only when one
     /// is `modified`), so a project skill with findings still reads "Project skill" (S3 note).
     nonisolated static func stateHealth(for entry: SkillEntry) -> Health {
-        HealthMapping.stateHealth(state: entry.state, update: entry.update, findings: entry.findings)
+        HealthMapping.stateHealth(
+            state: entry.state, update: entry.update, findings: entry.findings, adoptable: entry.isAdoptable)
     }
 
     /// VoiceOver's order within the header: higher reads first; the tabs and the strip keep the default, 0.

@@ -17,7 +17,8 @@ public enum Health: Hashable, Sendable {
     case projectSkill
     case localSkill
     case updateAvailable(from: String, to: String)
-    case notManaged
+    /// A global skill Skillcask does not track, which D38 calls healthy; `adoptable` when a source is recorded for it.
+    case notManaged(adoptable: Bool)
     case notLinked
     case findings(Int)
     case cooldown(until: String?)
@@ -29,9 +30,10 @@ public enum Health: Hashable, Sendable {
 
     public var severity: Severity {
         switch self {
+        case .notManaged: .neutral
         case .installed, .projectSkill, .localSkill: .ok
         case .updateAvailable: .update
-        case .notManaged, .notLinked, .findings, .cooldown, .unknown: .warning
+        case .notLinked, .findings, .cooldown, .unknown: .warning
         case .notInstalled, .changedOnDisk, .needsSync, .duplicate: .error
         }
     }

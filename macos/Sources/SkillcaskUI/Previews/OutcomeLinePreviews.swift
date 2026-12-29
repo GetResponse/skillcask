@@ -3,7 +3,7 @@ import SkillcaskDomain
 import SwiftUI
 
 extension PreviewRegistry {
-    /// Flow-F4's "Adopt All with Known Sources…" in the list header (My Skills, Not managed chip), and the
+    /// Flow-F4's "Adopt All with Known Sources…" in the list header (My Skills, Untracked chip), and the
     /// toasts that now read the CLI's lines, each a whole sentence over up to two lines with the skill names
     /// semibold: Add (Flow-F2), a long Add that wraps, one Adopt (Flow-F4) and Sync with its count (Flow-F5).
     static let outcomeLines: [Entry] = [
@@ -54,7 +54,7 @@ extension PreviewRegistry {
     }
 }
 
-/// The skills column of My Skills with the Not managed chip active: the batch button under the chips.
+/// The skills column of My Skills with the Untracked chip active: the batch button under the chips.
 private struct AdoptAllHeaderSample: View {
     @State private var stores: Boot.Stores
 

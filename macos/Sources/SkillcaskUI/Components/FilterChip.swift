@@ -11,7 +11,7 @@ import SwiftUI
 /// button trait come from the system; only the drawing is custom.
 public struct FilterChip: View {
     public let title: String
-    /// The number in the badge; `nil` or `0` draws no badge (the board shows none on "Not managed").
+    /// The number in the badge; `nil` or `0` draws no badge (the board shows none on its "Not managed").
     public let count: Int?
     /// The badge fill: `.error` for "Needs attention", `.update` for "Updates", `.neutral` otherwise.
     public let countSeverity: Severity
@@ -130,7 +130,7 @@ struct CapsuleRing: Shape {
         FilterChip("All", isActive: true) {}
         FilterChip("Needs attention", count: 5, countSeverity: .error, isActive: false) {}
         FilterChip("Updates", count: 2, countSeverity: .update, isActive: false) {}
-        FilterChip("Not managed", isActive: false) {}
+        FilterChip("Untracked", isActive: false) {}
     }
     .padding(Spacing.l)
     .background(Color.surfaceWindow)
@@ -141,7 +141,7 @@ struct CapsuleRing: Shape {
         FilterChip("All", isActive: true) {}
         FilterChip("Needs attention", count: 5, countSeverity: .error, isActive: false) {}
         FilterChip("Updates", count: 2, countSeverity: .update, isActive: false) {}
-        FilterChip("Not managed", isActive: false) {}
+        FilterChip("Untracked", isActive: false) {}
     }
     .padding(Spacing.l)
     .background(Color.surfaceWindow)

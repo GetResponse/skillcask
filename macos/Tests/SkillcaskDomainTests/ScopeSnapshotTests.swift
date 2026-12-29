@@ -42,7 +42,9 @@ enum Sample {
         #expect(
             byId["notes"]?.health == .findings(1) && byId["notes"]?.kind == .project
                 && byId["notes"]?.findings.first?.line == 5)
-        #expect(byId["z"]?.kind == .notManaged(adopt: "github:x/y/z") && byId["z"]?.health == .notManaged)
+        #expect(
+            byId["z"]?.kind == .notManaged(adopt: "github:x/y/z")
+                && byId["z"]?.health == .notManaged(adoptable: true))
         #expect(
             byId["d"]?.kind == .dependency("acme/dep", via: ["netresearch/agent-jira-skill"])
                 && byId["d"]?.health == .installed)
@@ -65,8 +67,8 @@ enum Sample {
 
     @Test func attentionCountsWorstPerRowPlusUpdates() throws {
         let attention = try Sample.snapshot().attention
-        #expect(attention == Attention(errors: 2, warnings: 2, updates: 2))
-        #expect(attention.needing == 4 && attention.worst == .error)
+        #expect(attention == Attention(errors: 2, warnings: 1, updates: 2))
+        #expect(attention.needing == 3 && attention.worst == .error)
         #expect(Attention(errors: 0, warnings: 0, updates: 1).worst == .update)
         #expect(Attention().worst == nil)
     }
@@ -102,7 +104,7 @@ enum Sample {
         #expect(!snapshot.updatesChecked && snapshot.availableUpdates.isEmpty)
         #expect(snapshot.entry(id: "jira-communication")?.health == .installed)
         #expect(snapshot.entry(id: "notes")?.health == .projectSkill && snapshot.entry(id: "notes")?.path == nil)
-        #expect(snapshot.attention == Attention(errors: 2, warnings: 1, updates: 0))
+        #expect(snapshot.attention == Attention(errors: 2, warnings: 0, updates: 0))
     }
 }
 
@@ -115,7 +117,7 @@ enum Sample {
 
     @Test func chips() {
         #expect(Filter.all.apply(entries).count == 7)
-        #expect(Set(Filter.needsAttention.apply(entries).map(\.id)) == ["jira-syntax", "notes", "z", "acme/gone"])
+        #expect(Set(Filter.needsAttention.apply(entries).map(\.id)) == ["jira-syntax", "notes", "acme/gone"])
         #expect(Filter.updates.apply(entries).map(\.id) == ["jira-syntax", "jira-communication"])
         #expect(Filter.notManaged.apply(entries).map(\.id) == ["z"])
         #expect(Set(Filter.projectSkills.apply(entries).map(\.id)) == ["notes", "mine"])
@@ -123,7 +125,7 @@ enum Sample {
 
     @Test func sortedWorstFirstThenByName() {
         let ids = Filter.all.apply(entries).map(\.id)
-        #expect(ids == ["acme/gone", "jira-syntax", "notes", "z", "jira-communication", "d", "mine"])
+        #expect(ids == ["acme/gone", "jira-syntax", "notes", "jira-communication", "d", "mine", "z"])
     }
 
     @Test func queryMatchesNamePackageAndDescription() {

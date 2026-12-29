@@ -14,6 +14,11 @@ public struct SkillEntry: Identifiable, Hashable, Sendable {
         case project
         case handWritten
         case notManaged(adopt: String?)
+
+        /// A not managed skill whose source is recorded (`status.adopt`), so it can be adopted without typing one.
+        public var isAdoptable: Bool {
+            if case .notManaged(_?) = self { true } else { false }
+        }
     }
 
     public let id: String
@@ -73,6 +78,10 @@ public struct SkillEntry: Identifiable, Hashable, Sendable {
 
     public var isNotManaged: Bool {
         if case .notManaged = kind { true } else { false }
+    }
+
+    public var isAdoptable: Bool {
+        kind.isAdoptable
     }
 
     public var hasUpdate: Bool {

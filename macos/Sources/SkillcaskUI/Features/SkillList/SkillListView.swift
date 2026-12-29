@@ -1,8 +1,9 @@
+import SkillcaskCore
 import SkillcaskDomain
 import SwiftUI
 
 /// The skills column (Main, List-States and Running boards). The header holds the search field (⌘F through the
-/// Edit › Find command), the sort menu and the filter chips (with Not managed active in My Skills, Flow-F4's "Adopt
+/// Edit › Find command), the sort menu and the filter chips (with Untracked active in My Skills, Flow-F4's "Adopt
 /// All with Known Sources…" under them), then, inside the same header, the progress of a short
 /// run or refresh and the compact offline strip; a hairline closes it. Under it sits the failure banner of the last
 /// run, then the body `ListState` picks: the rows (`SkillListRow` in a `List(selection:)` bound to the store's
@@ -106,7 +107,7 @@ struct SkillListView: View {
         .padding(.bottom, Spacing.s)
     }
 
-    /// Flow-F4's "Adopt All with Known Sources…" under the chips while Not managed is the filter: opens the batch
+    /// Flow-F4's "Adopt All with Known Sources…" under the chips while Untracked is the filter: opens the batch
     /// sheet, as the Skill menu item does; disabled while a run is in flight or a sheet is up.
     private func adoptAllButton(_ skills: [String]) -> some View {
         Button(AdoptCopy.adoptAllMenu) { app.request(.adopt(skills: skills)) }
@@ -196,20 +197,41 @@ struct SkillListView: View {
             actions: actions, link: link)
     }
 
+    /// What the list scrolls to; with the scope, since two scopes can have the same skill selected.
+    private struct ScrollTarget: Hashable {
+        let scope: Scope
+        let selection: SkillEntry.ID?
+    }
+
     private func list(_ rows: [SkillEntry], state: ListState) -> some View {
         @Bindable var store = store
         let isOffline = state.isOffline
         let showsActions = !state.isRunning
-        return List(selection: $store.selection) {
-            ForEach(rows) { entry in
-                SkillListRow(
-                    entry: entry, scope: store.scope, isSelected: entry.id == store.selection, isOffline: isOffline,
-                    requiredBy: store.requirerSkills(for: entry), agents: store.agentReach(for: entry),
-                    hovering: entry.id == hoveredRow,
-                    showsActions: showsActions
-                )
-                .listRowInsets(EdgeInsets())
-                .listRowSeparator(.hidden)
+        return ScrollViewReader { proxy in
+            List(selection: $store.selection) {
+                ForEach(rows) { entry in
+                    SkillListRow(
+                        entry: entry, scope: store.scope, isSelected: entry.id == store.selection,
+                        isOffline: isOffline,
+                        requiredBy: store.requirerSkills(for: entry), agents: store.agentReach(for: entry),
+                        hovering: entry.id == hoveredRow,
+                        showsActions: showsActions
+                    )
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                }
+            }
+            // The height of every row: `scrollTo` aims by it at rows not drawn yet, and stopped short without it.
+            .environment(\.defaultMinListRowHeight, SkillRow.height)
+            // A row selected from elsewhere (the Overview's Review, "Show caveman") can be off screen; without an
+            // anchor a row in view stays where it is. A task that yields first, not `onChange`: Review's chip
+            // also makes the header taller, and the scroll has to come after that layout.
+            .task(id: ScrollTarget(scope: store.scope, selection: store.selection)) {
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                if let selection = store.selection {
+                    proxy.scrollTo(selection)
+                }
             }
         }
         .listStyle(.inset)

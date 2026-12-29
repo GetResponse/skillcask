@@ -13,7 +13,7 @@ public enum Labels {
         case .projectSkill: return "Project skill"
         case .localSkill: return "Local skill"
         case .updateAvailable(let from, let to): return "\(update) \(versionTransition(from: from, to: to))"
-        case .notManaged: return "Not managed"
+        case .notManaged(let adoptable): return adoptable ? adoptableSkill : untracked
         case .notLinked: return "Not linked to agents"
         case .findings(let count): return findings(count)
         case .cooldown(let note): return cooldown(note: note, timeZone: timeZone)
@@ -24,6 +24,11 @@ public enum Labels {
         case .unknown(let text): return cliState(text)
         }
     }
+
+    /// A global skill Skillcask does not track, no source recorded; also the filter chip, which covers both.
+    public static let untracked = "Untracked"
+    /// A global skill Skillcask does not track whose source is recorded. "Local skill" is only a project's own.
+    public static let adoptableSkill = "Adoptable"
 
     /// The first word of an update label; the detail shows the full form, a row only `→ 1.4.0`.
     public static let update = "Update"
@@ -98,7 +103,7 @@ public enum Labels {
         case .dependency: "Dependency"
         case .project: "Project skill"
         case .handWritten: "Local skill"
-        case .notManaged: "Not managed"
+        case .notManaged: kind.isAdoptable ? adoptableSkill : untracked
         }
     }
 

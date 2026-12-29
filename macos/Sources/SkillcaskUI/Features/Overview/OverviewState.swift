@@ -54,3 +54,17 @@ enum OverviewState: Hashable {
         }
     }
 }
+
+/// The banner over My Skills without a project: shown only when a skill has a recorded source, so that there is
+/// something to adopt. Info, not a warning: an untracked skill is healthy (D38).
+struct AdoptBanner: Hashable {
+    let kind = MessageStrip.Kind.info
+    let text: String
+
+    /// Nil when no entry is adoptable.
+    init?(_ entries: [SkillEntry]) {
+        let count = entries.filter(\.isAdoptable).count
+        guard count > 0 else { return nil }
+        text = StripCopy.adoptable(count: count)
+    }
+}
