@@ -56,7 +56,7 @@ pub fn token_hint() -> String {
     let host = u.host_str().unwrap_or_default();
     format!(
         "a token for {host} (`skillcask auth set {} --username oauth2`, or github-oauth in auth.json)",
-        u.origin().ascii_serialization()
+        crate::http::host_arg(&u.origin().ascii_serialization())
     )
 }
 
@@ -91,9 +91,10 @@ pub fn is_sha(r: &str) -> bool {
 
 fn get(http: &Http, name: &str, path: &str) -> Result<Value> {
     let url = format!("{}{path}", repository(name).url);
-    http.get_json(&url)?.ok_or_else(|| {
+    http.json_or_missing(&url)?.map_err(|m| {
         // GitHub answers 404, not 401, for a private repository read without a token.
-        let hint = if http.has_credential(&url) { String::new() } else { format!("; private repositories need {}", token_hint()) };
+        let hint =
+            if m.elsewhere || http.has_credential(&url) { String::new() } else { format!("; private repositories need {}", token_hint()) };
         Error::new(MANIFEST, format!("GitHub: {name}: {path:?} not found (no such repository, ref or tag?{hint})"))
     })
 }

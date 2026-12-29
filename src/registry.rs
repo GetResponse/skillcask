@@ -271,8 +271,8 @@ impl Registry {
             return Ok(r.clone());
         }
         let url = packages_url(repo)?;
-        let json = self.http.get_json(url.as_str())?.ok_or_else(|| {
-            let hint = self.http.not_found_hint(&url);
+        let json = self.http.json_or_missing(url.as_str())?.map_err(|m| {
+            let hint = if m.elsewhere { String::new() } else { self.http.not_found_hint(&url) };
             Error::new(MANIFEST, format!("repository {}: {} not found{hint}", repo.name, crate::http::redact(&url)))
         })?;
         let r = Rc::new((url, json));

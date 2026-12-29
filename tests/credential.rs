@@ -55,13 +55,14 @@ fn a_token_from_auth_set_wins_over_the_users_own_git_login() {
     p.ok(&["install"]);
 }
 
-/// A helper that keeps what `auth set` stores in the test HOME, one file per username, and answers
+/// A helper that keeps what `auth set` stores in the test HOME, one file per username with the token and its host, and answers
 /// a lookup without a username with the user's own git login. Shell builtins only, for Git for Windows.
 fn keychain(p: &Project) {
-    let script = "!f() { u=; p=; while IFS='=' read -r k v; do case \"$k\" in username) u=$v;; password) p=$v;; esac; done; \
-                  case \"$1\" in store) printf '%s\\n' \"$p\" > \"$HOME/token-$u\";; erase) rm -f \"$HOME/token-$u\";; \
+    let script = "!f() { u=; p=; h=; while IFS='=' read -r k v; do case \"$k\" in username) u=$v;; password) p=$v;; host) h=$v;; esac; done; \
+                  f=\"$HOME/token-$u\"; t=; th=; if [ -f \"$f\" ]; then { read -r t; read -r th; } < \"$f\"; fi; \
+                  case \"$1\" in store) printf '%s\\n%s\\n' \"$p\" \"$h\" > \"$f\";; erase) if [ \"$th\" = \"$h\" ]; then rm -f \"$f\"; fi;; \
                   get) if [ -z \"$u\" ]; then printf 'username=ghp_l0gin\\npassword=g1tpass\\n'; \
-                  elif [ -f \"$HOME/token-$u\" ]; then read -r p < \"$HOME/token-$u\"; printf 'username=%s\\npassword=%s\\n' \"$u\" \"$p\"; fi;; esac; }; f";
+                  elif [ -n \"$t\" ] && [ \"$th\" = \"$h\" ]; then printf 'username=%s\\npassword=%s\\n' \"$u\" \"$t\"; fi;; esac; }; f";
     std::fs::write(p.home().join(".gitconfig"), format!("[credential]\n\thelper = {script:?}\n")).unwrap();
 }
 
@@ -105,12 +106,17 @@ const OWN_LOGIN: &str =
 fn the_commands_named_for_a_refused_stored_token_work_as_printed() {
     let s = Server::start();
     s.respond("/packages.json", 401, &[], "");
-    let host = host_of(&s);
-    let cases =
-        [("PRIVATE-TOKEN", "", "token", "private-token", "n3w"), ("oauth2", " --username oauth2", "login", "authorization", "Bearer n3w")];
-    for (user, flag, what, header, value) in cases {
+    let port = s.base.rsplit(':').next().unwrap();
+    // A DNS name with a port is also a URL with a scheme; an address is not.
+    let cases = [
+        ("localhost", "PRIVATE-TOKEN", "", "token", "private-token", "n3w"),
+        ("127.0.0.1", "oauth2", " --username oauth2", "login", "authorization", "Bearer n3w"),
+    ];
+    for (name, user, flag, what, header, value) in cases {
         let p = Project::new(&s);
         p.manifest(&s, "");
+        let host = format!("{name}:{port}");
+        p.write("skills.toml", &p.read("skills.toml").replace(&host_of(&s), &host));
         keychain(&p);
         assert!(p.run_input(&["auth", "set", &host, "--username", user], "0ld").status.success());
         let out = p.expect(&["add", "acme/x"], 2);
@@ -138,7 +144,7 @@ fn an_oauth2_login_can_be_git_s_own_and_is_left_alone_by_the_first_command() {
     let p = Project::new(&s);
     p.manifest(&s, "");
     keychain(&p);
-    std::fs::write(p.home().join("token-oauth2"), "0ld\n").unwrap();
+    std::fs::write(p.home().join("token-oauth2"), format!("0ld\n{host}\n")).unwrap();
     let out = p.expect(&["add", "acme/x"], 2);
     assert!(out.contains("(username oauth2: a stored token or git's own OAuth login)\n"), "{out}");
     assert!(out.contains(&format!("hint: `skillcask auth set {host}` stores a GitLab token that is sent instead; ")), "{out}");
@@ -147,7 +153,7 @@ fn an_oauth2_login_can_be_git_s_own_and_is_left_alone_by_the_first_command() {
     run_printed(&p, &out, &format!("auth set {host}"), "n3w");
     p.expect(&["add", "acme/x"], 2);
     assert_eq!(last_header(&s, "private-token").as_deref(), Some("n3w"));
-    assert_eq!(std::fs::read_to_string(p.home().join("token-oauth2")).unwrap(), "0ld\n");
+    assert_eq!(std::fs::read_to_string(p.home().join("token-oauth2")).unwrap(), format!("0ld\n{host}\n"));
 }
 
 #[test]
@@ -404,4 +410,117 @@ fn adopting_all_keeps_a_modified_refusals_hint_from_an_earlier_error() {
     let out = p.global(&["add", "--adopt", "--all"], 1);
     let (a, b) = (out.find("acme/a").unwrap(), out.find("modified").unwrap_or_else(|| panic!("{out}")));
     assert!(a < b && hints(&out) == 0 && out.contains("--force"), "{out}");
+}
+
+#[test]
+fn auth_takes_a_dns_name_with_a_port() {
+    let s = Server::start();
+    let p = Project::new(&s);
+    keychain(&p);
+    let file = p.home().join("token-PRIVATE-TOKEN");
+    let hosts = ["git.example.com:8443", "localhost:8443", "127.0.0.1:8443", "[::1]:8443"];
+    for host in hosts {
+        let o = p.run_input(&["auth", "set", host], "n3w");
+        let out = String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).into_owned();
+        assert!(o.status.success() && out.contains(&format!("token for {host} with")), "{host}: {out}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("n3w\n{host}\n"));
+        p.ok(&["auth", "remove", host]);
+        assert!(!file.exists(), "{host}");
+    }
+    for arg in [
+        "git.example.com:",
+        "ftp://us3r:s3cret@x",
+        "us3r:s3cret@x",
+        "us3r:s3cret@x://y",
+        "https://us3r:s3cret@x",
+        "https://x/?private_token=s3cret",
+    ] {
+        for action in ["set", "remove"] {
+            let o = p.run_input(&["auth", action, arg], "n3w");
+            let out = String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).into_owned();
+            assert_eq!(o.status.code(), Some(1), "{out}");
+            assert!(out.contains("invalid host") && !out.contains("s3cret") && !out.contains("us3r"), "{action} {arg}: {out}");
+            assert!(!file.exists());
+        }
+    }
+}
+
+/// GitHub Enterprise, one host for the API and git, where git takes HTTP Basic only.
+#[test]
+fn a_bearer_token_refused_by_git_on_the_api_host_is_pointed_to_http_basic() {
+    let s = Server::start();
+    s.require_auth(Some("Basic b2F1dGgyOm4zdw==")); // oauth2:n3w
+    let host = host_of(&s);
+    let bearer = |kind: &str| format!(r#""{kind}":{{"{host}":"n3w"}}"#);
+    let basic = format!(r#""http-basic":{{"{host}":{{"username":"oauth2","password":"n3w"}}}}"#);
+    let git = format!("git:{}/acme/x.git", s.base);
+    let project = |var: Option<(&str, String)>| {
+        let mut p = Project::new(&s);
+        p.env.push(("SKILLCASK_GITHUB_API".into(), format!("{}/api/v3", s.base)));
+        p.env.extend(var.map(|(k, v)| (k.to_string(), v)));
+        p.manifest(&s, "");
+        p
+    };
+    let refused = |p: &Project, from: &str, source: &str| {
+        let out = p.expect(&["add", &git], 2);
+        assert_eq!(last_header(&s, "authorization").as_deref(), Some("Bearer n3w"));
+        assert!(out.contains(&format!("{from}\n  hint: `http-basic` for {host} in ")), "{out}");
+        assert!(out.contains(&format!("{source}, with a token as its password, is sent first")) && !out.contains("replace it"), "{out}");
+        hides_secrets(&out);
+    };
+    // The token was good all along: following the hint is accepted, with the refused entry still there.
+    let accepted = |p: &Project| {
+        let out = p.expect(&["add", &git], 1);
+        assert!(!out.contains("HTTP 401"), "{out}");
+        assert_eq!(last_header(&s, "authorization").as_deref(), Some("Basic b2F1dGgyOm4zdw=="));
+    };
+    for var in ["GITHUB_TOKEN", "GH_TOKEN"] {
+        let p = project(Some((var, "n3w".into())));
+        refused(&p, &format!("came from {var}"), "in auth.json");
+        p.write("auth.json", &format!("{{{basic}}}"));
+        accepted(&p);
+    }
+    for kind in ["bearer", "gitlab-oauth", "github-oauth"] {
+        let p = project(None);
+        p.write("auth.json", &format!("{{{}}}", bearer(kind)));
+        refused(&p, "auth.json", "auth.json");
+        p.write("auth.json", &format!("{{{},{basic}}}", bearer(kind)));
+        accepted(&p);
+        let mut p = project(Some(("COMPOSER_AUTH", format!("{{{}}}", bearer(kind)))));
+        // COMPOSER_AUTH comes before auth.json, so `http-basic` there would not be sent.
+        p.write("auth.json", &format!("{{{basic}}}"));
+        refused(&p, "came from COMPOSER_AUTH", "in COMPOSER_AUTH");
+        p.env.last_mut().unwrap().1 = format!("{{{},{basic}}}", bearer(kind));
+        accepted(&p);
+    }
+}
+
+#[test]
+fn a_404_from_the_host_of_a_redirect_names_no_token() {
+    let (a, b) = (Server::start(), Server::start());
+    let mut p = Project::new(&a);
+    trust_both(&mut p, &a, &b);
+    p.manifest(&a, "");
+    for own_login in [false, true] {
+        if own_login {
+            keychain(&p);
+        }
+        a.redirect("/packages.json", &b.url("/gone"));
+        let out = p.expect(&["add", "acme/x"], 1);
+        assert!(out.contains("packages.json not found\n"), "{out}");
+        b.redirect("/back", &a.url("/gone"));
+        for location in ["/gone".to_string(), b.url("/back")] {
+            a.redirect("/packages.json", &location);
+            let out = p.expect(&["add", "acme/x"], 1);
+            assert!(out.contains(&format!("`skillcask auth set {}`", host_of(&a))), "{out}");
+        }
+    }
+
+    p.env.push(("SKILLCASK_GITHUB_API".into(), a.base.clone()));
+    p.env.push(("SKILLCASK_GIT_CREDENTIALS".into(), "0".into()));
+    for (location, named) in [("/gone".to_string(), true), (b.url("/gone"), false)] {
+        a.redirect("/repos/acme/x/tags", &location);
+        let out = p.expect(&["add", "github:acme/x"], 1);
+        assert!(out.contains("not found") && out.contains("GITHUB_TOKEN") == named, "{out}");
+    }
 }

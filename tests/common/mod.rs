@@ -54,7 +54,7 @@ impl Server {
         let issuer = Issuer::new(ca_params, ca_key);
         let leaf_key = KeyPair::generate().unwrap();
         let mut leaf = CertificateParams::new(Vec::<String>::new()).unwrap();
-        leaf.subject_alt_names = vec![SanType::IpAddress("127.0.0.1".parse().unwrap())];
+        leaf.subject_alt_names = vec![SanType::IpAddress("127.0.0.1".parse().unwrap()), SanType::DnsName("localhost".try_into().unwrap())];
         let leaf_cert = leaf.signed_by(&leaf_key, &issuer).unwrap();
         let ca_file = tmp.path().join("ca.pem");
         std::fs::write(&ca_file, ca_cert.pem()).unwrap();

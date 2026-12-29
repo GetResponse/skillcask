@@ -164,6 +164,12 @@ pub fn auth_key(url: &Url) -> Option<String> {
     Some(url.port().map_or_else(|| host.to_string(), |p| format!("{host}:{p}")))
 }
 
+/// `host` (or a URL) as an argument of a printed command: zsh reads the brackets of an IPv6 address as a
+/// pattern. Double quotes, since cmd.exe passes single ones on.
+pub fn host_arg(host: &str) -> String {
+    if host.contains('[') { format!("\"{host}\"") } else { host.to_string() }
+}
+
 /// Candidates for the global `auth.json`, in Composer's home order: `COMPOSER_HOME`, else
 /// `%APPDATA%\Composer` on Windows, else the XDG config dir (when the system uses XDG) before
 /// `~/.composer`. `~/.config/composer` stays a fallback either way.
@@ -189,7 +195,7 @@ fn global_auth_paths(var: impl Fn(&str) -> Option<std::ffi::OsString>, home: Opt
 }
 
 /// `redact` for a string that is not a valid URL: everything up to the last `@` may be userinfo.
-fn redact_raw(s: &str) -> String {
+pub fn redact_raw(s: &str) -> String {
     let start = s.find("://").map_or(0, |i| i + 3);
     let mut out = match s.rfind('@').filter(|&at| at >= start) {
         Some(at) => format!("{}…@{}", &s[..start], &s[at + 1..]),
@@ -239,6 +245,8 @@ struct Refused<'a> {
     /// What `auth set` takes: `host`, or `host:port`.
     host: &'a str,
     origin: Option<&'a Origin>,
+    /// The credential went out as `Authorization: Bearer`.
+    bearer: bool,
     endpoint: Endpoint,
     /// `GITHUB_TOKEN` is sent to the host.
     github_token: bool,
@@ -250,9 +258,10 @@ impl Refused<'_> {
     fn error(&self, shown: &str, status: u16) -> Error {
         use crate::credential::{OAUTH2, PRIVATE_TOKEN};
         let host = self.host;
-        let (set, remove) = (format!("`skillcask auth set {host}`"), format!("`skillcask auth remove {host}`"));
+        let arg = host_arg(host);
+        let (set, remove) = (format!("`skillcask auth set {arg}`"), format!("`skillcask auth remove {arg}`"));
         let (set_oauth2, remove_oauth2) =
-            (format!("`skillcask auth set {host} --username {OAUTH2}`"), format!("`skillcask auth remove {host} --username {OAUTH2}`"));
+            (format!("`skillcask auth set {arg} --username {OAUTH2}`"), format!("`skillcask auth remove {arg} --username {OAUTH2}`"));
         let api = self.endpoint == Endpoint::GitHubApi;
         // auth.json, since an entry of the helper under any other name is found only without a username.
         let (a_token, basic) = match self.endpoint {
@@ -262,25 +271,27 @@ impl Refused<'_> {
             _ => ("a token", String::new()),
         };
         // An `auth set` for git would hide the API's token or go out as Bearer, so it is not named here.
-        let both = (self.endpoint == Endpoint::GitHubGit).then(|| {
-            format!("`http-basic` for {host} in auth.json, with a token as its password, is sent first, to git and to the GitHub API")
-        });
+        // Within one source `http-basic` comes before every other section.
+        let both = |source: &str| {
+            (self.endpoint == Endpoint::GitHubGit).then(|| {
+                format!("`http-basic` for {host} in {source}, with a token as its password, is sent first, to git and to the GitHub API")
+            })
+        };
         let (tail, hint) = match self.origin {
             None => {
                 let set = if api { &set_oauth2 } else { &set };
-                let set = if self.helper && both.is_none() { format!(" or run {set}") } else { String::new() };
+                let set = if self.helper && self.endpoint != Endpoint::GitHubGit { format!(" or run {set}") } else { String::new() };
                 let github = if self.github_token { " (GitHub: GITHUB_TOKEN, also for the anonymous rate limit)" } else { "" };
                 (format!("{set}{github}"), None)
             }
             Some(Origin::Named(from)) => {
                 let first = if self.helper { "; it is sent before a token stored with `skillcask auth set`" } else { "" };
-                // What is there already is a choice of the user's; only its value is at fault.
-                return self.message(
-                    shown,
-                    status,
-                    &format!("; the refused token came from {from}"),
-                    Some(format!("replace it in {from}{first}")),
-                );
+                // Any token there goes out as Bearer again, so a new value may be refused the same way; what
+                // goes out as HTTP Basic has only its value at fault. The variables hold nothing but a token.
+                let source = if matches!(&**from, "GITHUB_TOKEN" | "GH_TOKEN") { "auth.json" } else { from };
+                let basic = both(source).filter(|_| self.bearer);
+                let hint = basic.unwrap_or_else(|| format!("replace it in {from}{first}"));
+                return self.message(shown, status, &format!("; the refused token came from {from}"), Some(hint));
             }
             Some(Origin::Helper(user)) if *user == PRIVATE_TOKEN => (
                 format!("; the refused token came from git's credential helper (username {user})"),
@@ -321,7 +332,7 @@ impl Refused<'_> {
                 Some(format!("{} stores {a_token} that is sent instead{basic}", if api { &set_oauth2 } else { &set })),
             ),
         };
-        self.message(shown, status, &tail, both.or(hint))
+        self.message(shown, status, &tail, both("auth.json").or(hint))
     }
 
     /// The macOS app reads this lead up to `check auth.json`; only the tail names the source.
@@ -333,6 +344,12 @@ impl Refused<'_> {
             None => e,
         }
     }
+}
+
+/// A 404 or 410.
+pub struct Missing {
+    /// Another origin than the one asked answered, after a redirect: a token for the first is not sent there.
+    pub elsewhere: bool,
 }
 
 pub struct Http {
@@ -472,18 +489,19 @@ impl Http {
     /// `Ok(None)` on 404/410. Connection failures, 429 and 5xx are retried: every request is a GET
     /// or a read-only git `upload-pack` POST.
     pub fn get(&self, url: &str, max_bytes: u64) -> Result<Option<Vec<u8>>> {
-        self.send(url, None, max_bytes)
+        Ok(self.send(url, None, max_bytes)?.ok())
     }
 
     /// A POST of `body` (content type, bytes) that only reads, such as git's `upload-pack`, so
     /// it is retried like a GET. Redirects are followed only when they keep the method (307, 308).
     pub fn post(&self, url: &str, body: (&str, &[u8]), max_bytes: u64) -> Result<Option<Vec<u8>>> {
-        self.send(url, Some(body), max_bytes)
+        Ok(self.send(url, Some(body), max_bytes)?.ok())
     }
 
-    fn send(&self, url: &str, body: Option<(&str, &[u8])>, max_bytes: u64) -> Result<Option<Vec<u8>>> {
+    fn send(&self, url: &str, body: Option<(&str, &[u8])>, max_bytes: u64) -> Result<std::result::Result<Vec<u8>, Missing>> {
         let method = if body.is_some() { "POST" } else { "GET" };
         let mut cur = Url::parse(url).map_err(|e| Error::new(NETWORK, format!("invalid URL {:?}: {e}", redact_raw(url))))?;
+        let asked = cur.origin();
         for _ in 0..=MAX_REDIRECTS {
             if cur.scheme() != "https" {
                 bail!(NETWORK, "refusing non-HTTPS URL {}", redact(&cur));
@@ -559,7 +577,7 @@ impl Http {
             match status {
                 200..=299 => {
                     return match resp.body_mut().with_config().limit(max_bytes).read_to_vec() {
-                        Ok(b) => Ok(Some(b)),
+                        Ok(b) => Ok(Ok(b)),
                         Err(ureq::Error::BodyExceedsLimit(_)) => {
                             Err(Error::new(IO, format!("{shown}: response exceeds the limit of {max_bytes} bytes")))
                         }
@@ -575,12 +593,13 @@ impl Http {
                         .ok_or_else(|| Error::new(NETWORK, format!("{shown}: redirect without Location")))?;
                     cur = cur.join(loc).map_err(|e| Error::new(NETWORK, format!("{shown}: bad redirect: {e}")))?;
                 }
-                404 | 410 => return Ok(None),
+                404 | 410 => return Ok(Err(Missing { elsewhere: cur.origin() != asked })),
                 401 | 403 | 429 if self.anonymous => bail!(NETWORK, "{shown}: HTTP {status}"),
                 401 | 403 => {
                     let refused = Refused {
                         host: &auth_key(&cur).unwrap_or_default(),
                         origin: origin.as_ref(),
+                        bearer: matches!(cred, Some(Cred::Bearer(_))),
                         endpoint: match (git, github_api) {
                             (true, true) => Endpoint::GitHubGit,
                             (true, false) => Endpoint::Git,
@@ -607,22 +626,26 @@ impl Http {
     pub fn not_found_hint(&self, url: &Url) -> String {
         let Some(host) = auth_key(url).filter(|_| url.username().is_empty()) else { return String::new() };
         match self.auth.lookup(url) {
-            None if self.auth.1 => format!(" (private repository? `skillcask auth set {host}`)"),
+            None if self.auth.1 => format!(" (private repository? `skillcask auth set {}`)", host_arg(&host)),
             None => format!(" (private repository? add a token for {host} to auth.json / COMPOSER_AUTH)"),
             // The URL may be mistyped and the login good, so what storing a token changes is said.
             Some((_, Origin::GitLogin)) => format!(
-                " (private GitLab repository? its API ignores the login git's credential helper has for {host}; `skillcask auth set {host}` stores a GitLab token, sent instead of that login to every repository on {host})"
+                " (private GitLab repository? its API ignores the login git's credential helper has for {host}; `skillcask auth set {}` stores a GitLab token, sent instead of that login to every repository on {host})",
+                host_arg(&host)
             ),
             Some(_) => String::new(),
         }
     }
 
     pub fn get_json(&self, url: &str) -> Result<Option<Value>> {
-        match self.get(url, JSON_LIMIT)? {
-            None => Ok(None),
-            Some(b) => {
-                serde_json::from_slice(&b).map(Some).map_err(|e| Error::new(NETWORK, format!("{}: invalid JSON: {e}", shown_url(url))))
-            }
+        Ok(self.json_or_missing(url)?.ok())
+    }
+
+    /// `get_json` for a caller whose message depends on which host had nothing.
+    pub fn json_or_missing(&self, url: &str) -> Result<std::result::Result<Value, Missing>> {
+        match self.send(url, None, JSON_LIMIT)? {
+            Err(missing) => Ok(Err(missing)),
+            Ok(b) => serde_json::from_slice(&b).map(Ok).map_err(|e| Error::new(NETWORK, format!("{}: invalid JSON: {e}", shown_url(url)))),
         }
     }
 }
@@ -795,6 +818,15 @@ mod tests {
                 "; the refused token came from /p/auth.json".into(),
                 "replace it in /p/auth.json; it is sent before a token stored with `skillcask auth set`".into(),
             ),
+            (
+                "[::1]:8443",
+                own.clone(),
+                Registry,
+                true,
+                OWN.into(),
+                format!("`skillcask auth set \"H\"` stores a GitLab token that is sent instead{BASIC}"),
+            ),
+            ("[::1]", None, GitHubApi, true, format!(" or run `skillcask auth set \"H\" --username oauth2`{GITHUB}"), "".into()),
             ("h:8443", oauth2.clone(), GitHubApi, true, OAUTH.into(), OAUTH_REPLACE.into()),
             (
                 "api.github.com",
@@ -823,12 +855,27 @@ mod tests {
             ),
         ];
         for (host, origin, endpoint, helper, tail, hint) in cases {
-            let named = |s: String| ["set", "remove", "for"].iter().fold(s, |s, w| s.replace(&format!("{w} H"), &format!("{w} {host}")));
-            let r = Refused { host, origin: origin.as_ref(), endpoint, github_token: endpoint == GitHubApi, helper };
+            let named =
+                |s: String| ["set ", "set \"", "remove ", "for "].iter().fold(s, |s, w| s.replace(&format!("{w}H"), &format!("{w}{host}")));
+            let r = Refused { host, origin: origin.as_ref(), bearer: false, endpoint, github_token: endpoint == GitHubApi, helper };
             let e = r.error("https://h/x", 401);
             let lead = format!("https://h/x: HTTP 401; check auth.json / COMPOSER_AUTH for {host}");
             assert_eq!((e.code, e.msg), (AUTH, format!("{lead}{}", named(tail))));
             assert_eq!(e.hint.unwrap_or_default(), named(hint));
+        }
+        // A Bearer token refused by git on the API's host: the source that takes `http-basic` before it.
+        for (from, source) in
+            [("GITHUB_TOKEN", "auth.json"), ("GH_TOKEN", "auth.json"), ("COMPOSER_AUTH", "COMPOSER_AUTH"), ("/p/a", "/p/a")]
+        {
+            let hint = |endpoint| {
+                let r = Refused { host: "h", origin: named(from).as_ref(), bearer: true, endpoint, github_token: true, helper: false }
+                    .error("https://h/x", 401);
+                r.hint.unwrap()
+            };
+            assert_eq!(hint(GitHubGit), BOTH.replace("for H in auth.json", &format!("for h in {source}")));
+            for endpoint in [GitHubApi, Git, Registry] {
+                assert_eq!(hint(endpoint), format!("replace it in {from}"));
+            }
         }
     }
 
