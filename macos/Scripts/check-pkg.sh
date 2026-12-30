@@ -280,6 +280,10 @@ app_min_os=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Co
     fail "the app in the payload has no LSMinimumSystemVersion"
 [ "$min_os" = "$app_min_os" ] ||
     fail "the Distribution allows macOS $min_os or newer, the app needs $app_min_os"
+schemes=$(plutil -extract CFBundleURLTypes json -o - "$app/Contents/Info.plist" |
+    grep -oE '"CFBundleURLSchemes":\[[^]]*\]' || true)
+[ "$schemes" = '"CFBundleURLSchemes":["skillcask"]' ] ||
+    fail "the app registers other URL schemes than skillcask alone: ${schemes:-none}"
 # --strict also refuses a file the signature does not cover.
 codesign --verify --strict "$app" || fail "the app in the payload does not pass codesign --verify --strict"
 codesign --verify --strict "$helper" || fail "the CLI in the app of the payload does not pass codesign --verify --strict"

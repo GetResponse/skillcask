@@ -48,6 +48,14 @@ The version is the one in `Cargo.toml`. `SKILLCASK_CLI=<path>` bundles a prebuil
 installed (`rustup target add aarch64-apple-darwin x86_64-apple-darwin`) unless `SKILLCASK_CLI` is
 set.
 
+The app registers the `skillcask` URL scheme. macOS may give a link to any copy that registers it, so
+a build for trying links out should have a scheme, a bundle identifier and a name of its own:
+
+```sh
+SKILLCASK_APP_NAME="Skillcask Dev" SKILLCASK_BUNDLE_ID=com.example.skillcask-dev \
+  SKILLCASK_URL_SCHEME=skillcask-dev macos/bundle.sh   # macos/.build/Skillcask Dev.app
+```
+
 ## Build the installer package
 
 ```sh

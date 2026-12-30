@@ -6,7 +6,13 @@
 #   SKILLCASK_CLI=/path/to/skillcask ./bundle.sh  # bundles a prebuilt CLI instead of building one
 #   SIGN_IDENTITY="Developer ID Application: …" ./bundle.sh
 #
-# Output (git-ignored):
+# A development build that takes no links from an installed Skillcask and keeps app preferences of its own; the
+# settings the CLI stores (config.toml, the GitHub token) are shared. All three default to the released values,
+# which pkg.sh, Scripts/ and release.yml expect:
+#   SKILLCASK_APP_NAME="Skillcask Dev" SKILLCASK_BUNDLE_ID=com.example.skillcask-dev \
+#     SKILLCASK_URL_SCHEME=skillcask-dev ./bundle.sh
+#
+# Output (git-ignored; `Skillcask` in the two names is SKILLCASK_APP_NAME):
 #   .build/Skillcask.app
 #     Contents/MacOS/Skillcask        the GUI
 #     Contents/Helpers/skillcask      the CLI; `Locator` looks for it here (only inside a .app)
@@ -34,11 +40,14 @@ esac
 cd "$(dirname "$0")"
 
 identity=${SIGN_IDENTITY:--}
-bundle_id=io.github.puniserv.skillcask
+name=${SKILLCASK_APP_NAME:-Skillcask}
+bundle_id=${SKILLCASK_BUNDLE_ID:-io.github.puniserv.skillcask}
+# The scheme of the links the app opens (`skillcask://add?package=<vendor>/<name>`); the app reads it from Info.plist.
+url_scheme=${SKILLCASK_URL_SCHEME:-skillcask}
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' ../Cargo.toml | head -n 1)
 [ -n "$version" ] || { echo "bundle.sh: no version in ../Cargo.toml" >&2; exit 1; }
-app=.build/Skillcask.app
-zip=.build/Skillcask-$version-macos-universal.zip
+app=.build/$name.app
+zip=.build/$name-$version-macos-universal.zip
 
 fail() {
     echo "bundle.sh: $*" >&2
@@ -50,8 +59,21 @@ universal() {
     lipo "$1" -verify_arch arm64 2>/dev/null && lipo "$1" -verify_arch x86_64 2>/dev/null
 }
 
-# 0. Preconditions, before any build: Xcode's toolchain (SwiftUI's macro plugins, `@State`, `@Entry`,
-# `#Preview`, ship only with Xcode, not with the Command Line Tools), then the prebuilt CLI is usable, or both
+# Whether all of $1 is the basic regular expression $2, its ranges in ASCII whatever the user's locale.
+matches() {
+    LC_ALL=C expr "x$1" : "x$2\$" >/dev/null
+}
+
+# 0. Preconditions, before any build: the names go into paths this script deletes and, unescaped, into Info.plist,
+# and macOS registers no scheme outside RFC 3986's grammar (lowercase, as the RFC writes schemes).
+matches "$name" '[A-Za-z0-9_][A-Za-z0-9 ._-]*' ||
+    fail "SKILLCASK_APP_NAME=$name is not a plain name (letters, digits, space, '.', '_' and '-', no '.' or '-' first)"
+matches "$bundle_id" '[A-Za-z0-9][A-Za-z0-9-]*\(\.[A-Za-z0-9][A-Za-z0-9-]*\)*' ||
+    fail "SKILLCASK_BUNDLE_ID=$bundle_id is not a bundle identifier (letters, digits and '-', separated by '.')"
+matches "$url_scheme" '[a-z][a-z0-9+.-]*' ||
+    fail "SKILLCASK_URL_SCHEME=$url_scheme is not a lowercase URL scheme (a letter, then letters, digits, '+', '.' and '-')"
+# Then Xcode's toolchain (SwiftUI's macro plugins, `@State`, `@Entry`, `#Preview`, ship only with Xcode, not
+# with the Command Line Tools), then the prebuilt CLI is usable, or both
 # Rust targets are installed for the `rustc` cargo will run. Asking rustup instead misses a Homebrew
 # `rust` earlier in PATH, which ships only the host target.
 case "$(xcrun --find swift 2>/dev/null)" in
@@ -167,9 +189,17 @@ cat > "$app/Contents/Info.plist" <<EOF
     <key>CFBundleIconFile</key><string>Skillcask</string>
     <key>CFBundleIdentifier</key><string>$bundle_id</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-    <key>CFBundleName</key><string>Skillcask</string>
+    <key>CFBundleName</key><string>$name</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$version</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeRole</key><string>Editor</string>
+            <key>CFBundleURLName</key><string>$bundle_id.link</string>
+            <key>CFBundleURLSchemes</key><array><string>$url_scheme</string></array>
+        </dict>
+    </array>
     <key>CFBundleVersion</key><string>$version</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
