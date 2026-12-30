@@ -89,7 +89,8 @@ import UniformTypeIdentifiers
         let infos = windows.map {
             WindowInfo(
                 isMainScene: isMainScene($0.identifier?.rawValue), isKey: $0 === key,
-                canBeMain: $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized))
+                canBeMain: WindowInfo.canBeMain(
+                    canBecomeMain: $0.canBecomeMain, isVisible: $0.isVisible, isMinimized: $0.isMiniaturized))
         }
         switch mainWindowChoice(infos) {
         case .keep:
@@ -114,6 +115,11 @@ import UniformTypeIdentifiers
         var isMainScene: Bool
         var isKey: Bool
         var canBeMain: Bool
+
+        /// A window in the Dock counts: AppKit says it cannot become main, which is true only until it is unminimized.
+        static func canBeMain(canBecomeMain: Bool, isVisible: Bool, isMinimized: Bool) -> Bool {
+            isMinimized || (isVisible && canBecomeMain)
+        }
     }
 
     /// Which window shows the main window's answers: `keep` when the key window is already a main window (the menu
