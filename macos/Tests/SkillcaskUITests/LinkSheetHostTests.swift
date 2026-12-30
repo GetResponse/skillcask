@@ -11,6 +11,7 @@ import Testing
 @Suite(.serialized) @MainActor struct LinkSheetHostTests {
     static let package = "acme/review-tools"
     static let info = #"{"package":"acme/review-tools","version":"1.2.0","skills":[{"name":"review-pr"}]}"#
+    static let second = "acme/pdf-tools"
     let client = FakeCLIClient()
     let runner = ActionRunner(queue: MutationQueue())
     let scope = Scope.project(URL(fileURLWithPath: "/tmp/link-sheet-tests"))
@@ -191,6 +192,34 @@ import Testing
         #expect(await client.commands.isEmpty)
     }
 
+    /// The first link's name typed after Show on a second one is still a name a web page chose.
+    @Test(.timeLimit(.minutes(1))) func theFirstLinksNameTypedAfterTheSecondNeverAddsByReturn() async throws {
+        await client.json(.info(.package(Self.second)), in: scope, #"{"package":"acme/pdf-tools","skills":[]}"#)
+        let search = await search(Self.link)
+        let window = window(search)
+        defer { window.close() }
+        search.show(linkedPackage: Self.second)
+        await loaded(search)
+        settle(window)
+        search.query = "acme"
+        settle(window)
+        await loaded(search)
+        try await type("/review-tools", in: window)
+        await loaded(search)
+        let info = Invocation.Command.info(.package(Self.package))
+        #expect(search.query == Self.package && search.awaitsPreview)
+        #expect(await !client.commands.contains(info), "nothing looked it up before the click")
+        try await pressReturn(in: window)
+        await loaded(search)
+        #expect(await !client.commands.contains(info), "nor on Return")
+        try await pressShow(in: window)
+        await loaded(search)
+        settle(window)
+        #expect(await client.commands.contains(info))
+        try await pressReturn(in: window)
+        #expect(await adds() == 0, "Return added a package a web page chose")
+    }
+
     /// The keyboard rests outside the field, and Tab, Shift-Tab and a click leave with the Tab order a typed sheet has.
     @Test(.timeLimit(.minutes(1)), arguments: [Leaving.tab, .backTab, .click])
     func theKeyboardGetsFromItsRestIntoTheField(leaving: Leaving) async throws {
@@ -257,6 +286,26 @@ import Testing
         return app
     }
 
+    /// The second link never replaces the sheet by itself; Show does, and that click loads its preview.
+    @Test(.timeLimit(.minutes(1))) func aSecondLinkWaitsInTheSheetForShow() async throws {
+        await client.json(.info(.package(Self.second)), in: scope, #"{"package":"acme/pdf-tools","skills":[]}"#)
+        let app = openedApp()
+        let search = await search(Self.link)
+        let window = window(search, app: app)
+        defer { window.close() }
+        app.receive(.package(Self.second), runner: runner)
+        settle(window)
+        #expect(search.query == Self.package && search.linkedPackage == Self.package)
+        #expect(await client.commands.isEmpty)
+
+        try await pressShow(in: window)
+        await loaded(search)
+        settle(window)
+        #expect(search.query == Self.second && search.linkedPackage == Self.second)
+        #expect(await client.commands == [.info(.package(Self.second))])
+        #expect(app.links.held == nil && app.links.shown == Self.second, "the sheet did not move on from it")
+    }
+
     /// Show Link Preview in the menu is for the open sheet's package, until its preview was asked for.
     @Test(.timeLimit(.minutes(1))) func theMenuLoadsThePreviewOfTheOpenSheet() async throws {
         let app = openedApp()
@@ -296,6 +345,22 @@ import Testing
         search.query = Self.package
         settle(window)
         #expect(app.links.held == nil && app.links.shown == Self.package, "typed again, it asks for nothing more")
+    }
+
+    /// The sheet is closing, still on screen: Show leaves the link for the strip over the list.
+    @Test(.timeLimit(.minutes(1))) func showInAClosingSheetKeepsTheLink() async throws {
+        let app = openedApp()
+        let search = await search(Self.link)
+        let window = window(search, app: app)
+        defer { window.close() }
+        app.receive(.package(Self.second), runner: runner)
+        settle(window)
+        // No turn of the run loop between the two: the strip is still the one drawn.
+        app.dismiss(try #require(app.presentation))
+        let event = try Self.key("n", code: 45, [.command, .shift], in: window)
+        _ = window.performKeyEquivalent(with: event)
+        settle(window)
+        #expect(app.links.held == .waiting(package: Self.second) && search.query == Self.package)
     }
 
     // MARK: - The list column

@@ -530,7 +530,9 @@ them by number; the numbers have gaps.
   says what the last add added, worded and styled as its toast (a batch's words: `Added 3 results`),
   and from the second add on the count (`· 3 skills added`) once every add that named no skill is
   settled (G19), which is never truncated; VoiceOver reads them as one element and hears them
-  after each add. Cancel reads Done, except while a run is in flight, when it reads Cancel and stops
+  after each add. A package a link put in the field, also after an add in the same visit, has the
+  scope it would go to there instead, by name and path, until it is added. Cancel reads
+  Done, except while a run is in flight, when it reads Cancel and stops
   that run only. No toast shows over the open sheet. When it closes (Done, Esc, or its scope going
   away): one add leaves its own toast, several leave one summary (`Added 3 skills to api`, each
   skill counted once; `Added skills to api` while the count is not known), and the skills list

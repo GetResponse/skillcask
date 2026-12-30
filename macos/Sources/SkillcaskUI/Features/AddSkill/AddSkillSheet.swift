@@ -33,7 +33,7 @@ struct AddSkillSheet: View {
     let store: ScopeStore
 
     @Environment(ActionRunner.self) private var runner
-    /// Knows which link the sheet shows; nil in previews and tests that host the sheet alone.
+    /// Holds the link that arrived while the sheet is open; nil in previews and tests that host the sheet alone.
     @Environment(AppStore.self) private var app: AppStore?
     @State private var search: SearchStore
     /// The sheet's run and what it added so far; it shares `search`.
@@ -90,6 +90,12 @@ struct AddSkillSheet: View {
         VStack(spacing: 0) {
             header
             hairline
+            if let offer = app?.linkOffer(runner: runner), offer.place == .sheet {
+                LinkStrip(offer: offer, onShow: showLink, onDismiss: { app?.links.dismiss() })
+                    .padding(.vertical, Spacing.cardGap)
+                    .padding(.horizontal, Spacing.xl)
+                hairline
+            }
             // The columns stay in the hierarchy under the progress, hidden and inert: when the run ends the list is
             // the one that was there, at the same scroll position.
             ZStack {
@@ -358,6 +364,13 @@ struct AddSkillSheet: View {
     }
 
     // MARK: - Actions
+
+    /// Show on a link that arrived while the sheet is open: its package replaces the field, and its preview loads.
+    /// Not once the sheet is closing, still drawn: the link goes on waiting in the list.
+    private func showLink() {
+        guard let app, case .addSkill = app.presentation?.sheet, let package = app.links.take() else { return }
+        search.show(linkedPackage: package)
+    }
 
     /// Runs `add` through the runner (`AddSkillVisit.add(runner:)`); on exit 0 the sheet stays open.
     private func add() {

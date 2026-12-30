@@ -4,14 +4,16 @@ import SwiftUI
 
 extension PreviewRegistry {
     /// Links that ask for a package (no board). The Add Skill sheet opened from one: `sheet-waiting` before Load
-    /// Preview, `sheet-preview` after it, `sheet-long` with a name that wraps. The strip over the skills list at its
-    /// narrowest (300 pt):
+    /// Preview, `sheet-preview` after it, `sheet-asked` with a second link, `sheet-invalid` with one that is not
+    /// valid, `sheet-long` with a name that wraps. The strip over the skills list at its narrowest (300 pt):
     /// `list-ready`, `list-opening`, `list-busy`, `list-invalid`, `list-long`; `not-set-up` is the window beside the
     /// Set Up block. `note` is Review Update with a link that waits for it to close.
     static let links: [Entry] = [
         sheet("sheet-waiting"),
         sheet("sheet-preview", info: LinkSamples.info),
-        sheet("sheet-long", package: LinkSamples.long),
+        sheet("sheet-asked", info: LinkSamples.info, second: .package(LinkSamples.second)),
+        sheet("sheet-invalid", second: .invalid),
+        sheet("sheet-long", package: LinkSamples.long, second: .package(LinkSamples.long + "-2")),
         list("list-ready", .package(LinkSamples.package)),
         list("list-opening", .package(LinkSamples.package), isStarting: true),
         list("list-busy", .package(LinkSamples.package), isRunning: true),
@@ -26,10 +28,10 @@ extension PreviewRegistry {
     ]
 
     private static func sheet(
-        _ state: String, package: String = LinkSamples.package, info: InfoDocument? = nil
+        _ state: String, package: String = LinkSamples.package, info: InfoDocument? = nil, second: AddLink? = nil
     ) -> Entry {
         Entry(id: "links", state: state, size: Size.addSkillSheet) {
-            AnyView(LinkSheetSample(package: package, info: info))
+            AnyView(LinkSheetSample(package: package, info: info, second: second))
         }
     }
 
@@ -44,6 +46,7 @@ extension PreviewRegistry {
 
 private enum LinkSamples {
     static let package = "acme/review-tools"
+    static let second = "acme/pdf-tools"
     static let long =
         "acme-platform-engineering/review-tools-for-pull-requests-and-release-notes-in-large-repositories"
     static let info = DesignFixtures.decode(
@@ -56,14 +59,17 @@ private enum LinkSamples {
             """)
 }
 
-/// The sheet of a link over the api scope, optionally with its preview loaded.
+/// The sheet of a link over the api scope, optionally with its preview loaded and a second link waiting.
 private struct LinkSheetSample: View {
     @State private var stores: Boot.Stores
     @State private var search: SearchStore
 
-    @MainActor init(package: String, info: InfoDocument?) {
+    @MainActor init(package: String, info: InfoDocument?, second: AddLink?) {
         let stores = Boot.fixtures()
         stores.app.receive(.package(package), runner: stores.runner)
+        if let second {
+            stores.app.receive(second, runner: stores.runner)
+        }
         let store =
             stores.app.store(for: Boot.apiScope)
             ?? ScopeStore(
