@@ -447,6 +447,37 @@ fn search_does_not_show_a_denied_package_its_description_matches() {
     assert_eq!(found(&p, "code"), ["acme/two"]);
 }
 
+/// The first 100 characters, all that a person's row holds, do not name Terraform. The line break takes two bytes.
+const LATE: &str = "Short intro.\u{85}Still İ intro, with enough words to fill the whole of the row that a person sees in the list. Reviews Terraform plans. More.";
+
+#[test]
+fn search_shows_a_person_the_text_that_matched() {
+    let s = Server::start();
+    let p = inline_project(&s, &[("acme/a", "Terraform first. More."), ("acme/b", LATE)]);
+    let out = p.ok(&["search", "terraform"]);
+    assert!(out.contains("acme/a  Terraform first.\n") && out.contains("acme/b  …Reviews Terraform plans.\n"), "{out}");
+}
+
+#[test]
+fn search_shows_the_first_sentence_when_the_name_has_every_word() {
+    let s = Server::start();
+    let p = inline_project(&s, &[("acme/terraform", "Short intro. Terraform later.")]);
+    let out = p.ok(&["search", "terraform"]);
+    assert!(out.contains("acme/terraform  Short intro.\n"), "{out}");
+}
+
+#[test]
+fn search_gives_json_and_an_agent_the_whole_description() {
+    let s = Server::start();
+    let mut p = inline_project(&s, &[("acme/b", LATE)]);
+    assert_eq!(
+        json_of(&p, &["search", "plans", "--json"]),
+        json!({ "results": [{ "name": "acme/b", "description": LATE.replace('\u{85}', "<U+0085>"), "source": "r", "installs": null, "skills": 1, "requires": {} }], "skills-sh": null })
+    );
+    p.env.push(("SKILLCASK_AGENT".into(), "1".into()));
+    assert!(p.ok(&["search", "plans"]).contains(&format!("acme/b\t{}\n", LATE.replace('\u{85}', " "))));
+}
+
 #[test]
 fn search_ranks_inline_and_fetched_matches_together() {
     let s = Server::start();

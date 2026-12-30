@@ -2,7 +2,9 @@
 //! filtering, version selection.
 
 use std::cell::RefCell;
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::rc::Rc;
 
 use jiff::{SignedDuration, Timestamp};
@@ -25,6 +27,8 @@ pub struct Hit {
     pub source: String,
     pub skills: Option<usize>,
     pub requires: std::collections::BTreeMap<String, String>,
+    /// The earliest place in `description` of a word of the query that the name lacks (D79).
+    pub matched: Option<Range<usize>>,
 }
 
 #[derive(Clone, Debug)]
@@ -161,9 +165,16 @@ fn description(m: &Map<String, Value>) -> &str {
     m.get("description").and_then(Value::as_str).unwrap_or("")
 }
 
-/// The runs of letters and digits in `text`, lowercase. Cut first: lowercasing `İ` adds a mark that is neither.
-fn runs(text: &str) -> Vec<String> {
-    text.split(|c: char| !c.is_alphanumeric()).filter(|r| !r.is_empty()).map(str::to_lowercase).collect()
+/// The runs of letters and digits in `text`: where each is, and it in lowercase. Cut first: lowercasing `İ`
+/// adds a mark that is neither, and moves what follows.
+fn runs(text: &str) -> Vec<(Range<usize>, String)> {
+    let mut end = 0;
+    std::iter::from_fn(|| {
+        let start = end + text[end..].find(char::is_alphanumeric)?;
+        end = text[start..].find(|c: char| !c.is_alphanumeric()).map_or(text.len(), |n| start + n);
+        Some((start..end, text[start..end].to_lowercase()))
+    })
+    .collect()
 }
 
 /// A word of a query, lowercase: as typed for names, cut into runs for descriptions.
@@ -175,12 +186,15 @@ struct Word {
 }
 
 impl Word {
-    /// Whether the runs of a description hold those of this word in a row: `pull-request` is in
+    /// Where the runs of a description first hold those of this word in a row: `pull-request` is in
     /// "Pull requests", `c++` not in "code".
-    fn describes(&self, prose: &[String]) -> bool {
-        let Some((last, rest)) = self.runs.split_last() else { return false };
+    fn find(&self, prose: &[(Range<usize>, String)]) -> Option<Range<usize>> {
+        let (last, rest) = self.runs.split_last()?;
         let ends = |run: &String| if self.open { run.starts_with(last) } else { run == last };
-        prose.windows(self.runs.len()).any(|w| w.split_last().is_some_and(|(l, r)| r == rest && ends(l)))
+        let row = prose
+            .windows(self.runs.len())
+            .find(|w| w.split_last().is_some_and(|((_, l), r)| ends(l) && r.iter().map(|(_, run)| run).eq(rest)))?;
+        Some(row.first()?.0.start..row.last()?.0.end)
     }
 }
 
@@ -190,7 +204,11 @@ fn words(query: &str) -> Vec<Word> {
     for typed in query.split_whitespace() {
         let text = typed.to_lowercase();
         if !words.iter().any(|w| w.text == text) {
-            words.push(Word { text, runs: runs(typed), open: typed.ends_with(char::is_alphanumeric) });
+            words.push(Word {
+                text,
+                runs: runs(typed).into_iter().map(|(_, run)| run).collect(),
+                open: typed.ends_with(char::is_alphanumeric),
+            });
         }
     }
     words
@@ -211,23 +229,26 @@ enum Rank {
 
 /// `None` unless every word is in the name or at the start of a word of the description (D79). A word is any
 /// part of a name, whose words are often run together, but not of prose: `test` is not in "latest".
-fn rank(words: &[Word], name: &str, description: Option<&str>) -> Option<Rank> {
+/// The range is the earliest place in the description of a word the name lacks, the longest if two start
+/// there.
+fn rank(words: &[Word], name: &str, description: Option<&str>) -> Option<(Rank, Option<Range<usize>>)> {
     let name = name.to_lowercase();
     let short = name.split_once('/').map_or(name.as_str(), |(_, short)| short);
     if let [w] = words
         && (w.text == short || w.text == name)
     {
-        return Some(Rank::Exact);
+        return Some((Rank::Exact, None));
     }
     if words.iter().all(|w| short.contains(&w.text)) {
-        return Some(Rank::ShortName);
+        return Some((Rank::ShortName, None));
     }
     let missing: Vec<&Word> = words.iter().filter(|w| !name.contains(&w.text)).collect();
     if missing.is_empty() {
-        return Some(Rank::FullName);
+        return Some((Rank::FullName, None));
     }
     let prose = runs(description?);
-    missing.iter().all(|w| w.describes(&prose)).then_some(Rank::Description { missing: missing.len() })
+    let places = missing.iter().map(|w| w.find(&prose)).collect::<Option<Vec<_>>>()?;
+    Some((Rank::Description { missing: missing.len() }, places.into_iter().min_by_key(|at| (at.start, Reverse(at.end)))))
 }
 
 fn glob(pattern: &str, s: &str) -> bool {
@@ -560,29 +581,29 @@ impl Registry {
                 newest => newest.flatten(),
             };
             // `add` normally takes it from the first repository that lists it: a description in a later one is not matched.
-            if let Some(rank) = rank(&words, n, newest.map(description).filter(|_| !earlier.contains(n))) {
-                matches.push((rank, n, newest));
+            if let Some((rank, matched)) = rank(&words, n, newest.map(description).filter(|_| !earlier.contains(n))) {
+                matches.push((rank, n, newest, matched));
             }
         }
         // Stable: alphabetical, as `names` is, within a rank.
         matches.sort_by_key(|(rank, ..)| *rank);
         // ponytail: one metadata request per match not inline, capped; a server-side search would lift the cap.
-        let fetched = matches.iter().filter(|(.., newest)| newest.is_none()).count();
+        let fetched = matches.iter().filter(|(_, _, newest, _)| newest.is_none()).count();
         if fetched > SEARCH_LIMIT {
             crate::ui::warn(format!(
                 "repository {}: {fetched} packages match; only the first {SEARCH_LIMIT} are checked; narrow the query",
                 repo.name
             ));
             let mut fetches = 0;
-            matches.retain(|(.., newest)| {
+            matches.retain(|(_, _, newest, _)| {
                 fetches += usize::from(newest.is_none());
                 newest.is_some() || fetches <= SEARCH_LIMIT
             });
         }
         let mut out = Vec::new();
-        for (_, n, newest) in matches {
+        for (_, n, newest, matched) in matches {
             if let Some(m) = newest {
-                out.push(hit(n, m));
+                out.push(Hit { matched, ..hit(n, m) });
             } else if let Some((list, _)) = self.metadata(repo, n)? {
                 out.extend(newest_skill(&list).map(|m| hit(n, m)));
             }
@@ -732,7 +753,7 @@ mod tests {
 
     #[test]
     fn ranks_by_where_every_word_is_found() {
-        let of = |query: &str, name: &str, description: &str| rank(&words(query), name, Some(description));
+        let of = |query: &str, name: &str, description: &str| rank(&words(query), name, Some(description)).map(|(rank, _)| rank);
         assert_eq!(of("code review", "acme/x-code-review", ""), Some(Rank::ShortName));
         assert_eq!(of("Review ACME", "acme/x-code-review", ""), Some(Rank::FullName));
         assert_eq!(of("code merge", "acme/x-code-review", "Before a merge."), Some(Rank::Description { missing: 1 }));
@@ -775,6 +796,20 @@ mod tests {
         ] {
             assert_eq!(rank(&words(word), "acme/x", Some(description)).is_some(), found, "{word} in {description:?}");
         }
+    }
+
+    #[test]
+    fn finds_the_first_word_only_the_description_has() {
+        let at = |query: &str, name: &str, d: &str| -> Option<String> { rank(&words(query), name, Some(d))?.1.map(|at| d[at].to_string()) };
+        assert_eq!(at("terraform", "acme/x", "İİ pre-terra. Uses Terraforming, terraform.").as_deref(), Some("Terraforming"));
+        assert_eq!(at("pull-request", "acme/x", "Pull it. Open a pull/requests.").as_deref(), Some("pull/requests"));
+        for query in ["plan terraform", "terraform plan", "lint plan terraform"] {
+            assert_eq!(at(query, "acme/lint", "Lint. Terraform first. Then plan.").as_deref(), Some("Terraform"), "{query}");
+        }
+        for query in ["pull pull-request", "pull-request pull"] {
+            assert_eq!(at(query, "acme/x", "Open a pull request.").as_deref(), Some("pull request"), "the longer of two: {query}");
+        }
+        assert_eq!(at("lint", "acme/lint", "Lint."), None);
     }
 
     fn p2() -> Value {
