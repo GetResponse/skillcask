@@ -199,12 +199,14 @@ fn words(query: &str) -> Vec<Word> {
 /// Where the words of a query were found, in the order `search` lists the packages of a repository.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Rank {
-    /// All after the vendor. First, since a query that is the vendor matches every package of it.
+    /// The query is the name, with or without the vendor.
+    Exact,
+    /// All after the vendor. Before FullName, since a query that is the vendor matches every package of it.
     ShortName,
     /// All in `vendor/name`.
     FullName,
-    /// At least one only in the description.
-    Description,
+    /// This many only in the description: the more the name has, the earlier.
+    Description { missing: usize },
 }
 
 /// `None` unless every word is in the name or at the start of a word of the description (D79). A word is any
@@ -212,6 +214,11 @@ enum Rank {
 fn rank(words: &[Word], name: &str, description: Option<&str>) -> Option<Rank> {
     let name = name.to_lowercase();
     let short = name.split_once('/').map_or(name.as_str(), |(_, short)| short);
+    if let [w] = words
+        && (w.text == short || w.text == name)
+    {
+        return Some(Rank::Exact);
+    }
     if words.iter().all(|w| short.contains(&w.text)) {
         return Some(Rank::ShortName);
     }
@@ -220,7 +227,7 @@ fn rank(words: &[Word], name: &str, description: Option<&str>) -> Option<Rank> {
         return Some(Rank::FullName);
     }
     let prose = runs(description?);
-    missing.iter().all(|w| w.describes(&prose)).then_some(Rank::Description)
+    missing.iter().all(|w| w.describes(&prose)).then_some(Rank::Description { missing: missing.len() })
 }
 
 fn glob(pattern: &str, s: &str) -> bool {
@@ -728,8 +735,12 @@ mod tests {
         let of = |query: &str, name: &str, description: &str| rank(&words(query), name, Some(description));
         assert_eq!(of("code review", "acme/x-code-review", ""), Some(Rank::ShortName));
         assert_eq!(of("Review ACME", "acme/x-code-review", ""), Some(Rank::FullName));
-        assert_eq!(of("code merge", "acme/x-code-review", "Before a merge."), Some(Rank::Description));
+        assert_eq!(of("code merge", "acme/x-code-review", "Before a merge."), Some(Rank::Description { missing: 1 }));
         assert_eq!(of("code merge", "acme/x-code-review", "Before a commit."), None);
+        assert_eq!(of("Code-Review", "acme/code-review", ""), Some(Rank::Exact));
+        assert_eq!(of("ACME/code", "acme/code", ""), Some(Rank::Exact));
+        assert_eq!(of("acme code", "acme/code", ""), Some(Rank::FullName));
+        assert_eq!(of("acme", "acme/code", ""), Some(Rank::FullName));
         assert_eq!(of("", "acme/x", ""), Some(Rank::ShortName));
         assert_eq!(rank(&words("merge"), "acme/x", None), None);
     }

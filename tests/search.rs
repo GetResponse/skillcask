@@ -289,8 +289,8 @@ fn search_matches_every_word_in_the_name_or_the_description() {
             ("review/code", "Looks at a diff."),
         ],
     );
-    // Name after the vendor, full name, then the description.
-    let all = ["acme/x-code-review", "review/code", "acme/a-helper", "acme/code"];
+    // Name after the vendor, full name, then the description, `acme/code` with one word in its name before one with none.
+    let all = ["acme/x-code-review", "review/code", "acme/code", "acme/a-helper"];
     assert_eq!(found(&p, "code review"), all);
     assert_eq!(found(&p, "  Review\tCODE review "), all, "neither order, case nor a repeated word matters");
     assert_eq!(found(&p, " ").len(), 5, "no word leaves nothing out");
@@ -407,6 +407,36 @@ fn search_reads_the_description_of_the_newest_skill_version_only() {
     s.put("/r/packages.json", json!({ "packages": { "acme/x": versions } }).to_string());
     assert_eq!(found(&p, "old"), [""; 0], "no fallback when the newest has no description");
     assert_eq!(found(&p, "x"), ["acme/x"]);
+}
+
+#[test]
+fn search_lists_an_exact_name_first_and_descriptions_by_words_in_the_name() {
+    let s = Server::start();
+    let p = inline_project(
+        &s,
+        &[
+            ("acme/a", "PHP lint and fix."),
+            ("acme/a-php", ""),
+            ("acme/m-php", "Lint and fix."),
+            ("acme/php", ""),
+            ("acme/z-php-lint", "Can fix."),
+            ("zeta/php", ""),
+        ],
+    );
+    let ranked = ["acme/php", "zeta/php", "acme/a-php", "acme/m-php", "acme/z-php-lint", "acme/a"];
+    assert_eq!(found(&p, "php"), ranked);
+    assert_eq!(found(&p, " php PHP"), ranked, "one word");
+    assert_eq!(found(&p, "zeta/php"), ["zeta/php"]);
+    assert_eq!(found(&p, "php lint fix"), ["acme/z-php-lint", "acme/m-php", "acme/a"]);
+}
+
+/// The exact name is among the first 30 whatever its place in the alphabet.
+#[test]
+fn search_checks_an_exact_name_past_the_cap() {
+    let s = Server::start();
+    let p = mixed_project(&s, &[], &[past_the_cap(), vec!["zeta/x".into()]].concat());
+    let names = found(&p, "x");
+    assert_eq!((names.len(), names[0].as_str()), (30, "zeta/x"));
 }
 
 #[test]
