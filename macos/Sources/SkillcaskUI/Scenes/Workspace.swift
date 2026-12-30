@@ -80,9 +80,9 @@ import UniformTypeIdentifiers
         return panel.runModal() == .OK ? panel.url : nil
     }
 
-    /// Settings › Advanced "Show Activity", Settings › Updates and Check for Updates…: activates the app and makes
-    /// sure a main window is in front, unminimizing it (`mainWindowChoice`). False when there is none, so the caller
-    /// opens one.
+    /// Settings › Advanced "Show Activity", Settings › Updates, Check for Updates… and a link: activates the app and
+    /// makes sure a main window is in front, unminimizing it (`mainWindowChoice`). False when there is none, so the
+    /// caller opens one.
     static func bringMainWindowForward() -> Bool {
         let windows = NSApp.windows
         let key = NSApp.keyWindow

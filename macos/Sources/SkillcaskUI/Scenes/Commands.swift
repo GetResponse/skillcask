@@ -18,10 +18,15 @@ public struct SkillcaskCommands: Commands {
     @Environment(\.openWindow) private var openWindow
     /// The app-update check (D51): app-wide, not per window, so the app menu item works from any window.
     private let updates: AppUpdateStore?
+    /// Gets this menu bar's way to open a main window, which works while none is open.
+    private let links: LinkReceiver?
 
-    /// - Parameter updates: The app's update store; nil or a disabled one hides Check for Updates….
-    public init(updates: AppUpdateStore? = nil) {
+    /// - Parameters:
+    ///   - updates: The app's update store; nil or a disabled one hides Check for Updates….
+    ///   - links: The app's link receiver, which opens a main window for a link when there is none.
+    public init(updates: AppUpdateStore? = nil, links: LinkReceiver? = nil) {
         self.updates = updates
+        self.links = links
     }
 
     /// The selected row, only in a set-up scope: a folder without skills.toml offers no skill action.
@@ -47,6 +52,7 @@ public struct SkillcaskCommands: Commands {
     }
 
     public var body: some Commands {
+        let _ = links?.openWindows { openWindow(id: MainWindow.sceneID) }
         // U4: under About Skillcask. `Update to X…` opens the sheet on a known update and checks again meanwhile.
         CommandGroup(after: .appInfo) {
             if let updates, updates.isEnabled {

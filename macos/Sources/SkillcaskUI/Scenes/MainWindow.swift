@@ -32,8 +32,12 @@ public struct MainWindow: View {
     @State private var pinnedRemoval: (id: UUID, alert: RemoveAlert)?
     /// This window, for the sheets that size themselves from it (`AddSkillSheetHost`).
     @State private var hostWindow = WindowRef()
+    /// Where the links macOS opens the app with come from; nil in previews and tests.
+    private let links: LinkReceiver?
 
-    public init() {}
+    public init(links: LinkReceiver? = nil) {
+        self.links = links
+    }
 
     public var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
@@ -77,6 +81,7 @@ public struct MainWindow: View {
         .modifier(SyncQuestionHost(app: app, runner: runner))
         .modifier(AppUpdateHost(app: app, updates: updates))
         .modifier(LiveRefreshHost(app: app))
+        .modifier(LinkHost(app: app, runner: runner, links: links))
         .task { await app.boot() }
     }
 
@@ -274,6 +279,24 @@ private struct AppUpdateHost: ViewModifier {
                 },
                 message: { alert in Text(alert.message) }
             )
+    }
+}
+
+/// The links' part of the window: the stores take them once it is up, and one that waited for the app's start is
+/// opened when nothing keeps Add Skill from opening any more (`AppStore.settleLink(runner:)`).
+private struct LinkHost: ViewModifier {
+    let app: AppStore
+    let runner: ActionRunner
+    let links: LinkReceiver?
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                links?.attach { app.receive($0, runner: runner, arrival: $1) }
+                // A link can come while every window is closed, and nothing here sees what changed until now.
+                app.settleLink(runner: runner)
+            }
+            .onChange(of: app.addSkillBlock(runner: runner)) { app.settleLink(runner: runner) }
     }
 }
 
