@@ -306,6 +306,14 @@ fn search_matches_any_part_of_a_name_but_only_the_start_of_a_description_word() 
 }
 
 #[test]
+fn search_takes_a_separator_literally_in_a_name_but_not_in_a_description() {
+    let s = Server::start();
+    let p = inline_project(&s, &[("acme/a", "Reviews your code."), ("acme/code_review", ""), ("acme/x-code-review", "")]);
+    assert_eq!(found(&p, "code-review"), ["acme/x-code-review"]);
+    assert_eq!(found(&p, "your-code"), ["acme/a"]);
+}
+
+#[test]
 fn search_ignores_the_case_of_a_name() {
     let s = Server::start();
     let p = inline_project(&s, &[("Acme/PHP-Tools", "Some tools."), ("acme/a", "Uses PHP.")]);

@@ -161,13 +161,36 @@ fn description(m: &Map<String, Value>) -> &str {
     m.get("description").and_then(Value::as_str).unwrap_or("")
 }
 
-/// The words of a query, lowercase, each once.
-fn words(query: &str) -> Vec<String> {
-    let mut words: Vec<String> = Vec::new();
+/// The runs of letters and digits in `text`, lowercase. Cut first: lowercasing `İ` adds a mark that is neither.
+fn runs(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric()).filter(|r| !r.is_empty()).map(str::to_lowercase).collect()
+}
+
+/// A word of a query, lowercase: as typed for names, cut into runs for descriptions.
+struct Word {
+    text: String,
+    runs: Vec<String>,
+    /// Ends in a letter or digit, so its last run may be the start of a longer one.
+    open: bool,
+}
+
+impl Word {
+    /// Whether the runs of a description hold those of this word in a row: `pull-request` is in
+    /// "Pull requests", `c++` not in "code".
+    fn describes(&self, prose: &[String]) -> bool {
+        let Some((last, rest)) = self.runs.split_last() else { return false };
+        let ends = |run: &String| if self.open { run.starts_with(last) } else { run == last };
+        prose.windows(self.runs.len()).any(|w| w.split_last().is_some_and(|(l, r)| r == rest && ends(l)))
+    }
+}
+
+/// The words of a query, each once.
+fn words(query: &str) -> Vec<Word> {
+    let mut words: Vec<Word> = Vec::new();
     for typed in query.split_whitespace() {
-        let word = typed.to_lowercase();
-        if !words.contains(&word) {
-            words.push(word);
+        let text = typed.to_lowercase();
+        if !words.iter().any(|w| w.text == text) {
+            words.push(Word { text, runs: runs(typed), open: typed.ends_with(char::is_alphanumeric) });
         }
     }
     words
@@ -184,20 +207,20 @@ enum Rank {
     Description,
 }
 
-/// `None` unless every word is in the name, or starts a word of the description (D79). A word is any
+/// `None` unless every word is in the name or at the start of a word of the description (D79). A word is any
 /// part of a name, whose words are often run together, but not of prose: `test` is not in "latest".
-fn rank(words: &[String], name: &str, description: Option<&str>) -> Option<Rank> {
+fn rank(words: &[Word], name: &str, description: Option<&str>) -> Option<Rank> {
     let name = name.to_lowercase();
     let short = name.split_once('/').map_or(name.as_str(), |(_, short)| short);
-    if words.iter().all(|w| short.contains(w)) {
+    if words.iter().all(|w| short.contains(&w.text)) {
         return Some(Rank::ShortName);
     }
-    let missing: Vec<&String> = words.iter().filter(|w| !name.contains(*w)).collect();
+    let missing: Vec<&Word> = words.iter().filter(|w| !name.contains(&w.text)).collect();
     if missing.is_empty() {
         return Some(Rank::FullName);
     }
-    let prose: Vec<String> = description?.split(|c: char| !c.is_alphanumeric()).map(str::to_lowercase).collect();
-    missing.iter().all(|w| prose.iter().any(|p| p.starts_with(*w))).then_some(Rank::Description)
+    let prose = runs(description?);
+    missing.iter().all(|w| w.describes(&prose)).then_some(Rank::Description)
 }
 
 fn glob(pattern: &str, s: &str) -> bool {
@@ -723,6 +746,21 @@ mod tests {
             ("İstanbul", "İstanbul tips", true),
             ("コード", "レビュー、コード", true),
             ("-", "a - b", false),
+            ("pull-request", "Open a pull request", true),
+            ("pull-request", "Pull-Requests", true),
+            ("pull-request", "pull_request", true),
+            ("pull_request", "pull the request, then open a pull request", true),
+            ("pull-request", "pull the request", false),
+            ("pull-request", "pulls request", false),
+            ("pull-request", "unpull request", false),
+            ("pull-request", "open a pull", false),
+            ("a--b", "plan a b", true),
+            ("a--b", "a c b", false),
+            ("İ-stan", "İ stanbul", true),
+            // Cut short by a separator, the last part is a whole word: `c++` is not in "code".
+            ("c++", "C++ rules", true),
+            ("c++", "Review code", false),
+            ("review-", "reviewer", false),
         ] {
             assert_eq!(rank(&words(word), "acme/x", Some(description)).is_some(), found, "{word} in {description:?}");
         }
