@@ -2,7 +2,7 @@
 //! filtering, version selection.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use jiff::{SignedDuration, Timestamp};
@@ -18,6 +18,7 @@ use crate::version::{Constraint, Stability, Version};
 
 /// One `search` result. `skills`: how many skills the package lists; `requires`: what its
 /// `publish` recorded from `requires:` (D49). Packagist's search gives neither.
+#[derive(Default)]
 pub struct Hit {
     pub name: String,
     pub description: String,
@@ -140,12 +141,63 @@ fn metadata_url(root: &Value, base: &Url, package: &str) -> Result<Option<Url>> 
 
 /// Composer v1 inline metadata: `packages.<name>` maps version to metadata (Satis); a list is
 /// accepted too.
-fn inline(root: &Value, package: &str) -> Option<Vec<Value>> {
+fn inline<'r>(root: &'r Value, package: &str) -> Option<Vec<&'r Map<String, Value>>> {
     match root.get("packages")?.get(package)? {
-        Value::Object(m) => Some(m.values().cloned().collect()),
-        Value::Array(a) => Some(a.clone()),
+        Value::Object(m) => Some(m.values().filter_map(Value::as_object).collect()),
+        Value::Array(a) => Some(a.iter().filter_map(Value::as_object).collect()),
         _ => None,
     }
+}
+
+/// The version `search` matches and shows: the highest among those that are skills.
+fn newest_skill<'v>(versions: impl IntoIterator<Item = &'v Map<String, Value>>) -> Option<&'v Map<String, Value>> {
+    versions
+        .into_iter()
+        .filter(|m| is_skill(m))
+        .max_by_key(|m| ["version_normalized", "version"].iter().find_map(|k| m.get(*k).and_then(Value::as_str).and_then(Version::parse)))
+}
+
+fn description(m: &Map<String, Value>) -> &str {
+    m.get("description").and_then(Value::as_str).unwrap_or("")
+}
+
+/// The words of a query, lowercase, each once.
+fn words(query: &str) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    for typed in query.split_whitespace() {
+        let word = typed.to_lowercase();
+        if !words.contains(&word) {
+            words.push(word);
+        }
+    }
+    words
+}
+
+/// Where the words of a query were found, in the order `search` lists the packages of a repository.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Rank {
+    /// All after the vendor. First, since a query that is the vendor matches every package of it.
+    ShortName,
+    /// All in `vendor/name`.
+    FullName,
+    /// At least one only in the description.
+    Description,
+}
+
+/// `None` unless every word is in the name, or starts a word of the description (D79). A word is any
+/// part of a name, whose words are often run together, but not of prose: `test` is not in "latest".
+fn rank(words: &[String], name: &str, description: Option<&str>) -> Option<Rank> {
+    let name = name.to_lowercase();
+    let short = name.split_once('/').map_or(name.as_str(), |(_, short)| short);
+    if words.iter().all(|w| short.contains(w)) {
+        return Some(Rank::ShortName);
+    }
+    let missing: Vec<&String> = words.iter().filter(|w| !name.contains(*w)).collect();
+    if missing.is_empty() {
+        return Some(Rank::FullName);
+    }
+    let prose: Vec<String> = description?.split(|c: char| !c.is_alphanumeric()).map(str::to_lowercase).collect();
+    missing.iter().all(|w| prose.iter().any(|p| p.starts_with(*w))).then_some(Rank::Description)
 }
 
 fn glob(pattern: &str, s: &str) -> bool {
@@ -331,7 +383,7 @@ impl Registry {
     fn metadata(&self, repo: &Repository, package: &str) -> Result<Option<(Versions, Url)>> {
         let root = self.root(repo)?;
         if let Some(list) = inline(&root.1, package) {
-            return Ok(Some((expand(&list, false), root.0.clone())));
+            return Ok(Some((list.into_iter().cloned().collect(), root.0.clone())));
         }
         let Some(meta) = metadata_url(&root.1, &root.0, package)? else { return Ok(None) };
         let Some(p2) = self.http.get_json(meta.as_str())? else { return Ok(None) };
@@ -357,15 +409,16 @@ impl Registry {
         bail!(MANIFEST, "package {package} not found in repositories {}", names.join(", "))
     }
 
-    /// (name, description, repository name) of skill packages whose name contains `query`, or that
-    /// Packagist's search finds. A repository that fails is skipped with a warning; all failing is an error.
-    /// Names `deny` refuses are left out before any request for them (D57).
+    /// Skill packages with every word of `query` in the name or, for inline metadata, the description
+    /// (D79), or that Packagist's search finds. A repository that fails is skipped with a warning; all
+    /// failing is an error. Names `deny` refuses are left out before any request for them (D57).
     pub fn search(&self, repos: &[Repository], query: &str, deny: &[String]) -> Result<Vec<Hit>> {
         let mut out = Vec::new();
         let (mut failed, mut errors) = (None, 0);
         let mut failures: Vec<Error> = Vec::new();
+        let mut earlier = HashSet::new();
         for repo in repos {
-            let found = if is_packagist(repo) { self.search_packagist(query) } else { self.search_names(repo, query, deny) };
+            let found = if is_packagist(repo) { self.search_packagist(query) } else { self.search_names(repo, query, deny, &mut earlier) };
             match found {
                 Ok(f) => out.extend(f.into_iter().map(|h| Hit { source: repo.name.clone(), ..h })),
                 Err(e) => {
@@ -384,7 +437,7 @@ impl Registry {
             let original = failures.into_iter().find(|f| !sent(&e) && sent(f) && f.code == e.code);
             return Err(original.unwrap_or(e));
         }
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         out.retain(|h| !crate::policy::denied(deny, &h.name) && seen.insert(h.name.clone()));
         Ok(out)
     }
@@ -401,9 +454,7 @@ impl Registry {
                     out.push(Hit {
                         name: n.to_string(),
                         description: r.get("description").and_then(Value::as_str).unwrap_or("").to_string(),
-                        source: String::new(),
-                        skills: None,
-                        requires: Default::default(),
+                        ..Hit::default()
                     });
                 }
             }
@@ -462,53 +513,68 @@ impl Registry {
         out
     }
 
-    /// Each match's metadata is read to keep skill packages only.
-    fn search_names(&self, repo: &Repository, query: &str, deny: &[String]) -> Result<Vec<Hit>> {
+    /// Inline metadata is matched as it is; that of the other matches is read to keep skill packages only.
+    /// `earlier`: the names listed by the repositories searched before, to which this one's are added unless it fails.
+    fn search_names(&self, repo: &Repository, query: &str, deny: &[String], earlier: &mut HashSet<String>) -> Result<Vec<Hit>> {
         let root = self.root(repo)?;
-        let q = query.to_lowercase();
-        let mut names = self.names(repo)?;
-        names.retain(|n| n.contains(&q) && !crate::policy::denied(deny, n));
-        // A match after the vendor first: a query that is the vendor matches every package.
-        names.sort_by_key(|n| !n.split_once('/').map_or(n.as_str(), |(_, short)| short).contains(&q));
+        let words = words(query);
+        let mut matches = Vec::new();
+        let names = self.names(repo)?;
+        for n in &names {
+            if crate::policy::denied(deny, n) {
+                continue;
+            }
+            let newest = match inline(&root.1, n).map(newest_skill) {
+                // Listed, but no version is a skill.
+                Some(None) => continue,
+                newest => newest.flatten(),
+            };
+            // `add` normally takes it from the first repository that lists it: a description in a later one is not matched.
+            if let Some(rank) = rank(&words, n, newest.map(description).filter(|_| !earlier.contains(n))) {
+                matches.push((rank, n, newest));
+            }
+        }
+        // Stable: alphabetical, as `names` is, within a rank.
+        matches.sort_by_key(|(rank, ..)| *rank);
         // ponytail: one metadata request per match not inline, capped; a server-side search would lift the cap.
-        let fetched = names.iter().filter(|n| inline(&root.1, n).is_none()).count();
+        let fetched = matches.iter().filter(|(.., newest)| newest.is_none()).count();
         if fetched > SEARCH_LIMIT {
             crate::ui::warn(format!(
                 "repository {}: {fetched} packages match; only the first {SEARCH_LIMIT} are checked; narrow the query",
                 repo.name
             ));
-            let mut left = SEARCH_LIMIT;
-            names.retain(|n| {
-                let keep = inline(&root.1, n).is_some() || left > 0;
-                if inline(&root.1, n).is_none() {
-                    left = left.saturating_sub(1);
-                }
-                keep
+            let mut fetches = 0;
+            matches.retain(|(.., newest)| {
+                fetches += usize::from(newest.is_none());
+                newest.is_some() || fetches <= SEARCH_LIMIT
             });
         }
         let mut out = Vec::new();
-        for n in names {
-            let Some((list, _)) = self.metadata(repo, &n)? else { continue };
-            let newest = list.iter().filter(|m| is_skill(m)).max_by_key(|m| {
-                ["version_normalized", "version"].iter().find_map(|k| m.get(*k).and_then(Value::as_str).and_then(Version::parse))
-            });
+        for (_, n, newest) in matches {
             if let Some(m) = newest {
-                let extra = m.get("extra");
-                out.push(Hit {
-                    name: n,
-                    description: m.get("description").and_then(Value::as_str).unwrap_or("").to_string(),
-                    source: String::new(),
-                    skills: Some(extra.and_then(|e| e.get("ai-agent-skill")?.as_array().map(Vec::len)).unwrap_or(1)),
-                    requires: extra
-                        .and_then(|e| e.get(crate::publish::REQUIRES)?.as_object())
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
-                        .collect(),
-                });
+                out.push(hit(n, m));
+            } else if let Some((list, _)) = self.metadata(repo, n)? {
+                out.extend(newest_skill(&list).map(|m| hit(n, m)));
             }
         }
+        earlier.extend(names);
         Ok(out)
+    }
+}
+
+fn hit(name: &str, m: &Map<String, Value>) -> Hit {
+    let extra = m.get("extra");
+    Hit {
+        name: name.to_string(),
+        description: description(m).to_string(),
+        skills: Some(extra.and_then(|e| e.get("ai-agent-skill")?.as_array().map(Vec::len)).unwrap_or(1)),
+        requires: extra
+            .and_then(|e| e.get(crate::publish::REQUIRES)?.as_object())
+            .into_iter()
+            .flatten()
+            .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+            .collect(),
+        ..Hit::default()
     }
 }
 
@@ -632,6 +698,34 @@ mod tests {
         assert!(
             old.affects("123456789012", Some(None)) && a(&[Some("<1.0.2")], None).affects("123456789012", commit("2026-02-01T00:00:00Z"))
         );
+    }
+
+    #[test]
+    fn ranks_by_where_every_word_is_found() {
+        let of = |query: &str, name: &str, description: &str| rank(&words(query), name, Some(description));
+        assert_eq!(of("code review", "acme/x-code-review", ""), Some(Rank::ShortName));
+        assert_eq!(of("Review ACME", "acme/x-code-review", ""), Some(Rank::FullName));
+        assert_eq!(of("code merge", "acme/x-code-review", "Before a merge."), Some(Rank::Description));
+        assert_eq!(of("code merge", "acme/x-code-review", "Before a commit."), None);
+        assert_eq!(of("", "acme/x", ""), Some(Rank::ShortName));
+        assert_eq!(rank(&words("merge"), "acme/x", None), None);
+    }
+
+    #[test]
+    fn a_word_matches_the_start_of_a_description_word() {
+        for (word, description, found) in [
+            ("test", "Runs tests.", true),
+            ("test", "Testing", true),
+            ("test", "(Test)", true),
+            ("test", "The latest one", false),
+            ("test", "a unitTest", false),
+            ("ÉCOLE", "à l'école", true),
+            ("İstanbul", "İstanbul tips", true),
+            ("コード", "レビュー、コード", true),
+            ("-", "a - b", false),
+        ] {
+            assert_eq!(rank(&words(word), "acme/x", Some(description)).is_some(), found, "{word} in {description:?}");
+        }
     }
 
     fn p2() -> Value {
@@ -772,7 +866,8 @@ mod tests {
     fn reads_inline_packages() {
         let v = json!({"version": "1.0.0", "type": "ai-agent-skill", "dist": {"type": "zip", "url": "https://h/x.zip"}});
         let root = json!({"packages": {"acme/x": {"1.0.0": v}, "acme/y": [v]}});
-        assert_eq!(inline(&root, "acme/x").unwrap(), std::slice::from_ref(&v));
+        let v = v.as_object().unwrap();
+        assert_eq!(inline(&root, "acme/x").unwrap(), [v]);
         assert_eq!(inline(&root, "acme/y").unwrap(), [v]);
         assert!(inline(&root, "acme/z").is_none());
         assert!(inline(&json!({"packages": []}), "acme/x").is_none());
