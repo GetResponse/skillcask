@@ -90,6 +90,9 @@ import SkillcaskDomain
             }
         }
     }
+    /// Every package a link put in this sheet, and whether its preview still waits for a click in the app. Kept for
+    /// the sheet's lifetime: a name typed again, also after Show on another link, is still one a web page chose.
+    private var linked: [String: Bool] = [:]
     private(set) var results: Results = .idle
     /// What the last `search` said about skills.sh; `.undecided` shows the consent card.
     private(set) var skillsSh: SearchDocument.SkillsSh = .unknown
@@ -192,20 +195,51 @@ import SkillcaskDomain
     /// Bumped whenever `manifestKey` changes: a read that started before answers for an entry no longer there.
     @ObservationIgnored private var manifestGeneration = 0
 
-    /// A store for `scope`'s sheet, with the field pre-filled (`AppStore.Sheet.addSkill(query:)`). Runs nothing
-    /// until `begin()`: a view's `init` may build it more than once.
-    init(store: ScopeStore, query: String? = nil, debounce: Duration = SearchStore.defaultDebounce) {
+    /// A store for `scope`'s sheet, with the field pre-filled (`AppStore.Sheet.addSkill`). Runs nothing until
+    /// `begin()`: a view's `init` may build it more than once.
+    init(
+        store: ScopeStore, start: AppStore.AddSkillStart = .query(nil),
+        debounce: Duration = SearchStore.defaultDebounce
+    ) {
         self.store = store
         self.debounce = debounce
-        self.query = query ?? ""
+        self.query = start.text ?? ""
         self.manifestKey = Self.manifestKey(store.snapshot)
+        if case .link(let package, let loadsPreview) = start {
+            linked[package] = !loadsPreview
+        }
     }
 
-    /// The sheet appeared: a pre-filled field is searched (or previewed) at once, without the debounce. Runs once.
+    /// The same for a sheet opened from the app with `query` in the field.
+    convenience init(store: ScopeStore, query: String?, debounce: Duration = SearchStore.defaultDebounce) {
+        self.init(store: store, start: .query(query), debounce: debounce)
+    }
+
+    /// The sheet appeared: a pre-filled field is searched (or previewed) at once, without the debounce, unless its
+    /// preview waits for a click (`awaitsPreview`). Runs once.
     func begin() {
         guard !hasBegun else { return }
         hasBegun = true
         if !query.isEmpty {
+            schedule(after: .zero)
+        }
+    }
+
+    /// Load Preview on a link's package, the click its `info` waited for.
+    func loadPreview() {
+        guard awaitsPreview, source != nil, let package = linkedPackage else { return }
+        linked[package] = false
+        schedule(after: .zero)
+    }
+
+    /// Show on a link that arrived while the sheet was open: its package replaces what the field held, and that
+    /// click loads the preview, again when it had failed.
+    func show(linkedPackage package: String) {
+        linked[package] = false
+        query = package
+        if selection == package, infoErrors[package] != nil {
+            retryPreview()
+        } else {
             schedule(after: .zero)
         }
     }
@@ -215,6 +249,18 @@ import SkillcaskDomain
     /// The field read as a source; nil for a search term.
     var source: PackageSpec? {
         PackageSpec.parse(query)
+    }
+
+    /// The package in the field, when a link put it in this sheet: with any constraint, one being typed included
+    /// (`vendor/name@`, which is no source yet). Another package, a search term or a `github:` source is the user's.
+    var linkedPackage: String? {
+        let named = query.prefix { $0 != "@" }.trimmingCharacters(in: .whitespacesAndNewlines)
+        return linked[named] == nil ? nil : named
+    }
+
+    /// The field names a link's package and nothing ran for it yet: `loadPreview()`, a click in the app, starts it.
+    var awaitsPreview: Bool {
+        linkedPackage.flatMap { linked[$0] } ?? false
     }
 
     /// The field as a search term; nil when it is empty or a source.
@@ -941,7 +987,12 @@ import SkillcaskDomain
 
     private func schedule(after delay: Duration) {
         guard !isEnded else { return }
-        if let source {
+        if awaitsPreview || (linkedPackage != nil && source == nil) {
+            // A link's package runs nothing before its click, and its constraint nothing while it is being typed.
+            searchTask?.cancel()
+            generation += 1
+            results = .idle
+        } else if let source {
             searchTask?.cancel()
             generation += 1
             let generation = generation

@@ -83,7 +83,7 @@ public struct SkillcaskCommands: Commands {
         CommandMenu(ShellCopy.skillMenu) {
             Button(ShellCopy.addSkill) { app?.request(.addSkill(query: nil)) }
                 .keyboardShortcut("n")
-                .disabled(!ToolbarRules.canAddSkill(snapshot, isBusy: isBusy) || isPresenting)
+                .disabled(!canAddSkill)
             Button(ShellCopy.update) {
                 if let selected, selected.package != nil {
                     app?.request(.update(for: selected))
@@ -188,6 +188,12 @@ public struct SkillcaskCommands: Commands {
 
     /// The project README, where Skillcask Help and README both go until the app has help of its own.
     static let readme = URL(string: "https://github.com/GetResponse/skillcask#readme") ?? URL(fileURLWithPath: "/")
+
+    /// Add Skill…, as the toolbar's (`AppStore.addSkillBlock(runner:)`); disabled without a focused window.
+    private var canAddSkill: Bool {
+        guard let app, let runner else { return false }
+        return app.addSkillBlock(runner: runner) == nil
+    }
 
     private var isBusy: Bool {
         guard store != nil, let runner else { return true }

@@ -20,8 +20,8 @@ struct SheetHost: View {
                 target: .package(package, version: target, reviewOnly: reviewOnly), store: store, onClose: onClose)
         case .updateAll:
             ReviewUpdateSheet(target: .all, store: store, onClose: onClose)
-        case .addSkill(let query):
-            AddSkillSheetHost(query: query, store: store, presenter: presenter, onClose: onClose)
+        case .addSkill(let start):
+            AddSkillSheetHost(start: start, store: store, presenter: presenter, onClose: onClose)
         case .adopt(let skills):
             AdoptSheet(skills: skills, store: store, onClose: onClose)
         case .findProjects(let root):

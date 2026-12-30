@@ -48,16 +48,17 @@ struct AddSkillSheet: View {
     /// The most the sheet grows to.
     private let maximum: CGSize
 
-    /// The live sheet; `query` is the text the field starts with ("Find “…” in sources"), nil for an empty field.
+    /// The live sheet; `start` is what the field starts with, and whether its preview may load by itself
+    /// (`SearchStore.begin()`).
     /// `onClose` closes the sheet (`AppStore.presentedSheet = nil`); the visit calls it.
     init(
-        query: String?, store: ScopeStore, ideal: CGSize = Size.addSkillSheet,
+        start: AppStore.AddSkillStart, store: ScopeStore, ideal: CGSize = Size.addSkillSheet,
         maximum: CGSize = Size.addSkillSheetMax, onClose: @escaping () -> Void
     ) {
         self.store = store
         self.ideal = ideal
         self.maximum = maximum
-        let search = SearchStore(store: store, query: query)
+        let search = SearchStore(store: store, start: start)
         _search = State(initialValue: search)
         _visit = State(initialValue: AddSkillVisit(search: search, onClose: onClose))
         previewState = nil

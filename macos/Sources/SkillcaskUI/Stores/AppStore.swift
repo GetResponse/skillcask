@@ -54,8 +54,8 @@ import SkillcaskDomain
         case update(package: String, target: String?, reviewOnly: Bool)
         /// Review every package with an update inside its range.
         case updateAll
-        /// Search and add; `query` pre-fills the field ("Find “…” in sources").
-        case addSkill(query: String?)
+        /// Search and add, starting from what `start` puts in the field.
+        case addSkill(AddSkillStart)
         /// Adopt not-managed skills: one from a row or the detail, several from the Not managed filter.
         case adopt(skills: [String])
         /// Remove skills: a system alert, not a sheet.
@@ -71,7 +71,7 @@ import SkillcaskDomain
             switch self {
             case .update(let package, let target, _): "update-\(package)-\(target ?? "")"
             case .updateAll: "update-all"
-            case .addSkill(let query): "add-\(query ?? "")"
+            case .addSkill(let start): "add-\(start.text ?? "")"
             case .adopt(let skills): "adopt-\(skills.joined(separator: ","))"
             case .remove(let skills): "remove-\(skills.joined(separator: ","))"
             case .sync: "sync"
@@ -87,6 +87,11 @@ import SkillcaskDomain
             }
         }
 
+        /// Add Skill from the app; `query` pre-fills the field ("Find “…” in sources").
+        public static func addSkill(query: String?) -> Sheet {
+            .addSkill(.query(query))
+        }
+
         /// Update… for `entry`: its package (the skill id for a package-less row), the version it offers, and
         /// review-only when its tag moved (`DetailActions.isTagMoved`).
         public static func update(for entry: SkillEntry) -> Sheet {
@@ -98,6 +103,24 @@ import SkillcaskDomain
         /// Review one package from a place that knows no entry (Overview's Updates card): `diff` chooses.
         public static func update(package: String) -> Sheet {
             .update(package: package, target: nil, reviewOnly: false)
+        }
+    }
+
+    /// What the Add Skill sheet opens with.
+    public enum AddSkillStart: Hashable, Sendable {
+        /// From a button or menu item of the app: the text is searched or previewed at once; nil leaves the field
+        /// empty.
+        case query(String?)
+        /// From a link, which any web page can offer: nothing runs for its package before a click in the app.
+        /// `loadsPreview` says that click was already made (Show Preview on the waiting link).
+        case link(package: String, loadsPreview: Bool)
+
+        /// What the field holds at first.
+        var text: String? {
+            switch self {
+            case .query(let query): query
+            case .link(let package, _): package
+            }
         }
     }
 
@@ -168,7 +191,19 @@ import SkillcaskDomain
     /// The check started last, which the calls it replaced wait for.
     @ObservationIgnored private var setUpCheck: Task<Void, Never>?
     /// The sheet or alert on screen; see `request(_:)` and `dismiss(_:)`.
-    public private(set) var presentation: Presentation?
+    public private(set) var presentation: Presentation? {
+        didSet {
+            switch presentation?.sheet {
+            case nil: links.sheetMovedOn()
+            case .addSkill: links.sheetOpened()
+            case .update, .updateAll, .adopt, .remove, .sync, .findProjects: break
+            }
+        }
+    }
+    /// The link that waits for the app or the user, and the one the Add Skill sheet shows (`AppStore+Links`).
+    var links = LinkInbox()
+    /// Ends the time in which the held link may open Add Skill by itself (`LinkInbox.openingLimit`).
+    @ObservationIgnored var linkDeadline: Task<Void, Never>?
     /// A detection failed and none has succeeded since: the S13 onboarding sheet stays up, also while Try Again
     /// or Locate… re-detects (`cli` is `.locating` then), until the CLI is ready.
     public private(set) var detectionFailed = false

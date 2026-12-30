@@ -30,7 +30,7 @@ enum OverviewState: Hashable {
         if isMissing {
             return .folderMissing
         }
-        if !isSetUp || (snapshot == nil && presentation == .noManifest) {
+        if !ToolbarRules.isSetUp(isSetUp, snapshot: snapshot, presentation: presentation) {
             return .notSetUp
         }
         if let snapshot {
