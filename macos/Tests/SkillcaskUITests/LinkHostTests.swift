@@ -49,6 +49,11 @@ import Testing
             app.selectedStore?.preload(snapshot: DesignFixtures.personal)
             try SidebarCardLayoutTests.settle(window)
             #expect(app.presentedSheet?.sheet == .addSkill(.link(package: Self.package, loadsPreview: false)))
+            // The real sheet: AppKit may give a new window's keyboard to its first field by itself.
+            let sheet = try #require(window.attachedSheet)
+            #expect(sheet.firstResponder is KeyboardRest.RestView, "keys meant for another app would edit the name")
+            sheet.sendEvent(try LinkSheetHostTests.key("\t", code: 48, [], in: sheet))
+            #expect(sheet.firstResponder is NSTextView, "Tab reaches the field")
             app.dismiss(try #require(app.presentation))
             try SidebarCardLayoutTests.settle(window)
         }

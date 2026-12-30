@@ -263,6 +263,11 @@ import SkillcaskDomain
         linkedPackage.flatMap { linked[$0] } ?? false
     }
 
+    /// The link's package while the user is still to check that it is the one they want: until it was added.
+    var packageToCheck: String? {
+        justAdded == nil ? linkedPackage : nil
+    }
+
     /// The field as a search term; nil when it is empty or a source.
     var term: String? {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)

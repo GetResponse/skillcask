@@ -5,7 +5,8 @@ import SwiftUI
 /// The Add Skill sheet's left column (AddSkill board, 440 pt; up to 520 in a wider sheet): the skills.sh consent
 /// card once, then the results of the header's source filter in a system `List` whose selection is the preview's, or
 /// what stands in for them: the idle hint, the spinner, the network failure with Retry, "No results", "No results
-/// from <source>" with Show All, or the note that a typed source skips search (AddSkill-States).
+/// from <source>" with Show All, the note that a typed source skips search (AddSkill-States), or the notice that a
+/// link chose the package.
 struct ResultsColumn: View {
     @Bindable var search: SearchStore
     /// The sheet's keyboard focus: the list takes it back after an add (`AddSkillVisit.focusAfterRun`).
@@ -45,7 +46,11 @@ struct ResultsColumn: View {
     @ViewBuilder private var content: some View {
         switch search.results {
         case .idle:
-            if let source = search.source {
+            if let package = search.linkedPackage {
+                linkNotice(package)
+                    .padding(Spacing.cardGap)
+                Spacer(minLength: 0)
+            } else if let source = search.source {
                 sourceNote(source.text)
                     .padding(Spacing.cardGap)
                 Spacer(minLength: 0)
@@ -109,6 +114,17 @@ struct ResultsColumn: View {
             icon: nil, title: AddSkillCopy.noResultsFrom(SourceFilterBar.label(of: filter, in: search.sourceChips)),
             body: AddSkillCopy.resultsElsewhere(search.totalResultCount),
             actions: [.secondary(EmptyCopy.showAll) { search.sourceFilter = nil }])
+    }
+
+    /// The sheet was opened from a link. Once its package was added there is nothing left to check.
+    @ViewBuilder private func linkNotice(_ package: String) -> some View {
+        if search.packageToCheck == nil {
+            MessageStrip(.info, text: LinkCopy.noticeTitle, density: .sheet)
+        } else {
+            MessageStrip(
+                .info, title: LinkCopy.noticeTitle, text: LinkCopy.notice(package), monoFragment: package,
+                density: .sheet)
+        }
     }
 
     /// AddSkill-States: the accent-soft note that a typed source opens the preview without a search.

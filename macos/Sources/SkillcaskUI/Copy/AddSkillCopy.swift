@@ -10,7 +10,7 @@ import SkillcaskDomain
 /// `batchHasEntry`, `batchEntryUnread`, `batchChecking`,
 /// `allSkillsAdded`, `everySkillAdded`, `selectionKept`, `oneSkillAdded`, `otherSkillsIn`, `addOne`, `showOutput`, `waitingForOutput`,
 /// `couldNotAdd`, `added(package:)`, `addedSoFar`, `status(_:count:)`, `summary(done:scope:)`, `done`,
-/// `footerPersonal`,
+/// `footerPersonal`, `footerTarget`,
 /// `willInstall`, `noResultsBody` for skills.sh on or undecided, the rule label `upToNextMinor`, `branchLabel`,
 /// `branchProblem`, the Branch form of `ruleNote`, and the accessibility labels `ruleHint` and `installedHint`.
 /// "Exact", "Latest" and "Branch" are Flow-F2's ("Up to next major (default) / Exact / Latest / Branch").
@@ -356,11 +356,20 @@ public enum AddSkillCopy {
     // MARK: - Footer
 
     /// The footer's note for a project.
-    public static let footerProject =
-        "Adding writes skills.toml and skills.lock and downloads the package into this project."
+    public static let footerProject = footer("this project")
     /// Invented: the same note for the personal scope.
-    public static let footerPersonal =
-        "Adding writes skills.toml and skills.lock and downloads the package into your personal skills."
+    public static let footerPersonal = footer("your personal skills")
+    /// Invented: the same note for a package a link chose, naming the scope and its path: `Adding writes skills.toml
+    /// and skills.lock and downloads the package into api (~/work/api).`
+    static func footerTarget(_ scope: Scope) -> String {
+        footer(
+            scope.isPersonal
+                ? "\(ShellCopy.personalScope), your personal skills"
+                : "\(ShellCopy.name(of: scope)) (\(AppStore.subtitle(of: scope.root)))")
+    }
+    private static func footer(_ target: String) -> String {
+        "Adding writes skills.toml and skills.lock and downloads the package into \(target)."
+    }
     /// The default button before the package's skills are known.
     public static let add = "Add"
     /// Invented: one provided skill.

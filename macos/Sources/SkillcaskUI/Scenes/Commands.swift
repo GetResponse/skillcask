@@ -10,6 +10,9 @@ import SwiftUI
 public struct SkillcaskCommands: Commands {
     /// Remove…: ⌘⌫ (Remove board, "⌘⌫ from the list"); a plain ⌫ would fire while typing in a field.
     static let removeShortcut = KeyboardShortcut(.delete, modifiers: .command)
+    /// Load Preview in an Add Skill sheet opened from a link: with macOS's Keyboard navigation off, Tab does not reach
+    /// the button.
+    static let linkShortcut = KeyboardShortcut("n", modifiers: [.command, .shift])
 
     @FocusedValue(\.appStore) private var app
     @FocusedValue(\.scopeStore) private var store
