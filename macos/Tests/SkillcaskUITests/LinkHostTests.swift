@@ -7,7 +7,7 @@ import Testing
 @testable import SkillcaskUI
 
 /// The main window's part in a link: it attaches the stores to the receiver, and opens the link once the scope is
-/// read. Nothing here calls `AppStore.receive` or `settleLink` for it, so a link is lost when that wiring is.
+/// read. Nothing here calls `settleLink` for it, so a link is lost when that wiring is.
 @Suite(.serialized) @MainActor struct LinkHostTests {
     static let package = "acme/review-tools"
 
@@ -71,6 +71,66 @@ import Testing
             #expect(app.presentedSheet?.sheet == .addSkill(.link(package: Self.package, loadsPreview: false)))
             app.dismiss(try #require(app.presentation))
             try SidebarCardLayoutTests.settle(window)
+        }
+    }
+
+    /// Every window was closed when the link came: the new one finds it already in the stores.
+    @Test(.timeLimit(.minutes(1))) func aNewWindowAnnouncesALinkThatAlreadyWaits() throws {
+        let stores = Boot.fixtures()
+        stores.app.receive(.invalid, runner: stores.runner)
+        try Self.withWindow(stores) { _ in
+            #expect(stores.app.links.held == .invalid)
+            #expect(stores.app.linkAnnouncement(runner: stores.runner) == nil, "the window said it")
+        }
+    }
+
+    /// Whatever covers the list and its strip says itself that a link waits: a sheet, the onboarding.
+    @Test(
+        .timeLimit(.minutes(1)),
+        arguments: [
+            AppStore.Sheet.update(package: "acme/pdf-tools", target: nil, reviewOnly: false), .updateAll,
+            .adopt(skills: ["deploy-checklist"]), .findProjects(root: Boot.apiScope.root),
+        ])
+    func aSheetOverTheListNamesTheWaitingLink(sheet: AppStore.Sheet) async throws {
+        let stores = Boot.fixtures(sheet: sheet)
+        let store = try #require(stores.app.selectedStore)
+        func words() -> [String] {
+            MissingFolderHostTests.words(
+                SheetHost(sheet: sheet, store: store, onClose: {})
+                    .skillcaskEnvironment(
+                        app: stores.app, runner: stores.runner, settings: stores.settings, client: stores.client),
+                size: CGSize(width: 1000, height: 760))
+        }
+        #expect(!MissingFolderHostTests.has(words(), "is waiting"))
+        stores.app.receive(.package(Self.package), runner: stores.runner)
+        let drawn = words()
+        #expect(MissingFolderHostTests.has(drawn, "is waiting"), "\(drawn)")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theUpdateSheetNamesTheWaitingLink() throws {
+        let stores = Boot.fixtures()
+        let updates = SidebarCardLayoutTests.updates(.init(consent: .declined))
+        updates.presentSheet(for: Version(9, 0, 0))
+        try SidebarCardLayoutTests.withMainWindow(updates: updates, stores: stores) { window in
+            stores.app.receive(.package(Self.package), runner: stores.runner)
+            try SidebarCardLayoutTests.settle(window)
+            let sheet = try #require(window.attachedSheet?.contentView)
+            let words = ActivityDrawerHostTests.texts(in: sheet)
+            #expect(MissingFolderHostTests.has(words, "is waiting"), "\(words)")
+            updates.dismissSheet()
+            try SidebarCardLayoutTests.settle(window)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theOnboardingNamesTheWaitingLink() async throws {
+        let app = await OnboardingTests.missingApp()
+        let runner = ActionRunner(queue: app.queue)
+        app.receive(.package(Self.package), runner: runner)
+        let stores = Boot.Stores(app: app, runner: runner, settings: app.settings, client: FakeCLIClient())
+        try Self.withWindow(stores) { window in
+            let sheet = try #require(window.attachedSheet?.contentView)
+            let words = ActivityDrawerHostTests.texts(in: sheet)
+            #expect(MissingFolderHostTests.has(words, "is waiting until"), "\(words)")
         }
     }
 }

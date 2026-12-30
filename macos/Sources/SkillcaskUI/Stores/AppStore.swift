@@ -194,7 +194,9 @@ import SkillcaskDomain
     public private(set) var presentation: Presentation? {
         didSet {
             switch presentation?.sheet {
-            case nil: links.sheetMovedOn()
+            case nil:
+                links.sheetMovedOn()
+                searchAwaitingPreview = nil
             case .addSkill: links.sheetOpened()
             case .update, .updateAll, .adopt, .remove, .sync, .findProjects: break
             }
@@ -202,6 +204,8 @@ import SkillcaskDomain
     }
     /// The link that waits for the app or the user, and the one the Add Skill sheet shows (`AppStore+Links`).
     var links = LinkInbox()
+    /// The open Add Skill sheet's search while its link's preview waits for a click, for Show Link Preview.
+    weak var searchAwaitingPreview: SearchStore?
     /// Ends the time in which the held link may open Add Skill by itself (`LinkInbox.openingLimit`).
     @ObservationIgnored var linkDeadline: Task<Void, Never>?
     /// A detection failed and none has succeeded since: the S13 onboarding sheet stays up, also while Try Again

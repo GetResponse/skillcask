@@ -10,8 +10,8 @@ import SwiftUI
 public struct SkillcaskCommands: Commands {
     /// Remove…: ⌘⌫ (Remove board, "⌘⌫ from the list"); a plain ⌫ would fire while typing in a field.
     static let removeShortcut = KeyboardShortcut(.delete, modifiers: .command)
-    /// Load Preview in an Add Skill sheet opened from a link: with macOS's Keyboard navigation off, Tab does not reach
-    /// the button.
+    /// Show Link Preview, and Load Preview or Show in an open Add Skill sheet: with macOS's Keyboard navigation off,
+    /// Tab does not reach a link's buttons.
     static let linkShortcut = KeyboardShortcut("n", modifiers: [.command, .shift])
 
     @FocusedValue(\.appStore) private var app
@@ -93,6 +93,15 @@ public struct SkillcaskCommands: Commands {
             Button(ShellCopy.addSkill) { app?.request(.addSkill(query: nil)) }
                 .keyboardShortcut("n")
                 .disabled(!canAddSkill)
+            Button(LinkCopy.menuShow) {
+                if let app, let runner {
+                    app.showLink(runner: runner)
+                }
+            }
+            .keyboardShortcut(Self.linkShortcut)
+            .disabled(!canShowLink)
+            Button(LinkCopy.menuDismiss) { app?.links.dismiss() }
+                .disabled(app?.links.held == nil)
             Button(ShellCopy.update) {
                 if let selected, selected.package != nil {
                     app?.request(.update(for: selected))
@@ -202,6 +211,12 @@ public struct SkillcaskCommands: Commands {
     private var canAddSkill: Bool {
         guard let app, let runner else { return false }
         return app.addSkillBlock(runner: runner) == nil
+    }
+
+    /// Show Link Preview (`AppStore.canShowLink(runner:)`); disabled without a focused window.
+    private var canShowLink: Bool {
+        guard let app, let runner else { return false }
+        return app.canShowLink(runner: runner)
     }
 
     private var isBusy: Bool {

@@ -152,7 +152,7 @@ import Testing
         app.receive(
             .package(Self.review), runner: runner,
             arrival: LinkArrival(at: .now - LinkInbox.openingLimit + .milliseconds(200)))
-        #expect(app.links.opensUntil != nil)
+        #expect(app.links.opensUntil != nil && app.linkOffer(runner: runner)?.canShow == false)
         await app.linkDeadline?.value
         #expect(app.links.held == .waiting(package: Self.review))
         app.selectedScope = .personal
@@ -189,14 +189,28 @@ import Testing
         let shown = try #require(app.presentation)
         app.receive(.package(Self.review), runner: runner)
         #expect(app.presentation == shown && app.links.held == .waiting(package: Self.review))
+        #expect(app.linkOffer(runner: runner)?.text == "Finish what is open in this window to show its preview.")
     }
 
     @Test func anInvalidLinkSaysNothingInALaterSheet() {
         let app = Boot.fixtures().app
         app.receive(.invalid, runner: runner)
+        #expect(app.linkOffer(runner: runner)?.place == .list)
         app.request(.addSkill(query: nil))
-        #expect(app.links.held == nil)
+        #expect(app.linkOffer(runner: runner) == nil)
         app.receive(.invalid, runner: runner)
-        #expect(app.links.held == .invalid, "it came while the sheet is open")
+        #expect(app.linkOffer(runner: runner)?.place == .sheet)
+    }
+
+    @Test func aWaitingLinkIsAnnouncedOnceHoweverManyWindowsAsk() {
+        let app = Boot.fixtures(sheet: .updateAll).app
+        #expect(app.linkAnnouncement(runner: runner) == nil)
+        app.receive(.package(Self.review), runner: runner)
+        #expect(
+            app.linkAnnouncement(runner: runner)
+                == "Link to acme/review-tools. Finish what is open in this window to show its preview.")
+        #expect(app.linkAnnouncement(runner: runner) == nil)
+        app.receive(.invalid, runner: runner)
+        #expect(app.linkAnnouncement(runner: runner)?.hasPrefix("This link isn’t valid.") == true)
     }
 }

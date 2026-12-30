@@ -257,6 +257,29 @@ import Testing
         return app
     }
 
+    /// Show Link Preview in the menu is for the open sheet's package, until its preview was asked for.
+    @Test(.timeLimit(.minutes(1))) func theMenuLoadsThePreviewOfTheOpenSheet() async throws {
+        let app = openedApp()
+        #expect(!app.canShowLink(runner: runner), "no sheet is drawn yet")
+        let search = await search(Self.link)
+        let window = window(search, app: app)
+        defer { window.close() }
+        #expect(app.canShowLink(runner: runner))
+        app.receive(.package("acme/pdf-tools"), runner: runner)
+        #expect(!app.canShowLink(runner: runner), "the strip in the sheet has Show for that one")
+        app.links.dismiss()
+        app.showLink(runner: runner)
+        await loaded(search)
+        settle(window)
+        #expect(await client.commands == [.info(.package(Self.package))])
+        #expect(!app.canShowLink(runner: runner), "nothing is left to ask for")
+
+        search.query = ""
+        app.searchAwaitingPreview = search
+        app.dismiss(try #require(app.presentation))
+        #expect(!app.canShowLink(runner: runner), "the sheet closed")
+    }
+
     /// Typing over the package ends the link: the sheet is a typed one, and the same link asks again.
     @Test(.timeLimit(.minutes(1))) func typingOverThePackageLetsTheSameLinkAskAgain() async {
         let app = openedApp()
@@ -273,5 +296,30 @@ import Testing
         search.query = Self.package
         settle(window)
         #expect(app.links.held == nil && app.links.shown == Self.package, "typed again, it asks for nothing more")
+    }
+
+    // MARK: - The list column
+
+    /// The strip is over the list and over the empty column of a project without skills.toml, and pushes no column
+    /// out of the smallest window (DESIGN.md, Layout).
+    @Test(.timeLimit(.minutes(1)), arguments: [Boot.apiScope, Boot.infraScope])
+    func theStripIsInTheListColumnOfEveryScope(scope: Scope) throws {
+        let stores = Boot.fixtures(selecting: scope, selection: nil)
+        stores.app.preloadSetUp()
+        let bare = MissingFolderHostTests.words(MissingFolderHostTests.window(stores))
+        #expect(!MissingFolderHostTests.has(bare, "Show Preview"), "\(bare)")
+        stores.app.links.receive(.package(Self.package))
+        _ = stores.app.links.opensNow(blockedBy: .busy)
+        let words = MissingFolderHostTests.words(MissingFolderHostTests.window(stores))
+        #expect(MissingFolderHostTests.has(words, "Link to acme"), "\(words)")
+        #expect(
+            MissingFolderHostTests.has(words, "Show Preview") && MissingFolderHostTests.has(words, "Dismiss"),
+            "\(words)")
+        try SidebarCardLayoutTests.withMainWindow(
+            updates: SidebarCardLayoutTests.updates(.init(consent: .declined)), stores: stores,
+            size: SidebarCardLayoutTests.minimumSize
+        ) { window in
+            try SidebarCardLayoutTests.expectColumnsFill(window)
+        }
     }
 }

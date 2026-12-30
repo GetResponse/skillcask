@@ -124,4 +124,22 @@ import Testing
         inbox.sheetOpened()
         #expect(inbox.package == Self.review, "a valid one is offered in the sheet")
     }
+
+    @Test func aLinkIsAnnouncedOnceAndNotWhileItOpensByItself() {
+        var inbox = LinkInbox()
+        #expect(inbox.announceOnce() == false)
+        inbox.receive(.package(Self.review), arrival: LinkArrival(at: Self.arrived))
+        #expect(inbox.announceOnce() == false, "its sheet says it")
+        #expect(inbox.opensNow(blockedBy: .busy, at: Self.arrived) == false)
+        #expect(inbox.announceOnce() == true)
+        #expect(inbox.announceOnce() == false, "a second window says nothing")
+        inbox.receive(.package(Self.review), arrival: LinkArrival(at: Self.arrived))
+        #expect(inbox.opensNow(blockedBy: .busy, at: Self.arrived) == false)
+        #expect(inbox.announceOnce() == false, "the same link again is no news")
+        inbox.dismiss()
+        inbox.receive(.package(Self.review), arrival: LinkArrival(isBehindPanel: true))
+        #expect(inbox.announceOnce() == true)
+        inbox.receive(.invalid)
+        #expect(inbox.announceOnce() == true)
+    }
 }

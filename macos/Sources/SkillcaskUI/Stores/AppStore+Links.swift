@@ -38,9 +38,20 @@ extension AppStore {
         }
     }
 
-    /// Show Preview on the waiting link: that press is the click its preview needs.
+    /// Whether `showLink(runner:)` has something to show: the waiting link once Add Skill can open, else the one in the
+    /// open sheet while its preview was not asked for. A link that waits in that sheet has the strip's Show.
+    func canShowLink(runner: ActionRunner) -> Bool {
+        links.package == nil ? searchAwaitingPreview != nil : addSkillBlock(runner: runner) == nil
+    }
+
+    /// Show Preview on the waiting link, or Show Link Preview for the open sheet's: that press is the click the
+    /// preview needs.
     func showLink(runner: ActionRunner) {
-        openHeldLink(loadsPreview: true, runner: runner)
+        if links.package == nil {
+            searchAwaitingPreview?.loadPreview()
+        } else {
+            openHeldLink(loadsPreview: true, runner: runner)
+        }
     }
 
     /// Opens Add Skill with the held link's package in the field. The link stays held while
@@ -50,5 +61,20 @@ extension AppStore {
             request(.addSkill(.link(package: package, loadsPreview: loadsPreview)))
         else { return }
         links.take()
+    }
+
+    // MARK: - What the user is told
+
+    /// What there is to say about the held link, and where (`LinkOffer.place`).
+    func linkOffer(runner: ActionRunner) -> LinkOffer? {
+        LinkOffer(
+            held: links.held, blockedBy: addSkillBlock(runner: runner), scope: selectedScope,
+            isRunning: runner.isRunning)
+    }
+
+    /// What VoiceOver is to hear about the held link now; nil when it heard it, from this window or another.
+    func linkAnnouncement(runner: ActionRunner) -> String? {
+        guard let offer = linkOffer(runner: runner), links.announceOnce() else { return nil }
+        return offer.spoken
     }
 }

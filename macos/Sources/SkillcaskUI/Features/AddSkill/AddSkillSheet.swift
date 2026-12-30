@@ -146,6 +146,9 @@ struct AddSkillSheet: View {
                 AccessibilityNotification.Announcement.link(LinkCopy.opened(package)).post()
             }
         }
+        .onChange(of: search.awaitsPreview, initial: true) { _, awaitsPreview in
+            app?.searchAwaitingPreview = awaitsPreview ? search : nil
+        }
         .onChange(of: search.info) { _, info in
             guard let package = search.linkedPackage, let info else { return }
             AccessibilityNotification.Announcement

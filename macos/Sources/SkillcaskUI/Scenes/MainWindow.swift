@@ -44,7 +44,7 @@ public struct MainWindow: View {
             SidebarView()
                 .navigationSplitViewColumnWidth(min: Size.sidebarMinWidth, ideal: Size.sidebarWidth)
         } content: {
-            content
+            ListColumn()
                 .navigationSplitViewColumnWidth(min: Size.listMinWidth, ideal: Size.listWidth)
         } detail: {
             detail
@@ -94,6 +94,7 @@ public struct MainWindow: View {
         Color.clear
             .sheet(isPresented: Binding(get: { app.isOnboarding }, set: { _ in })) {
                 CLIOnboardingSheet(state: OnboardingState.resolve(app.cli, binary: app.binary) ?? .missing)
+                    .waitingLinkNote()
             }
     }
 
@@ -136,18 +137,6 @@ public struct MainWindow: View {
     }
 
     // MARK: - Columns
-
-    /// The skills list, or the empty column (which still shows a failed run's banner), with
-    /// the Activity drawer (S15) at its bottom when shown.
-    private var content: some View {
-        ActivityPane {
-            if let store = app.selectedStore, isSetUp {
-                SkillListView(store: store)
-            } else {
-                NotSetUpColumn()
-            }
-        }
-    }
 
     @ViewBuilder private var detail: some View {
         if let store = app.selectedStore {
@@ -259,6 +248,7 @@ private struct AppUpdateHost: ViewModifier {
             ) { request in
                 if let installed = updates.installed {
                     AppUpdateSheet(version: request.version, installed: installed)
+                        .waitingLinkNote()
                 }
             }
     }
@@ -295,8 +285,17 @@ private struct LinkHost: ViewModifier {
                 links?.attach { app.receive($0, runner: runner, arrival: $1) }
                 // A link can come while every window is closed, and nothing here sees what changed until now.
                 app.settleLink(runner: runner)
+                announce()
             }
             .onChange(of: app.addSkillBlock(runner: runner)) { app.settleLink(runner: runner) }
+            .onChange(of: app.links.held) { announce() }
+    }
+
+    /// Once per link, wherever its strip shows; a later change of its text (a command ended) says nothing.
+    private func announce() {
+        if let said = app.linkAnnouncement(runner: runner) {
+            AccessibilityNotification.Announcement.link(said).post()
+        }
     }
 }
 

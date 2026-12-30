@@ -35,9 +35,18 @@ struct LinkInbox: Hashable {
     static let openingLimit = Duration.seconds(10)
 
     /// Nil when no link is held. A newer link replaces an older one, valid or not.
-    private(set) var held: Held?
+    private(set) var held: Held? {
+        didSet {
+            // The same link again is judged anew (`receive`), but is no news.
+            if held != oldValue, held?.package == nil || held?.package != oldValue?.package {
+                isAnnounced = false
+            }
+        }
+    }
     /// The package a link put in the open Add Skill sheet, while it is still what the sheet shows.
     private(set) var shown: String?
+    /// VoiceOver heard about the held link (`announceOnce()`).
+    private var isAnnounced = false
 
     /// The package held for the sheet, whether it opens by itself or waits for a click.
     var package: String? { held?.package }
@@ -102,5 +111,13 @@ struct LinkInbox: Hashable {
     /// Dismiss: forgets the held link, valid or not.
     mutating func dismiss() {
         held = nil
+    }
+
+    /// Whether VoiceOver is still to hear about the held link: true once per link, whichever window asks. One that
+    /// opens by itself says so in its sheet, or here once it waits.
+    mutating func announceOnce() -> Bool {
+        guard held != nil, opensUntil == nil, !isAnnounced else { return false }
+        isAnnounced = true
+        return true
     }
 }
