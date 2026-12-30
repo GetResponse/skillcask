@@ -251,6 +251,12 @@ fn rank(words: &[Word], name: &str, description: Option<&str>) -> Option<(Rank, 
     Some((Rank::Description { missing: missing.len() }, places.into_iter().min_by_key(|at| (at.start, Reverse(at.end)))))
 }
 
+/// Whether a query that found nothing may find something with fewer words: it has several, and one of
+/// `repos` wants them all, which Packagist's search does not (D79).
+pub fn fewer_words_may_match(query: &str, repos: &[Repository]) -> bool {
+    words(query).len() > 1 && !repos.iter().all(is_packagist)
+}
+
 fn glob(pattern: &str, s: &str) -> bool {
     let mut parts = pattern.split('*');
     let first = parts.next().unwrap_or("");
@@ -810,6 +816,18 @@ mod tests {
             assert_eq!(at(query, "acme/x", "Open a pull request.").as_deref(), Some("pull request"), "the longer of two: {query}");
         }
         assert_eq!(at("lint", "acme/lint", "Lint."), None);
+    }
+
+    #[test]
+    fn fewer_words_may_match_only_outside_packagist() {
+        let repo = |url: &str| Repository { url: url.into(), ..Default::default() };
+        let (packagist, other) = (repo(crate::manifest::PACKAGIST_URL), repo("https://h/r"));
+        assert!(fewer_words_may_match("review slides", &[other.clone(), packagist.clone()]));
+        assert!(!fewer_words_may_match("review slides", &[packagist]));
+        assert!(!fewer_words_may_match("review slides", &[]));
+        for one in ["review", "review REVIEW", " "] {
+            assert!(!fewer_words_may_match(one, std::slice::from_ref(&other)), "{one:?}");
+        }
     }
 
     fn p2() -> Value {

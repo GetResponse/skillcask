@@ -3157,6 +3157,9 @@ pub fn search(ctx: &Ctx, query: Option<&str>, json: bool, skills_sh: Option<bool
     }
     if results.is_empty() && found.is_empty() {
         println!("no skill packages match {query:?}");
+        if registry::fewer_words_may_match(query, &m.allowed_repositories()) {
+            ui::note("outside Packagist a package must match every word; try fewer words");
+        }
     }
     let agent = ui::agent();
     let mut rows: Vec<(String, String)> = results

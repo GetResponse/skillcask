@@ -478,6 +478,52 @@ fn search_gives_json_and_an_agent_the_whole_description() {
     assert!(p.ok(&["search", "plans"]).contains(&format!("acme/b\t{}\n", LATE.replace('\u{85}', " "))));
 }
 
+const FEWER_WORDS: &str = "note: outside Packagist a package must match every word; try fewer words\n";
+
+#[test]
+fn search_suggests_fewer_words_when_several_find_nothing() {
+    let s = Server::start();
+    let mut p = inline_project(&s, &[("acme/a", "Reviews code.")]);
+    let o = p.run(&["search", "review slides"]);
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "no skill packages match \"review slides\"\n");
+    assert_eq!(String::from_utf8_lossy(&o.stderr), FEWER_WORDS);
+    p.env.push(("SKILLCASK_AGENT".into(), "1".into()));
+    assert!(p.ok(&["search", "review slides"]).contains(FEWER_WORDS), "an agent too");
+}
+
+#[test]
+fn search_does_not_suggest_fewer_words_for_one_word() {
+    let s = Server::start();
+    let p = inline_project(&s, &[("acme/a", "Reviews code.")]);
+    for one in ["slides", "slides SLIDES"] {
+        assert_eq!(p.ok(&["search", one]), format!("no skill packages match {one:?}\n"));
+    }
+}
+
+#[test]
+fn search_does_not_suggest_fewer_words_with_json() {
+    let s = Server::start();
+    let p = inline_project(&s, &[("acme/a", "Reviews code.")]);
+    assert_eq!(p.ok(&["search", "review slides", "--json"]), "{\"results\":[],\"skills-sh\":null}\n");
+}
+
+#[test]
+fn search_does_not_suggest_fewer_words_when_skills_sh_finds_something() {
+    let s = Server::start();
+    let p = beta_project(&s);
+    let out = p.ok(&["search", "beta slides", "--skills-sh"]);
+    assert!(out.contains("github:owner/repo/beta") && !out.contains(FEWER_WORDS), "{out}");
+}
+
+/// The note is about repositories other than Packagist.
+#[test]
+fn search_does_not_suggest_fewer_words_without_a_repository_that_wants_every_word() {
+    let s = Server::start();
+    let p = Project::new(&s);
+    p.write("skills.toml", "[policy]\npackagist = false\n");
+    assert_eq!(p.ok(&["search", "review slides"]), "no skill packages match \"review slides\"\n");
+}
+
 #[test]
 fn search_ranks_inline_and_fetched_matches_together() {
     let s = Server::start();
