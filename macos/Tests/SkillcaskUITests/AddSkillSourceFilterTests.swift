@@ -6,8 +6,8 @@ import Testing
 @testable import SkillcaskUI
 
 /// The Add Skill sheet's source filter: the chips with their per-source counts, the filtered and sorted results, the
-/// selection a filter hides, the filter surviving a new query, and the header and empty-state copy. Client-side
-/// only: every test filters one `search --json` document. The scope is the api board's snapshot, whose repositories
+/// selection a filter hides, the filter surviving a new query, the header and empty-state copy, and what the sheet
+/// draws of them. Client-side only: every test filters one `search --json` document. The scope is the api board's snapshot, whose repositories
 /// are packagist and acme (allowed) and github (blocked).
 @Suite @MainActor struct AddSkillSourceFilterTests {
     typealias Chip = SearchStore.SourceChip
@@ -94,6 +94,19 @@ import Testing
         return search
     }
 
+    /// The body of the empty state for what `search` holds.
+    static func emptyBody(_ search: SearchStore) -> String {
+        AddSkillCopy.noResultsBody(searched: search.searchedSources.map(\.name), skillsSh: search.skillsShNote)
+    }
+
+    /// The words the whole sheet draws for `search`, read back from its pixels.
+    static func drawn(_ search: SearchStore) -> String {
+        MissingFolderHostTests.words(
+            AddSkillSheet(search: search).environment(ActionRunner(queue: MutationQueue())), size: Size.addSkillSheet
+        )
+        .joined(separator: " ")
+    }
+
     // MARK: - Chips
 
     @Test func chipsAreTheAllowedRepositoriesThenSkillsShThenUnmatchedSourcesWithTheirCounts() {
@@ -158,6 +171,20 @@ import Testing
         let search = loaded()
         #expect(search.repositories.contains { $0.name == "github" && !$0.allowed }, "api's policy blocks github")
         #expect(!search.sourceChips.contains { $0.name == "github" || $0.kind == .github })
+    }
+
+    @Test func aBlockedComposerRepositoryIsNeitherAChipNorNamedInTheEmptyState() {
+        let search = loaded(
+            Self.packagistOnlyJSON(skillsSh: false), repositories: [("packagist", true), ("acme", false)])
+        #expect(search.sourceChips == [Chip(name: "packagist", kind: .packagist, count: 1)], "acme gets a pill")
+        #expect(Self.emptyBody(search) == "in packagist.")
+    }
+
+    @Test func aComposerRepositoryNamedGithubDoesNotMakeSkillsShAsked() {
+        let search = loaded(
+            Self.packagistOnlyJSON(skillsSh: true), repositories: [("packagist", true), ("github", true)])
+        #expect(search.sourceChips.map(\.name) == ["packagist", "github"], "the type decides, not the name")
+        #expect(Self.emptyBody(search).hasPrefix("in packagist and github. skills.sh was not searched"))
     }
 
     @Test func aResultFromTheBlockedRepositoryIsNoChipAndCountsOnlyInTheTotal() {
@@ -439,8 +466,7 @@ import Testing
                 repositories: names.map { ($0, true) } + [("team/tools", true)]
                     + (github.map { [("github", $0)] } ?? []),
                 types: ["github": "github", "team/tools": "git"])
-            return AddSkillCopy.noResultsBody(
-                searched: search.searchedSources.map(\.name), skillsSh: search.skillsShNote)
+            return Self.emptyBody(search)
         }
         for (names, list) in [(["packagist"], "in packagist"), (["acme", "packagist"], "in acme and packagist")] {
             #expect(body(names, skillsSh: false) == "\(list).\(off)")
@@ -472,9 +498,34 @@ import Testing
         let undecided = DesignFixtures.decode(SearchDocument.self, json: #"{"results":[],"skills-sh":null}"#)
         search.preload(query: "jira", results: .loaded(undecided), skillsSh: .enabled)
         #expect(search.sourceChips == [Chip(name: "packagist", kind: .packagist, count: 0)])
-        let body = AddSkillCopy.noResultsBody(
-            searched: search.searchedSources.map(\.name), skillsSh: search.skillsShNote)
-        #expect(body == "in packagist.")
+        #expect(Self.emptyBody(search) == "in packagist.")
+    }
+
+    // MARK: - Drawn
+
+    /// The opposite state is held against it, so a missing pill is the state and not words the reader cannot read.
+    @Test(.timeLimit(.minutes(1))) func theSheetDrawsThePillOfABlockedGitHub() {
+        func text(gitHubAllowed: Bool) -> String {
+            Self.drawn(
+                loaded(
+                    Self.packagistOnlyJSON(skillsSh: true),
+                    repositories: [("packagist", true), ("github", gitHubAllowed)], types: ["github": "github"]))
+        }
+        let blocked = text(gitHubAllowed: false)
+        #expect(blocked.contains("blocked by policy"), "\(blocked)")
+        let allowed = text(gitHubAllowed: true)
+        #expect(!allowed.contains("blocked by policy"), "\(allowed)")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theSheetsEmptyStateNamesOnlyAskedSourcesAndSaysWhySkillsShWasNot() {
+        let text = Self.drawn(
+            loaded(
+                #"{"results":[],"skills-sh":true}"#,
+                repositories: [("packagist", true), ("github", false), ("team/tools", true)],
+                types: ["github": "github", "team/tools": "git"]))
+        #expect(text.contains("in packagist"), "\(text)")
+        #expect(!text.contains("packagist and"), "the git skill was not asked: \(text)")
+        #expect(text.contains("was not searched"), "\(text)")
     }
 
     // MARK: - Chip bar
