@@ -11,7 +11,7 @@ import SkillcaskDomain
 /// `allSkillsAdded`, `everySkillAdded`, `selectionKept`, `oneSkillAdded`, `otherSkillsIn`, `addOne`, `showOutput`, `waitingForOutput`,
 /// `couldNotAdd`, `added(package:)`, `addedSoFar`, `status(_:count:)`, `summary(done:scope:)`, `done`,
 /// `footerPersonal`,
-/// `willInstall`, `noResultsBody` for skills.sh on or undecided, the rule label `upToNextMinor`, `branchLabel`,
+/// `willInstall`, `noResultsBody` but for skills.sh off, the rule label `upToNextMinor`, `branchLabel`,
 /// `branchProblem`, the Branch form of `ruleNote`, and the accessibility labels `ruleHint` and `installedHint`.
 /// "Exact", "Latest" and "Branch" are Flow-F2's ("Up to next major (default) / Exact / Latest / Branch").
 ///
@@ -144,16 +144,25 @@ public enum AddSkillCopy {
         "No results for “\(query)”"
     }
 
-    /// `in packagist and acme. skills.sh is off; turn it on in Settings › Search to include it.` With skills.sh on
-    /// it names it among the sources; undecided, it names the repositories only (invented variants).
-    public static func noResultsBody(sources: [String], skillsShOn: Bool?) -> String {
-        switch skillsShOn {
-        case true?:
-            return "in \(OutcomeCopy.list(sources + ["skills.sh"]))."
-        case false?:
-            return "in \(OutcomeCopy.list(sources)). skills.sh is off; turn it on in Settings › Search to include it."
-        case nil:
-            return "in \(OutcomeCopy.list(sources))."
+    /// What `noResultsBody` adds about skills.sh when it was not searched.
+    public enum SkillsShNote: Hashable, Sendable {
+        case none
+        /// Off, and turning it on would search it.
+        case off
+        /// On, but the CLI left it out: GitHub is not an allowed source.
+        case notSearched
+    }
+
+    /// `in packagist and acme. skills.sh is off; turn it on in Settings › Search to include it.` `searched` holds
+    /// skills.sh too when it was asked. Invented: the sentence without a note, `No source was searched.` for none,
+    /// and `notSearched`, after the CLI's own note.
+    public static func noResultsBody(searched: [String], skillsSh: SkillsShNote) -> String {
+        let body = searched.isEmpty ? "No source was searched." : "in \(OutcomeCopy.list(searched))."
+        return switch skillsSh {
+        case .none: body
+        case .off: "\(body) skills.sh is off; turn it on in Settings › Search to include it."
+        case .notSearched:
+            "\(body) skills.sh was not searched: its skills are on GitHub, which is not an allowed source here."
         }
     }
 

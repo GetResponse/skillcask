@@ -1292,7 +1292,7 @@ private func deselect(_ results: String) -> String {
         #expect(AddSkillCopy.elapsed(7) == "0:07" && AddSkillCopy.elapsed(75) == "1:15")
         #expect(AddSkillCopy.addButton(skills: 2) == "Add 2 Skills" && AddSkillCopy.addButton(skills: nil) == "Add")
         #expect(
-            AddSkillCopy.noResultsBody(sources: ["packagist", "acme"], skillsShOn: false)
+            AddSkillCopy.noResultsBody(searched: ["packagist", "acme"], skillsSh: .off)
                 == "in packagist and acme. skills.sh is off; turn it on in Settings › Search to include it.")
         #expect(AddSkillCopy.added(package: "a/b", skills: [], version: nil) == "Added a/b")
     }

@@ -95,10 +95,10 @@ public enum SettingsCopy {
             + "GitHub results appear only where policy allows them."
     }
 
-    /// The names the sentence gives for a project: its allowed sources, without Packagist and GitHub, which the
-    /// sentence names apart.
+    /// The names the sentence gives for a project: the allowed repositories `search` asks, without Packagist,
+    /// which the sentence names apart (as it does GitHub, never asked itself).
     public static func projectSources(_ repositories: [StatusDocument.Repository]) -> [String] {
-        repositories.filter { $0.allowed && $0.name != "packagist" && $0.type != "github" }.map(\.name)
+        repositories.filter { $0.allowed && $0.isSearched && $0.name != "packagist" }.map(\.name)
     }
 
     public static let searchFooter =

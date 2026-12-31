@@ -7,7 +7,10 @@ import SwiftUI
 /// results is dimmed and disabled unless it is the active one, so the filter can always be cleared; clicking the
 /// active chip goes back to All. Unlike the Skills list, which dims for offline and keeps its chips selectable, a
 /// dimmed chip here would only show an empty list. A repository the policy blocks follows the chips as a plain,
-/// non-interactive pill: its results count only in All.
+/// non-interactive pill: its results count only in All. GitHub, which `search` never asks, has no chip but keeps
+/// that pill: while it is blocked the CLI does not ask skills.sh either, and the pill says why beside the results.
+/// A search without results, which hides the bar unless a filter is active, says it in the empty state
+/// (`AddSkillCopy.noResultsBody`).
 struct SourceFilterBar: View {
     let search: SearchStore
 
