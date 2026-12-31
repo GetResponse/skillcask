@@ -227,7 +227,7 @@ import SkillcaskDomain
 
     /// Load Preview on a link's package, the click its `info` waited for.
     func loadPreview() {
-        guard awaitsPreview, source != nil, let package = linkedPackage else { return }
+        guard canLoadPreview, let package = linkedPackage else { return }
         linked[package] = false
         schedule(after: .zero)
     }
@@ -261,6 +261,12 @@ import SkillcaskDomain
     /// The field names a link's package and nothing ran for it yet: `loadPreview()`, a click in the app, starts it.
     var awaitsPreview: Bool {
         linkedPackage.flatMap { linked[$0] } ?? false
+    }
+
+    /// Whether `loadPreview()` has something to look up, for its button and for Show Link Preview: not while a
+    /// constraint is half typed (`vendor/name@`).
+    var canLoadPreview: Bool {
+        awaitsPreview && source != nil
     }
 
     /// The link's package while the user is still to check that it is the one they want: until it was added.

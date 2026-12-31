@@ -326,7 +326,58 @@ import Testing
         search.query = ""
         app.searchAwaitingPreview = search
         app.dismiss(try #require(app.presentation))
-        #expect(!app.canShowLink(runner: runner), "the sheet closed")
+        #expect(app.searchAwaitingPreview == nil && !app.canShowLink(runner: runner), "the sheet closed")
+    }
+
+    /// Show Link Preview and Load Preview are enabled together: not while the field holds no source to look up.
+    @Test(.timeLimit(.minutes(1))) func theMenuIsDisabledWhileThereIsNothingToLookUp() async {
+        let app = openedApp()
+        let search = await search(Self.link)
+        let window = window(search, app: app)
+        defer { window.close() }
+        for (text, isEnabled) in [("", true), ("@", false), (" @1.2.0", false), ("@1.2.0", true)] {
+            search.query = Self.package + text
+            settle(window)
+            #expect(app.searchAwaitingPreview === search, "\(text)")
+            #expect(app.canShowLink(runner: runner) == isEnabled, "\(text)")
+            #expect(search.canLoadPreview == isEnabled, "\(text)")
+        }
+        #expect(await client.commands.isEmpty)
+    }
+
+    /// Load Preview's own state, seen by its key: a disabled button leaves the key alone.
+    @Test(.timeLimit(.minutes(1))) func loadPreviewIsDisabledWhileThereIsNothingToLookUp() async throws {
+        let search = await search(Self.link)
+        let window = window(search)
+        defer { window.close() }
+        // The enabled button comes last: its key loads the preview.
+        for (text, isEnabled) in [("@", false), (" @1.2.0", false), ("", true)] {
+            search.query = Self.package + text
+            settle(window)
+            let event = try Self.key("n", code: 45, [.command, .shift], in: window)
+            #expect(window.performKeyEquivalent(with: event) == isEnabled, "\(text)")
+            await loaded(search)
+            #expect(await client.commands.isEmpty != isEnabled, "\(text)")
+        }
+        #expect(await client.commands == [.info(.package(Self.package))])
+    }
+
+    /// The click is still to be made after one that had nothing to look up, and is made once.
+    @Test(.timeLimit(.minutes(1)), arguments: ["@", " @1.2.0"])
+    func aPressWithNothingToLookUpKeepsThePreviewWaiting(text: String) async {
+        let search = await search(Self.link)
+        search.query = Self.package + text
+        search.loadPreview()
+        await loaded(search)
+        #expect(search.awaitsPreview && !search.canLoadPreview)
+        search.query = Self.package
+        await loaded(search)
+        #expect(search.canLoadPreview)
+        #expect(await client.commands.isEmpty)
+        search.loadPreview()
+        await loaded(search)
+        #expect(!search.canLoadPreview, "nothing is left to ask for")
+        #expect(await client.commands == [.info(.package(Self.package))])
     }
 
     /// Typing over the package ends the link: the sheet is a typed one, and the same link asks again.

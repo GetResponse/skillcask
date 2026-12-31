@@ -110,7 +110,7 @@ struct ResultPreview: View {
                 .keyboardShortcut(hasKey ? SkillcaskCommands.linkShortcut : nil)
                 .buttonStyle(.bordered)
                 .help(hasKey ? LinkCopy.loadPreviewHelp : "")
-                .disabled(search.source == nil)
+                .disabled(!search.canLoadPreview)
         }
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)

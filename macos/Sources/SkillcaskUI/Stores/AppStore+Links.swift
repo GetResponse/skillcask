@@ -39,9 +39,9 @@ extension AppStore {
     }
 
     /// Whether `showLink(runner:)` has something to show: the waiting link once Add Skill can open, else the one in the
-    /// open sheet while its preview was not asked for. A link that waits in that sheet has the strip's Show.
+    /// open sheet while its Load Preview can be pressed. A link that waits in that sheet has the strip's Show.
     func canShowLink(runner: ActionRunner) -> Bool {
-        links.package == nil ? searchAwaitingPreview != nil : addSkillBlock(runner: runner) == nil
+        links.package == nil ? searchAwaitingPreview?.canLoadPreview == true : addSkillBlock(runner: runner) == nil
     }
 
     /// Show Preview on the waiting link, or Show Link Preview for the open sheet's: that press is the click the
