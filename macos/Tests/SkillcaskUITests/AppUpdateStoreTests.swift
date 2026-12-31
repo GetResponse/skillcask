@@ -353,6 +353,18 @@ import Testing
         #expect(!Workspace.isMainScene(nil))
     }
 
+    /// AppKit answers `canBecomeMain` with false for a minimized window; without it a second main window opened.
+    @Test func aMinimizedMainWindowComesBackInsteadOfASecondOne() {
+        typealias Info = Workspace.WindowInfo
+        let minimized = Info.canBeMain(canBecomeMain: false, isVisible: false, isMinimized: true)
+        #expect(minimized)
+        #expect(
+            Workspace.mainWindowChoice([Info(isMainScene: true, isKey: false, canBeMain: minimized)]) == .raise(0))
+        #expect(Info.canBeMain(canBecomeMain: true, isVisible: true, isMinimized: false))
+        #expect(!Info.canBeMain(canBecomeMain: true, isVisible: false, isMinimized: false), "closed")
+        #expect(!Info.canBeMain(canBecomeMain: false, isVisible: true, isMinimized: false))
+    }
+
     /// `Update to X…` re-checks with the sheet open: a newer answer replaces the version it offers.
     @Test func aNewerAnswerUpdatesTheOpenSheet() async {
         await answer(#"{"version":"0.10.2","latest":"0.10.4","newer":true}"#)
