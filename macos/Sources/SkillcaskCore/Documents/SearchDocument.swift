@@ -9,7 +9,8 @@ public struct SearchDocument: Decodable, Hashable, Sendable {
         public let installs: Int?
     }
 
-    /// Whether skills.sh was searched, and whether the user has ever decided (`[search] skills-sh` in config.toml).
+    /// The `[search] skills-sh` setting of config.toml, and whether the user has ever decided. `enabled` does not
+    /// mean skills.sh was searched: the CLI leaves it out where GitHub is not an allowed source.
     public enum SkillsSh: Hashable, Sendable {
         /// The key was `null`: the CLI asks; the app shows the consent card.
         case undecided

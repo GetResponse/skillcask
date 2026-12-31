@@ -46,6 +46,14 @@ import Testing
         ],"skills-sh":true}
         """
 
+    /// One Packagist result, with skills.sh on or off in config.toml.
+    static func packagistOnlyJSON(skillsSh: Bool) -> String {
+        """
+        {"results":[{"name":"netresearch/agent-jira-skill","description":null,"source":"packagist",\
+        "installs":null}],"skills-sh":\(skillsSh)}
+        """
+    }
+
     func search(debounce: Duration = .zero) -> SearchStore {
         let capabilities = Capabilities(version: Capabilities.minimum)
         let store = ScopeStore(scope: scope, client: client, capabilities: capabilities) { _ in SkillText.parse("") }
@@ -62,10 +70,14 @@ import Testing
         return search
     }
 
-    /// A scope whose only repositories are `repositories`, in that order.
-    static func snapshot(_ repositories: [(name: String, allowed: Bool)]) -> ScopeSnapshot {
+    /// A scope whose only repositories are `repositories`, in that order: Composer repositories, except those `types`
+    /// names another type for.
+    static func snapshot(
+        _ repositories: [(name: String, allowed: Bool)], types: [String: String] = [:]
+    ) -> ScopeSnapshot {
         let rows = repositories.map {
-            #"{"name":"\#($0.name)","type":"vcs","url":"https://example.com/","allowed":\#($0.allowed)}"#
+            let type = types[$0.name] ?? "composer"
+            return #"{"name":"\#($0.name)","type":"\#(type)","url":"https://example.com/","allowed":\#($0.allowed)}"#
         }
         let status = DesignFixtures.decode(
             StatusDocument.self,
@@ -74,23 +86,72 @@ import Testing
     }
 
     /// A store on a scope with `repositories`, showing `json` for "jira".
-    func loaded(_ json: String, repositories: [(name: String, allowed: Bool)]) -> SearchStore {
+    func loaded(
+        _ json: String, repositories: [(name: String, allowed: Bool)], types: [String: String] = [:]
+    ) -> SearchStore {
         let search = loaded(json)
-        search.store.preload(snapshot: Self.snapshot(repositories))
+        search.store.preload(snapshot: Self.snapshot(repositories, types: types))
         return search
     }
 
     // MARK: - Chips
 
     @Test func chipsAreTheAllowedRepositoriesThenSkillsShThenUnmatchedSourcesWithTheirCounts() {
-        let search = loaded()
+        let json = """
+            {"results":[\
+            {"name":"team/jira-internal","description":null,"source":"internal","installs":null},\
+            {"name":"github:ankit/jira-helper","description":null,"source":"skills.sh","installs":900},\
+            {"name":"acme/jira-triage","description":null,"source":"acme","installs":38},\
+            {"name":"acme/jira-board","description":null,"source":"ACME","installs":null},\
+            {"name":"netresearch/agent-jira-skill","description":null,"source":"packagist","installs":4100}\
+            ],"skills-sh":true}
+            """
+        let search = loaded(
+            json, repositories: [("packagist", true), ("acme", true), ("github", true)],
+            types: ["github": "github"])
         #expect(
             search.sourceChips == [
-                Chip(name: "packagist", kind: .packagist, count: 2),
+                Chip(name: "packagist", kind: .packagist, count: 1),
                 Chip(name: "acme", kind: .custom("acme"), count: 2),
                 Chip(name: "skills.sh", kind: .skillsSh, count: 1),
                 Chip(name: "internal", kind: .custom("internal"), count: 1),
-            ])
+            ], "whatever the order of the results")
+    }
+
+    @Test func aRepositorySearchNeverAsksIsNotAChip() {
+        let search = loaded(
+            Self.pdfJSON,
+            repositories: [("packagist", true), ("acme", true), ("github", true), ("team/tools", true)],
+            types: ["github": "github", "team/tools": "git"])
+        #expect(
+            search.sourceChips == [
+                Chip(name: "packagist", kind: .packagist, count: 1),
+                Chip(name: "acme", kind: .custom("acme"), count: 0),
+                Chip(name: "skills.sh", kind: .skillsSh, count: 1),
+            ], "acme is searched and found nothing; github and the git skill are never searched")
+    }
+
+    @Test func aComposerRepositoryNamedGithubIsAChip() {
+        let search = loaded(
+            Self.packagistOnlyJSON(skillsSh: false), repositories: [("packagist", true), ("github", true)])
+        #expect(
+            search.sourceChips == [
+                Chip(name: "packagist", kind: .packagist, count: 1),
+                Chip(name: "github", kind: .github, count: 0),
+            ], "the type decides, not the name")
+    }
+
+    @Test func skillsShIsNoChipWhileGitHubIsBlockedWhosePillSaysWhy() {
+        let search = loaded(
+            Self.packagistOnlyJSON(skillsSh: true), repositories: [("packagist", true), ("github", false)],
+            types: ["github": "github"])
+        #expect(search.sourceChips == [Chip(name: "packagist", kind: .packagist, count: 1)])
+        #expect(search.repositories.filter { !$0.allowed }.map(\.name) == ["github"], "the pill")
+    }
+
+    @Test func skillsShIsNoChipInAScopeWithoutGitHub() {
+        let search = loaded(Self.packagistOnlyJSON(skillsSh: true), repositories: [("packagist", true)])
+        #expect(search.sourceChips == [Chip(name: "packagist", kind: .packagist, count: 1)], "github = false")
     }
 
     @Test func aBlockedRepositoryIsNotAChip() {
@@ -117,16 +178,18 @@ import Testing
     }
 
     @Test func skillsShIsAChipOnlyWhenEnabled() {
-        let json = """
-            {"results":[{"name":"netresearch/agent-jira-skill","description":null,"source":"packagist",\
-            "installs":null}],"skills-sh":false}
-            """
-        let search = loaded(json)
+        let packagist = Chip(name: "packagist", kind: .packagist, count: 1)
+        func chips(skillsSh: Bool) -> [Chip] {
+            loaded(
+                Self.packagistOnlyJSON(skillsSh: skillsSh), repositories: [("packagist", true), ("github", true)],
+                types: ["github": "github"]
+            )
+            .sourceChips
+        }
+        #expect(chips(skillsSh: false) == [packagist])
         #expect(
-            search.sourceChips == [
-                Chip(name: "packagist", kind: .packagist, count: 1),
-                Chip(name: "acme", kind: .custom("acme"), count: 0),
-            ])
+            chips(skillsSh: true) == [packagist, Chip(name: "skills.sh", kind: .skillsSh, count: 0)],
+            "asked, and found nothing")
     }
 
     @Test func aResultWithoutASourceCountsOnlyInTheTotal() {
@@ -198,7 +261,9 @@ import Testing
             {"results":[{"name":"github:ankit/jira-helper","description":null,"source":"skills.sh",\
             "installs":null}],"skills-sh":true}
             """
-        let search = loaded(json, repositories: [("packagist", true), ("skills.sh", true)])
+        let search = loaded(
+            json, repositories: [("packagist", true), ("skills.sh", true), ("github", true)],
+            types: ["github": "github"])
         #expect(
             search.sourceChips == [
                 Chip(name: "packagist", kind: .packagist, count: 0),
@@ -329,6 +394,8 @@ import Testing
         #expect(search.filteredResults.isEmpty && search.totalResultCount == 2)
         #expect(search.isFilterEmpty)
         #expect(search.sourceChips.last == Chip(name: "internal", kind: .custom("internal"), count: 0))
+        search.sourceFilter = nil
+        #expect(!search.sourceChips.contains { $0.name == "internal" }, "once cleared, its chip goes")
     }
 
     @Test func anEmptyFilterNeedsALoadedDocumentAndAFilter() {
@@ -359,6 +426,55 @@ import Testing
         #expect(AddSkillCopy.resultsElsewhere(1) == "1 result from another source.")
         #expect(AddSkillCopy.resultsElsewhere(0) == "Nothing matched in any source.")
         #expect(EmptyCopy.showAll == "Show All")
+    }
+
+    @Test func theEmptyStateNamesTheSourcesSearchAskedAndWhySkillsShWasNot() {
+        let off = " skills.sh is off; turn it on in Settings › Search to include it."
+        let notSearched =
+            " skills.sh was not searched: its skills are on GitHub, which is not an allowed source here."
+        /// The body for a scope with `names` allowed beside a git skill, and GitHub allowed, blocked or absent (nil).
+        func body(_ names: [String], skillsSh: Bool?, github: Bool? = true) -> String {
+            let search = loaded(
+                #"{"results":[],"skills-sh":\#(skillsSh.map(String.init) ?? "null")}"#,
+                repositories: names.map { ($0, true) } + [("team/tools", true)]
+                    + (github.map { [("github", $0)] } ?? []),
+                types: ["github": "github", "team/tools": "git"])
+            return AddSkillCopy.noResultsBody(
+                searched: search.searchedSources.map(\.name), skillsSh: search.skillsShNote)
+        }
+        for (names, list) in [(["packagist"], "in packagist"), (["acme", "packagist"], "in acme and packagist")] {
+            #expect(body(names, skillsSh: false) == "\(list).\(off)")
+            #expect(body(names, skillsSh: nil) == "\(list).")
+            for github in [false, nil] {
+                #expect(body(names, skillsSh: true, github: github) == "\(list).\(notSearched)")
+                #expect(body(names, skillsSh: false, github: github) == "\(list).", "turning it on changes nothing")
+                #expect(body(names, skillsSh: nil, github: github) == "\(list).")
+            }
+        }
+        #expect(body(["packagist"], skillsSh: true) == "in packagist and skills.sh.")
+        #expect(body(["acme", "packagist"], skillsSh: true) == "in acme, packagist and skills.sh.")
+        #expect(body([], skillsSh: true) == "in skills.sh.")
+        #expect(body([], skillsSh: false) == "No source was searched.\(off)")
+        #expect(body([], skillsSh: nil) == "No source was searched.")
+        for github in [false, nil] {
+            #expect(body([], skillsSh: true, github: github) == "No source was searched.\(notSearched)")
+            #expect(body([], skillsSh: false, github: github) == "No source was searched.")
+            #expect(body([], skillsSh: nil, github: github) == "No source was searched.")
+        }
+    }
+
+    /// The consent card's answer always finishes; when it lands under a newer query's results, those were searched
+    /// without skills.sh.
+    @Test func skillsShIsNoSourceOfResultsSearchedBeforeItWasTurnedOn() {
+        let search = search()
+        search.store.preload(
+            snapshot: Self.snapshot([("packagist", true), ("github", true)], types: ["github": "github"]))
+        let undecided = DesignFixtures.decode(SearchDocument.self, json: #"{"results":[],"skills-sh":null}"#)
+        search.preload(query: "jira", results: .loaded(undecided), skillsSh: .enabled)
+        #expect(search.sourceChips == [Chip(name: "packagist", kind: .packagist, count: 0)])
+        let body = AddSkillCopy.noResultsBody(
+            searched: search.searchedSources.map(\.name), skillsSh: search.skillsShNote)
+        #expect(body == "in packagist.")
     }
 
     // MARK: - Chip bar

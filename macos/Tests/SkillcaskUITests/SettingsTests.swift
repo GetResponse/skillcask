@@ -364,6 +364,16 @@ import Testing
 
     // MARK: - Copy
 
+    @Test func sourcesSentenceNamesOnlyRepositoriesSearchAsks() {
+        let repositories =
+            AddSkillSourceFilterTests.snapshot(
+                [("acme", true), ("internal", false), ("github", true), ("team/tools", true), ("packagist", true)],
+                types: ["github": "github", "team/tools": "git"]
+            )
+            .repositories
+        #expect(SettingsCopy.projectSources(repositories) == ["acme"], "not GitHub, a git skill or a blocked one")
+    }
+
     @Test func sourcesSentenceNamesTheProjectsOwnSources() {
         #expect(SettingsCopy.projectSources(DesignFixtures.api.repositories) == ["acme"])
         #expect(

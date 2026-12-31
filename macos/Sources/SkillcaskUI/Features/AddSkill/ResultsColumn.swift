@@ -63,23 +63,13 @@ struct ResultsColumn: View {
             EmptyState(
                 icon: nil, title: AddSkillCopy.noResults(search.term ?? search.query),
                 body: AddSkillCopy.noResultsBody(
-                    sources: search.repositories.filter(\.allowed).map(\.name),
-                    skillsShOn: Self.skillsShOn(document.skillsSh)))
+                    searched: search.searchedSources.map(\.name), skillsSh: search.skillsShNote))
         case .loaded:
             if let filter = search.sourceFilter, search.isFilterEmpty {
                 filterEmptyState(filter)
             } else {
                 list
             }
-        }
-    }
-
-    /// The consent answer as the empty state words it: nil while undecided or unknown.
-    static func skillsShOn(_ state: SearchDocument.SkillsSh) -> Bool? {
-        switch state {
-        case .enabled: true
-        case .disabled: false
-        case .undecided, .unknown: nil
         }
     }
 

@@ -540,14 +540,21 @@ them by number; the numbers have gaps.
   by its new name: its result does not read Installed, and an add that leaves the scope without the
   skill it named is neither worded, counted nor selected as that skill.
 - Add Skill's source filter is client-side over one `search` document: All, then one chip per
-  allowed repository, skills.sh when searched and any other source the results name, each with its
-  count. Single select; clicking the active chip goes back to All. The filter persists across
+  allowed repository that `search` asks (type `composer`, Packagist included), skills.sh when
+  searched and any other source the results name, each with its count. GitHub gets no chip: `search`
+  never asks it, and its skills are found through skills.sh; nor does a plain git skill of
+  skills.toml. Single select; clicking the active chip goes back to All. The filter persists across
   queries within a sheet; a new sheet starts on All. A chip with no results is dimmed and disabled
   unless it is the active one. The Skills list's `FilterChipBar` dims Updates offline but keeps it
   clickable; this difference is on purpose, since a dead chip here could only show an empty list.
-  Blocked repositories stay non-interactive pills after the chips; their results, and results
-  without a source, count only in All. A filter with no results shows "No results from <source>"
-  with Show All.
+  Blocked repositories stay non-interactive pills after the chips, GitHub too: while it is blocked
+  skills.sh is not asked either and has no chip, and beside results the pill says why. With
+  `github = false` there is no pill, and only the empty state says it.
+  Results of a blocked repository, and results without a source, count only in All. A filter with no
+  results shows "No results from <source>" with Show All. A search with no results hides the row
+  unless a filter is active; its text names the sources that were asked, by the same rule, and says
+  when skills.sh is on but was not asked. It advises turning skills.sh on only where that would
+  search it.
 - Settings (⌘,) is the standard Settings window: CLI path and version, the skills.sh switch, GitHub
   sign-in (`auth set` / `auth remove`), the environment table, and the size of the adopted copies.
   Global (no board) lists every key of `-g config --json` with its layer and changes it through

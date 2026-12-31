@@ -257,17 +257,14 @@ import SkillcaskDomain
         return sourceFilter != nil && filteredResults.isEmpty
     }
 
-    /// The header's filter chips: the allowed repositories in their order, skills.sh when it is searched, the other
-    /// sources the results name (first seen first), then the active filter when nothing else matches it, so its
-    /// chip stays. A blocked repository's results, and results without a source, count only in All.
+    /// The header's filter chips: `searchedSources`, the other sources the results name (first seen first), then the
+    /// active filter when nothing else matches it, so its chip stays. A blocked repository's results, and results
+    /// without a source, count only in All.
     var sourceChips: [SourceChip] {
         guard case .loaded(let document) = results else { return [] }
-        var chips: [(name: String, kind: SourceKind)] = repositories.filter(\.allowed).map { ($0.name, $0.kind) }
+        var chips = searchedSources
         func isChip(_ source: String) -> Bool {
             chips.contains { Self.source(source, matches: $0.name) }
-        }
-        if skillsSh == .enabled, !isChip("skills.sh") {
-            chips.append(("skills.sh", .skillsSh))
         }
         for source in document.results.compactMap(\.source) where !isChip(source) && !isBlocked(source) {
             chips.append((source, SourceKind(parsing: source)))
@@ -363,6 +360,46 @@ import SkillcaskDomain
         let all = store.snapshot?.repositories ?? []
         return (all.filter(\.allowed) + all.filter { !$0.allowed })
             .map { ($0.name, SourceKind(parsing: $0.name), $0.allowed) }
+    }
+
+    /// The sources the loaded search asked: the allowed repositories `search` asks (`Repository.isSearched`) in the
+    /// CLI's order, then skills.sh. Each gets a chip, and the empty state names them.
+    var searchedSources: [(name: String, kind: SourceKind)] {
+        var sources = (store.snapshot?.repositories ?? []).filter { $0.allowed && $0.isSearched }
+            .map { (name: $0.name, kind: SourceKind(parsing: $0.name)) }
+        if asksSkillsSh, !sources.contains(where: { Self.source("skills.sh", matches: $0.name) }) {
+            sources.append(("skills.sh", .skillsSh))
+        }
+        return sources
+    }
+
+    /// What the empty state adds about skills.sh when the loaded search did not ask it. Nothing where turning it on
+    /// would change nothing, and nothing while the user has not decided (the consent card asks).
+    var skillsShNote: AddSkillCopy.SkillsShNote {
+        switch loadedSkillsSh {
+        case .enabled: isGitHubAllowed ? .none : .notSearched
+        case .disabled: isGitHubAllowed ? .off : .none
+        case .undecided, .unknown: .none
+        }
+    }
+
+    /// The loaded search asked skills.sh: it is on, and GitHub, where its skills are, is an allowed source. The CLI
+    /// leaves it out otherwise (`search` in `src/commands.rs`), though its document still says `"skills-sh":true`.
+    private var asksSkillsSh: Bool {
+        loadedSkillsSh == .enabled && isGitHubAllowed
+    }
+
+    /// The setting the loaded document was searched with. Not `skillsSh`, which a consent answer that lands after a
+    /// newer query changes under that query's results.
+    private var loadedSkillsSh: SearchDocument.SkillsSh {
+        guard case .loaded(let document) = results else { return .unknown }
+        return document.skillsSh
+    }
+
+    /// GitHub is a source of this scope and its policy allows it (`github_allowed`, `src/manifest.rs`); with
+    /// `github = false` the scope has no such row.
+    private var isGitHubAllowed: Bool {
+        store.snapshot?.repositories.contains { $0.type == "github" && $0.allowed } ?? false
     }
 
     private var blockedRepositories: [String] {

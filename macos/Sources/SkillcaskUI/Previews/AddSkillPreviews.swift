@@ -18,9 +18,12 @@ extension PreviewRegistry {
     /// what was added, Done in place of Cancel. `success` is the window after that sheet closed: the toast in the
     /// list column, the new skill selected.
     /// `rule-branch` and `rule-latest` show Flow-F2's Branch and Latest rules on the rule button. The source
-    /// filter's states search My Skills for "pocock": `filter-source` narrows to skills.sh (GitHub dimmed at 0),
-    /// `filter-empty` keeps a GitHub filter from an earlier query ("No results from GitHub", Show All), and
+    /// filter's states search My Skills: `filter-source` narrows "pocock" to skills.sh, `filter-empty` keeps a
+    /// Packagist filter from an earlier query on "pdf" ("No results from Packagist", Show All), and
     /// `installs-column` is the unfiltered list whose long `github:` names truncate before the 4- and 5-digit counts.
+    /// `filter-dimmed` is "pocock" in api with GitHub allowed: acme was asked and found nothing, so its chip is
+    /// dimmed. `empty` is no results in that scope with skills.sh off, `empty-not-searched` with skills.sh on in
+    /// api as it is, where GitHub is blocked.
     /// `preview-large` and `progress-large` draw the resizable sheet at 1280×860. `progress-waiting` and
     /// `progress-waiting-large` (at the 1600×1100 cap) are the run before the CLI's first line.
     static let addSkill: [Entry] = [
@@ -89,30 +92,30 @@ extension PreviewRegistry {
         },
         sheet("batch-refused", capable: true, personal: true) {
             $0.preload(
-                query: DesignFixtures.jiraQuery, results: .loaded(AddSkillSamples.batchSearch), skillsSh: .disabled,
+                query: DesignFixtures.jiraQuery, results: .loaded(AddSkillSamples.batchSearch), skillsSh: .enabled,
                 batch: [AddSkillSamples.githubJiraSyntax, "netresearch/jira-skill"],
                 entrySources: [AddSkillSamples.jiraPackage: "composer"])
         },
         sheet("batch-refused-several", capable: true, personal: true) {
             $0.preload(
-                query: DesignFixtures.jiraQuery, results: .loaded(AddSkillSamples.batchSearch), skillsSh: .disabled,
+                query: DesignFixtures.jiraQuery, results: .loaded(AddSkillSamples.batchSearch), skillsSh: .enabled,
                 batch: [AddSkillSamples.githubJiraSyntax, AddSkillSamples.githubPdf, "netresearch/jira-skill"],
                 entrySources: [AddSkillSamples.jiraPackage: "composer", "anthropics/skills": "composer"])
         },
         sheet("batch-checking", capable: true, personal: true) {
             $0.preload(
-                query: DesignFixtures.jiraQuery, results: .loaded(AddSkillSamples.batchSearch), skillsSh: .disabled,
+                query: DesignFixtures.jiraQuery, results: .loaded(AddSkillSamples.batchSearch), skillsSh: .enabled,
                 batch: [AddSkillSamples.githubPdf, "netresearch/jira-skill"], checkingEntries: true)
         },
         sheet("batch-unread", capable: true, personal: true) {
             $0.preload(
-                query: DesignFixtures.jiraQuery, results: .loaded(AddSkillSamples.batchSearch), skillsSh: .disabled,
+                query: DesignFixtures.jiraQuery, results: .loaded(AddSkillSamples.batchSearch), skillsSh: .enabled,
                 batch: [AddSkillSamples.githubPdf, "netresearch/jira-skill"],
                 failedEntries: .failed(code: .network, message: "Couldn’t reach github.com.", hint: nil, stderr: ""))
         },
         sheet("batch-installed", capable: true, personal: true) {
             $0.preload(
-                query: DesignFixtures.jiraQuery, results: .loaded(AddSkillSamples.batchSearch), skillsSh: .disabled,
+                query: DesignFixtures.jiraQuery, results: .loaded(AddSkillSamples.batchSearch), skillsSh: .enabled,
                 batch: [AddSkillSamples.jiraPackage, "netresearch/jira-skill"])
         },
         sheet("whole-repository", capable: true, boardScope: true) {
@@ -120,9 +123,14 @@ extension PreviewRegistry {
                 query: AddSkillSamples.githubJiraSyntax, selection: AddSkillSamples.githubJiraSyntax,
                 info: AddSkillSamples.jiraInfo)
         },
-        sheet("empty") {
+        sheet("empty", snapshot: AddSkillSamples.gitHubAllowed) {
             $0.preload(
                 query: DesignFixtures.noResultsQuery, results: .loaded(DesignFixtures.noResults), skillsSh: .disabled)
+        },
+        sheet("empty-not-searched") {
+            $0.preload(
+                query: DesignFixtures.noResultsQuery, results: .loaded(AddSkillSamples.noResultsSkillsShOn),
+                skillsSh: .enabled)
         },
         sheet("network") {
             $0.preload(query: DesignFixtures.jiraQuery, results: .failed(AddSkillSamples.unreachable))
@@ -151,8 +159,12 @@ extension PreviewRegistry {
         },
         sheet("filter-empty", personal: true) {
             $0.preload(
+                query: "pdf", results: .loaded(AddSkillSamples.skillsShSearch), skillsSh: .enabled)
+            $0.sourceFilter = "packagist"
+        },
+        sheet("filter-dimmed", snapshot: AddSkillSamples.gitHubAllowed) {
+            $0.preload(
                 query: DesignFixtures.pocockQuery, results: .loaded(DesignFixtures.pocockSearch), skillsSh: .enabled)
-            $0.sourceFilter = "github"
         },
         sheet("installs-column", personal: true) {
             $0.preload(
@@ -245,16 +257,38 @@ enum AddSkillSamples {
     static let githubJiraSyntax = "github:netresearch/agent-jira-skill/jira-syntax"
     /// One skill of a GitHub repository My Skills has in skills.toml.
     static let githubPdf = "github:anthropics/skills/pdf"
-    /// Results of packages My Skills has and has not, from Packagist and GitHub, for the batch states.
+    /// Results of packages My Skills has and has not, from Packagist and skills.sh, for the batch states.
     static let batchSearch = DesignFixtures.decode(
         SearchDocument.self,
         json: """
             {"results": [{"name": "netresearch/agent-jira-skill", "source": "packagist"},
-             {"name": "github:netresearch/agent-jira-skill/jira-syntax", "source": "github"},
-             {"name": "github:anthropics/skills/pdf", "source": "github"},
+             {"name": "github:netresearch/agent-jira-skill/jira-syntax", "source": "skills.sh"},
+             {"name": "github:anthropics/skills/pdf", "source": "skills.sh"},
              {"name": "netresearch/jira-skill", "source": "packagist"}],
-             "skills-sh": false}
+             "skills-sh": true}
             """)
+
+    /// An answer only skills.sh has results in, for a filter on another source.
+    static let skillsShSearch = DesignFixtures.decode(
+        SearchDocument.self,
+        json: """
+            {"results": [{"name": "github:anthropics/skills/pdf", "source": "skills.sh", "installs": 5000}],
+             "skills-sh": true}
+            """)
+
+    /// No results with skills.sh on.
+    static let noResultsSkillsShOn = DesignFixtures.decode(
+        SearchDocument.self, json: #"{"results": [], "skills-sh": true}"#)
+
+    /// The api scope with GitHub among its allowed sources, so that skills.sh can be asked. Only the rows of
+    /// `repositories` change: the document's `allow-sources` still leaves GitHub out, but the sheet does not read it.
+    static var gitHubAllowed: ScopeSnapshot {
+        let status = edited("status.api", key: "repositories") { rows in
+            rows.map { $0.merging(["allowed": true]) { $1 } }
+        }
+        return ScopeSnapshot(
+            status: DesignFixtures.decode(StatusDocument.self, json: status), audit: nil, doctor: nil, outdated: nil)
+    }
 
     /// `info` of netresearch/agent-jira-skill as Add sees it before it is locked: 4.3.0 is the newest, but `info`
     /// picks 4.2.0 because 4.3.0 is inside the 72h minimum release age (AddSkill board). The fixture file is the

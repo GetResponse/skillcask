@@ -99,6 +99,13 @@ public struct StatusDocument: Decodable, Hashable, Sendable {
         public let type: String
         public let url: String
         public let allowed: Bool
+
+        /// Whether `search` asks sources of this type, once `allowed`: Composer repositories only, Packagist
+        /// included. `registry.search` (`src/registry.rs`) gets `Manifest::allowed_repositories`
+        /// (`src/manifest.rs`), which holds no other type; the types are those `repositories` in `src/commands.rs`
+        /// prints. GitHub skills are found through skills.sh, whose results say `skills.sh`; a `git` row is one
+        /// skill of skills.toml.
+        public var isSearched: Bool { type == "composer" }
     }
 
     public let ok: Bool
