@@ -282,6 +282,9 @@ private struct LinkHost: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onAppear {
+                if let links {
+                    app.isBehindPanel = { [weak links] in links?.isBehindPanel == true }
+                }
                 links?.attach { app.receive($0, runner: runner, arrival: $1) }
                 // A link can come while every window is closed, and nothing here sees what changed until now.
                 app.settleLink(runner: runner)

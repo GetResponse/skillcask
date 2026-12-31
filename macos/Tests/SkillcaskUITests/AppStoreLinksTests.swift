@@ -182,6 +182,72 @@ import Testing
         #expect(app.presentedSheet?.sheet == Self.opened(Self.review, loadsPreview: true))
     }
 
+    /// The app while it reads its scope for the first time, with a link that opens once it has.
+    func readingApp(arrival: LinkArrival = LinkArrival()) -> AppStore {
+        let app = AppStore(
+            settings: AppStoreTests.settings(), client: FakeCLIClient(),
+            capabilities: Capabilities(version: Capabilities.minimum))
+        app.selectedScope = .personal
+        app.receive(.package(Self.review), runner: runner, arrival: arrival)
+        #expect(app.addSkillBlock(runner: runner) == .loading && app.links.opensUntil != nil)
+        return app
+    }
+
+    @Test func aFilePanelOpenedWhileTheScopeIsReadKeepsTheLinkWaiting() {
+        let panel = LinkReceiverTests.FakeWindow()
+        let app = readingApp()
+        app.isBehindPanel = { panel.isModal }
+        panel.isModal = true
+        app.selectedStore?.preload(snapshot: DesignFixtures.personal)
+        app.settleLink(runner: runner)
+        #expect(app.presentation == nil && !app.isPresenting, "the panel's choice can still open its sheet")
+        #expect(app.links.held == .waiting(package: Self.review, behindPanel: true))
+        #expect(
+            app.linkOffer(runner: runner)?.text
+                == "A file panel was open, so this link had to wait. Show its preview to add it to My Skills.")
+        app.showLink(runner: runner)
+        #expect(
+            app.presentation == nil && app.links.held == .waiting(package: Self.review, behindPanel: true),
+            "Show Preview opens nothing under the panel either")
+        panel.isModal = false
+        app.settleLink(runner: runner)
+        #expect(app.presentation == nil && app.links.package == Self.review, "the link waits for its click")
+        app.showLink(runner: runner)
+        #expect(app.presentedSheet?.sheet == Self.opened(Self.review, loadsPreview: true))
+    }
+
+    /// A panel opened after the link arrived and gone before the scope is read stood in nobody's way: the link still
+    /// opens by itself.
+    @Test func aFilePanelClosedBeforeTheScopeIsReadChangesNothing() {
+        let panel = LinkReceiverTests.FakeWindow()
+        let app = readingApp()
+        app.isBehindPanel = { panel.isModal }
+        panel.isModal = true
+        app.settleLink(runner: runner)
+        #expect(app.presentation == nil && app.links.opensUntil != nil, "still within its time")
+        panel.isModal = false
+        app.selectedStore?.preload(snapshot: DesignFixtures.personal)
+        app.settleLink(runner: runner)
+        #expect(app.presentedSheet?.sheet == Self.opened(Self.review) && app.links.held == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theLimitUnderAFilePanelOpensNothing() async {
+        let panel = LinkReceiverTests.FakeWindow()
+        let app = readingApp(arrival: LinkArrival(at: .now - LinkInbox.openingLimit + .milliseconds(200)))
+        app.isBehindPanel = { panel.isModal }
+        panel.isModal = true
+        await app.linkDeadline?.value
+        #expect(app.links.held == .waiting(package: Self.review))
+        app.selectedStore?.preload(snapshot: DesignFixtures.personal)
+        for isUp in [true, false] {
+            panel.isModal = isUp
+            app.settleLink(runner: runner)
+            #expect(app.presentation == nil && app.links.held == .waiting(package: Self.review))
+        }
+        app.showLink(runner: runner)
+        #expect(app.presentedSheet?.sheet == Self.opened(Self.review, loadsPreview: true))
+    }
+
     /// The Remove alert and Sync's question: neither is replaced.
     @Test(arguments: [true, false]) func anAlertKeepsTheLinkWaiting(isRemove: Bool) throws {
         let question = try #require(SyncQuestion.scopeSync(in: OverwriteConfirmTests.edited))

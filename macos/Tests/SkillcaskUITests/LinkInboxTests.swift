@@ -62,6 +62,25 @@ import Testing
         #expect(inbox.held == .waiting(package: Self.review, behindPanel: true))
     }
 
+    /// The panel was opened while the app was starting: the link waits once it would open, for good.
+    @Test func aFilePanelOpenedDuringTheStartKeepsTheLinkWaiting() {
+        var inbox = Self.inbox(holding: .package(Self.review), blockedBy: .loading)
+        #expect(inbox.opensNow(blockedBy: .loading, isBehindPanel: true, at: Self.arrived) == false)
+        #expect(inbox.opensUntil != nil, "a panel closed before the scope is read was in nobody's way")
+        #expect(inbox.opensNow(blockedBy: nil, isBehindPanel: true, at: Self.arrived) == false)
+        #expect(inbox.held == .waiting(package: Self.review, behindPanel: true))
+        #expect(inbox.opensNow(blockedBy: nil, at: Self.arrived) == false, "only a click opens it from here on")
+    }
+
+    /// Out of time under a panel: the link waits, and names the panel only when nothing else was in the way.
+    @Test(arguments: [(nil, true), (.noScope, false), (.loading, false)] as [(Block?, Bool)])
+    func theLimitUnderAFilePanelLeavesTheLinkWaiting(block: Block?, namesPanel: Bool) {
+        var inbox = Self.inbox(holding: .package(Self.review), blockedBy: .noScope)
+        let limit = Self.arrived + LinkInbox.openingLimit
+        #expect(inbox.opensNow(blockedBy: block, isBehindPanel: true, at: limit) == false)
+        #expect(inbox.held == .waiting(package: Self.review, behindPanel: namesPanel))
+    }
+
     @Test func theNewestLinkReplacesTheOneHeld() {
         var inbox = Self.inbox(holding: .package(Self.review), blockedBy: .busy)
         inbox.receive(.package(Self.pdf))

@@ -74,8 +74,8 @@ enum LinkCopy {
         }
     }
 
-    /// Before what Show Preview does, for a link that came while a file panel was up.
-    static let behindPanel = "A file panel was open when it arrived."
+    /// Before what Show Preview does, for a link that came, or would have opened, while a file panel was up.
+    static let behindPanel = "A file panel was open, so this link had to wait."
 
     /// At the top of a sheet that covers the strip: why the link waits. Nil when no such sheet is up.
     static func note(_ package: String, blockedBy block: ToolbarRules.AddSkillBlock?) -> String? {

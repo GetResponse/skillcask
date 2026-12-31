@@ -55,12 +55,16 @@ import SkillcaskDomain
         return schemes?.first ?? AddLink.defaultScheme
     }
 
+    /// A file panel is up now: no link may open a sheet behind it. Asked of AppKit as its modal window, which in this app
+    /// only a file panel is.
+    var isBehindPanel: Bool { system.isModal() }
+
     /// macOS opened the app with `urls`: files and folders too (`open -a`), which are no links and change nothing.
     /// Only one link is ever pending, so only the last one is read.
     public func receive(_ urls: [URL]) {
         guard let url = urls.last(where: { $0.scheme?.lowercased() == scheme.lowercased() }) else { return }
         let link = AddLink(url.absoluteString, scheme: scheme)
-        let arrival = LinkArrival(isBehindPanel: system.isModal())
+        let arrival = LinkArrival(isBehindPanel: isBehindPanel)
         // Before the first window, or while the app is hidden, a window may be about to come back.
         let isHidden = system.isHidden()
         let mayAppear = deliver == nil || isHidden

@@ -208,6 +208,9 @@ import SkillcaskDomain
     weak var searchAwaitingPreview: SearchStore?
     /// Ends the time in which the held link may open Add Skill by itself (`LinkInbox.openingLimit`).
     @ObservationIgnored var linkDeadline: Task<Void, Never>?
+    /// Whether a file panel is up, asked when the held link would open: `LinkReceiver.isBehindPanel`, set by
+    /// `MainWindow` before it takes the first link. The panel is AppKit's, so no state here tells of it.
+    @ObservationIgnored var isBehindPanel: @MainActor () -> Bool = { false }
     /// A detection failed and none has succeeded since: the S13 onboarding sheet stays up, also while Try Again
     /// or Locate… re-detects (`cli` is `.locating` then), until the CLI is ready.
     public private(set) var detectionFailed = false

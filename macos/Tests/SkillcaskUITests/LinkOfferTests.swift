@@ -62,7 +62,7 @@ import Testing
         let held = LinkInbox.Held.waiting(package: Self.package, behindPanel: true)
         let ready = try #require(Self.offer(held))
         #expect(ready.canShow)
-        #expect(ready.text == "A file panel was open when it arrived. Show its preview to add it to api.")
+        #expect(ready.text == "A file panel was open, so this link had to wait. Show its preview to add it to api.")
         #expect(Self.offer(held, .busy)?.text == LinkCopy.waiting(in: Self.api, blockedBy: .busy))
     }
 

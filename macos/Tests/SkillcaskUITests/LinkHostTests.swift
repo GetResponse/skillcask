@@ -23,11 +23,11 @@ import Testing
             app: app, runner: ActionRunner(queue: app.queue), settings: app.settings, client: client)
     }
 
-    static func receiver() -> LinkReceiver {
+    static func receiver(isModal: @escaping @MainActor () -> Bool = { false }) -> LinkReceiver {
         LinkReceiver(
             scheme: "skillcask", interval: .zero,
             system: LinkReceiver.System(
-                bringForward: { true }, isHidden: { false }, unhide: {}, isModal: { false }))
+                bringForward: { true }, isHidden: { false }, unhide: {}, isModal: isModal))
     }
 
     static func withWindow(
@@ -56,6 +56,43 @@ import Testing
             #expect(sheet.firstResponder is NSTextView, "Tab reaches the field")
             app.dismiss(try #require(app.presentation))
             try SidebarCardLayoutTests.settle(window)
+        }
+    }
+
+    /// The window tells the stores of a file panel: one opened after the link arrived keeps Add Skill closed.
+    @Test(.timeLimit(.minutes(1))) func aFilePanelOpenedAfterTheLinkKeepsAddSkillClosed() async throws {
+        let stores = await Self.startingStores()
+        let app = stores.app
+        let panel = LinkReceiverTests.FakeWindow()
+        let links = Self.receiver { panel.isModal }
+        links.receive([try #require(URL(string: "skillcask://add?package=\(Self.package)"))])
+        try Self.withWindow(stores, links: links) { window in
+            #expect(app.links.opensUntil != nil)
+            panel.isModal = true
+            app.selectedStore?.preload(snapshot: DesignFixtures.personal)
+            try SidebarCardLayoutTests.settle(window)
+            #expect(app.presentation == nil)
+            #expect(app.links.held == .waiting(package: Self.package, behindPanel: true))
+            panel.isModal = false
+            try SidebarCardLayoutTests.settle(window)
+            #expect(app.presentation == nil && app.links.package == Self.package, "the link waits for its click")
+        }
+    }
+
+    /// The first window takes the held link as it attaches the stores, and has told them of the panel by then.
+    @Test(.timeLimit(.minutes(1))) func aFilePanelUpBeforeTheWindowKeepsAddSkillClosed() async throws {
+        let stores = await Self.startingStores()
+        let app = stores.app
+        app.selectedStore?.preload(snapshot: DesignFixtures.personal)
+        let panel = LinkReceiverTests.FakeWindow()
+        let links = Self.receiver { panel.isModal }
+        links.receive([try #require(URL(string: "skillcask://add?package=\(Self.package)"))])
+        panel.isModal = true
+        // Ends the receiver's wait for the panel, which would outlive the test.
+        defer { panel.isModal = false }
+        try Self.withWindow(stores, links: links) { _ in
+            #expect(app.presentation == nil)
+            #expect(app.links.held == .waiting(package: Self.package, behindPanel: true))
         }
     }
 

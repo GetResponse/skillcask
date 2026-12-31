@@ -18,7 +18,8 @@ struct LinkInbox: Hashable {
         /// Opens Add Skill as soon as the app has started and read its scope, if that is before `until`.
         case opening(package: String, until: ContinuousClock.Instant)
         /// Offered to the user, with why it cannot be shown now (`AppStore.addSkillBlock(runner:)`).
-        /// `behindPanel` says a file panel kept it from opening, which nothing else tells once the panel is gone.
+        /// `behindPanel` says a file panel kept it from opening, at its arrival or later, which nothing else tells
+        /// once the panel is gone.
         case waiting(package: String, behindPanel: Bool = false)
         /// The last link was not one the app reads.
         case invalid
@@ -67,14 +68,16 @@ struct LinkInbox: Hashable {
         }
     }
 
-    /// Whether the held link opens Add Skill now, given what keeps the sheet from opening. One that no longer may
-    /// open by itself waits for a click from here on.
+    /// Whether the held link opens Add Skill now, given what keeps the sheet from opening and whether a file panel
+    /// is up. One that no longer may open by itself, or would open under the panel, waits for a click from here on.
     mutating func opensNow(
-        blockedBy block: ToolbarRules.AddSkillBlock?, at now: ContinuousClock.Instant = .now
+        blockedBy block: ToolbarRules.AddSkillBlock?, isBehindPanel: Bool = false,
+        at now: ContinuousClock.Instant = .now
     ) -> Bool {
         guard case .opening(let package, let deadline) = held else { return false }
-        if now >= deadline || block?.isStartingUp == false {
-            held = .waiting(package: package)
+        let meetsPanel = block == nil && isBehindPanel
+        if now >= deadline || block?.isStartingUp == false || meetsPanel {
+            held = .waiting(package: package, behindPanel: meetsPanel)
             return false
         }
         return block == nil

@@ -569,8 +569,12 @@ them by number; the numbers have gaps.
   within 10 s of its arrival; the strip says meanwhile what it waits for. A link that met anything
   else (a command, a sheet, an alert, a file panel, the onboarding, a scope that is not set up, not
   found or not readable) or ran out of time waits for a click, for good: it never opens a sheet
-  later, also when the way is free again. Not covered: a file panel opened within those 10 s does not
-  stop a link that arrived before it.
+  later, also when the way is free again. A file panel counts at the link's arrival and again when Add
+  Skill would open by itself: one that is up at that moment makes the link wait too, and the strip says
+  that a file panel was open once nothing else keeps Add Skill from opening. One opened after the
+  arrival and closed before then changes nothing. Show Preview opens nothing under a panel either, and
+  the link stays as it was; its menu item stays enabled, since nothing tells the app when the panel
+  closes. A panel is AppKit's modal window, so the stores ask `LinkReceiver` for it.
 - One link is held, in memory. A newer one replaces it, valid or not; the same one again is judged
   anew, so it opens in an app that has become idle; one for the package the open sheet shows asks for
   nothing. A link that is not valid shows until Dismiss, a newer link, or the next Add Skill sheet.
@@ -609,9 +613,10 @@ them by number; the numbers have gaps.
   named by its title.
 - Tests cover the link's grammar, what becomes of a link in each state, the words, the receiver over
   a fake of AppKit's windows, and the sheet with real key events in a hosted window. Only the running
-  app shows that macOS delivers a link and one window answers it, the Tab order with Keyboard
-  navigation on, and what VoiceOver says: a test process is not active and has no key window. Try it
-  with a build that has a scheme of its own ([README.md](README.md#build-the-app)).
+  app shows that macOS delivers a link and one window answers it, that a link is settled while a real
+  file panel is still up, the Tab order with Keyboard navigation on, and what VoiceOver says: a test
+  process is not active and has no key window. Try it with a build that has a scheme of its own
+  ([README.md](README.md#build-the-app)).
 - Add Skill's source filter is client-side over one `search` document: All, then one chip per
   allowed repository, skills.sh when searched and any other source the results name, each with its
   count. Single select; clicking the active chip goes back to All. The filter persists across
