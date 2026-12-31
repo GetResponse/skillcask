@@ -90,7 +90,8 @@ import UniformTypeIdentifiers
             WindowInfo(
                 isMainScene: isMainScene($0.identifier?.rawValue), isKey: $0 === key,
                 canBeMain: WindowInfo.canBeMain(
-                    canBecomeMain: $0.canBecomeMain, isVisible: $0.isVisible, isMinimized: $0.isMiniaturized))
+                    canBecomeMain: $0.canBecomeMain, isVisible: $0.isVisible, isMinimized: $0.isMiniaturized),
+                isMinimized: $0.isMiniaturized)
         }
         switch mainWindowChoice(infos) {
         case .keep:
@@ -115,6 +116,7 @@ import UniformTypeIdentifiers
         var isMainScene: Bool
         var isKey: Bool
         var canBeMain: Bool
+        var isMinimized = false
 
         /// A window in the Dock counts: AppKit says it cannot become main, which is true only until it is unminimized.
         static func canBeMain(canBecomeMain: Bool, isVisible: Bool, isMinimized: Bool) -> Bool {
@@ -123,7 +125,8 @@ import UniformTypeIdentifiers
     }
 
     /// Which window shows the main window's answers: `keep` when the key window is already a main window (the menu
-    /// is used from it), else the first main window behind (never Settings, which would cover it), else `open` one.
+    /// is used from it), else the first main window behind (never Settings, which would cover it), one on screen
+    /// before one in the Dock, else `open` one.
     enum MainWindowChoice: Equatable {
         case keep
         case raise(Int)
@@ -134,7 +137,8 @@ import UniformTypeIdentifiers
         if windows.contains(where: { $0.isKey && $0.isMainScene && $0.canBeMain }) {
             return .keep
         }
-        if let index = windows.firstIndex(where: { !$0.isKey && $0.isMainScene && $0.canBeMain }) {
+        let behind = windows.indices.filter { !windows[$0].isKey && windows[$0].isMainScene && windows[$0].canBeMain }
+        if let index = behind.first(where: { !windows[$0].isMinimized }) ?? behind.first {
             return .raise(index)
         }
         return .open
