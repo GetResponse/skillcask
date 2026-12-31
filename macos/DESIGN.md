@@ -580,18 +580,20 @@ them by number; the numbers have gaps.
   their top that the link waits. The system's alerts say nothing; the strip is there when they close.
   While Add Skill is open the strip is in that sheet instead: Show replaces the field and loads the
   preview, and is disabled while the sheet's own add runs.
-- Skill › Show Link Preview is the strip's Show Preview (⇧⌘N, also the key of Show in the open
-  sheet), and Skill › Dismiss Link its Dismiss: with macOS's Keyboard navigation off, Tab does not
-  reach a strip's buttons.
+- Skill › Show Link Preview (⇧⌘N) is the strip's Show Preview, or the open sheet's Load Preview, and
+  enabled when that button is. While a link waits in the open sheet the item is disabled, and the key
+  is that of the strip's Show. Skill › Dismiss Link is the strip's Dismiss, in the sheet too. The
+  strip needs them: with macOS's Keyboard navigation off, Tab does not reach its buttons.
 - An Add Skill sheet opened by a link has the package in the field and has looked nothing up. Its
   notice stands where a typed source's note does: "Opened from a link. Any web page can offer one.
   Check that acme/review-tools is the package you want."; after the add only the first sentence
   stays. The preview pane names the package over Load Preview, and the footer names the scope, a
   project with its path. Show Preview and Show are clicks in the app, so they load the preview at once.
-- In a sheet whose field names a link's package, Return does nothing. Load Preview takes a click, or
-  Tab to it and Space; Add takes a click or ⌘↩. The package is a link's while the text before the
-  first `@`, trimmed, is a name that a link put into this sheet (`SearchStore.linkedPackage`): a
-  version, a stray space, clearing and typing it again, or a second link in between change nothing.
+- In a sheet whose field names a link's package, Return does nothing. Load Preview takes a click,
+  ⇧⌘N, or Tab to it and Space; while a second link waits in the sheet, ⇧⌘N is its Show instead. Add
+  takes a click or ⌘↩. The package is a link's while the text before the first `@`, trimmed, is a
+  name that a link put into this sheet (`SearchStore.linkedPackage`): a version, a stray space,
+  clearing and typing it again, or a second link in between change nothing.
   A constraint still being typed (`acme/review-tools@`) runs nothing. The click counts for the
   package as long as the sheet is open, so a constraint changed after it is looked up as in a typed
   sheet. Another name, a search or a `github:` source is the user's and behaves as typed.
