@@ -1,5 +1,6 @@
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 
 use jiff::{SignedDuration, Timestamp};
@@ -3156,6 +3157,9 @@ pub fn search(ctx: &Ctx, query: Option<&str>, json: bool, skills_sh: Option<bool
     }
     if results.is_empty() && found.is_empty() {
         println!("no skill packages match {query:?}");
+        if registry::fewer_words_may_match(query, &m.allowed_repositories()) {
+            ui::note("outside Packagist a package must match every word; try fewer words");
+        }
     }
     let agent = ui::agent();
     let mut rows: Vec<(String, String)> = results
@@ -3169,7 +3173,11 @@ pub fn search(ctx: &Ctx, query: Option<&str>, json: bool, skills_sh: Option<bool
                 marks.push(format!("[+{} packages]", h.requires.len()));
             }
             // An agent picks a skill by its "Use when…", a person scans a list.
-            let d = if agent { h.description.clone() } else { first_sentence(&h.description) };
+            let d = match &h.matched {
+                _ if agent => h.description.clone(),
+                Some(at) => excerpt(&h.description, at),
+                None => first_sentence(&h.description),
+            };
             (ui::printable(&h.name), ui::printable(&marks.into_iter().chain([d]).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")))
         })
         .collect();
@@ -3188,11 +3196,37 @@ pub fn search(ctx: &Ctx, query: Option<&str>, json: bool, skills_sh: Option<bool
     Ok(())
 }
 
-/// Up to the first ". " not ending an abbreviation such as "e.g.", at most 100 characters.
+/// Where each sentence ends, its period included: at a period before whitespace, unless the word before it
+/// has another one inside ("e.g.", "SKILL.md").
+fn sentence_ends(d: &str) -> impl Iterator<Item = usize> {
+    let word = |i: usize| d[..i].rsplit(char::is_whitespace).next().unwrap_or("");
+    d.match_indices('.').filter(move |&(i, _)| d[i + 1..].starts_with(char::is_whitespace) && !word(i).contains('.')).map(|(i, _)| i + 1)
+}
+
+/// Trimmed, at most `max` characters.
+fn shorten(d: &str, max: usize) -> String {
+    let d = d.trim();
+    if d.chars().count() > max { format!("{}…", d.chars().take(max - 1).collect::<String>()) } else { d.to_string() }
+}
+
 fn first_sentence(d: &str) -> String {
-    let end = d.match_indices(". ").map(|(i, _)| i).find(|&i| !d[..i].rsplit(' ').next().unwrap_or("").contains('.'));
-    let d = end.map_or(d.trim().to_string(), |i| d[..=i].to_string());
-    if d.chars().count() > 100 { format!("{}…", d.chars().take(99).collect::<String>()) } else { d }
+    shorten(&d[..sentence_ends(d).next().unwrap_or(d.len())], 100)
+}
+
+/// The most characters from the start of an excerpt that begins inside a sentence to the end of its match.
+const LEAD: usize = 60;
+
+/// Up to the end of the sentence that has `matched`, from the first place that shows it whole: the start,
+/// its sentence, the earliest word within `LEAD` of its end, itself, cut if it is longer than the row.
+/// At most 100 characters, the leading `…` included (D79).
+fn excerpt(d: &str, matched: &Range<usize>) -> String {
+    let end = sentence_ends(d).find(|end| *end >= matched.end).unwrap_or(d.len());
+    let from = |at: usize| if d[..at].trim().is_empty() { shorten(&d[..end], 100) } else { format!("…{}", shorten(&d[at..end], 99)) };
+    let sentence = sentence_ends(d).take_while(|end| *end <= matched.start).last().unwrap_or(0);
+    let whole = |at: &usize| from(*at).contains(d[*at..matched.end].trim_start());
+    let near = |at: &usize| d[*at..matched.end].chars().count() <= LEAD;
+    let words = d[..matched.start].rmatch_indices(char::is_whitespace).map(|(i, space)| i + space.len());
+    from([0, sentence].into_iter().find(whole).or_else(|| words.take_while(near).last()).unwrap_or(matched.start))
 }
 
 /// `package`: one locked package, else every manifest entry `update` would move. `to`: the newest
@@ -3598,7 +3632,55 @@ mod tests {
     fn first_sentence_skips_abbreviations_and_caps_length() {
         assert_eq!(first_sentence("Upgrade React (e.g. 18 to 19). Then more."), "Upgrade React (e.g. 18 to 19).");
         assert_eq!(first_sentence("No period"), "No period");
+        assert_eq!(first_sentence("Reviews code.\nUse when…"), "Reviews code.");
+        assert_eq!(first_sentence("Reads\nSKILL.md (e.g.\tyours).\r\nThen more."), "Reads\nSKILL.md (e.g.\tyours).");
         assert_eq!(first_sentence(&"x".repeat(150)).chars().count(), 100);
+    }
+
+    fn excerpt_of(d: &str, word: &str) -> String {
+        let start = d.find(word).unwrap();
+        excerpt(d, &(start..start + word.len()))
+    }
+
+    #[test]
+    fn an_excerpt_shows_the_whole_match_in_100_characters() {
+        let of = excerpt_of;
+        let fill = |n: usize| "é".repeat(n);
+        // From the start while the match is visible, to the end of the sentence the match ends in.
+        assert_eq!(of("  Uses tf. More.", "tf"), "Uses tf.");
+        assert_eq!(of("Intro. Upgrades (e.g. tf) safely. More.", "tf"), "Intro. Upgrades (e.g. tf) safely.");
+        assert_eq!(
+            of("Fetch, then pull. Request a review from a colleague. More.", "pull. Request"),
+            "Fetch, then pull. Request a review from a colleague."
+        );
+        // A line break ends a sentence as a space does.
+        assert_eq!(of("Uses tf.\nMore.", "tf"), "Uses tf.");
+        assert_eq!(of(&format!("{}.\nIntro.\n\nUses tf.\tMore.", fill(100)), "tf"), "…Uses tf.");
+        // Nothing is cut at exactly 100 characters.
+        let d = format!("{} tf", fill(97));
+        assert_eq!(of(&d, "tf"), d);
+        // `…` and 98 characters and `…`: from its sentence as long as the match fits.
+        let d = |n: usize| format!("{}. {} tf {}", fill(100), fill(n), fill(100));
+        assert_eq!(of(&d(95), "tf"), format!("…{} tf…", fill(95)));
+        assert_eq!(of(&d(96), "tf"), format!("…tf {}…", fill(95)));
+        // Else with the words before it, 60 characters to the end of the match.
+        assert_eq!(
+            of(
+                "Writes, formats, validates and documents the modules of your infrastructure so that it works with every provider that is supported by Terraform. More.",
+                "Terraform"
+            ),
+            "…it works with every provider that is supported by Terraform."
+        );
+        assert_eq!(of(&format!("{} {} tf", fill(99), fill(57)), "tf"), format!("…{} tf", fill(57)));
+        assert_eq!(of(&format!("{} {} tf", fill(99), fill(58)), "tf"), "…tf");
+        assert_eq!(of(&format!("{} (tf) and more", fill(97)), "tf"), "…(tf) and more");
+    }
+
+    #[test]
+    fn an_excerpt_cuts_a_match_longer_than_the_row() {
+        let long = "é".repeat(150);
+        assert_eq!(excerpt_of(&long, &long), format!("{}…", "é".repeat(99)));
+        assert_eq!(excerpt_of(&format!("Intro. {long}"), &long), format!("…{}…", "é".repeat(98)));
     }
 
     #[test]

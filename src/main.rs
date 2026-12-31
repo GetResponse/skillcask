@@ -216,7 +216,8 @@ enum Cmd {
     },
     /// Search for skill packages; with skills.sh on, also the GitHub skills it lists.
     Search {
-        /// Optional with --remember, which then only saves the choice.
+        /// Words to find, in quotes when there are several; optional with --remember, which then only
+        /// saves the choice.
         #[arg(required_unless_present = "remember")]
         query: Option<String>,
         /// Print one JSON document instead of text (D32).
