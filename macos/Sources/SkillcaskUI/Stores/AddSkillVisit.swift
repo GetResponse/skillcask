@@ -60,6 +60,9 @@ import SkillcaskDomain
     enum Footer: Hashable {
         /// Nothing added yet: what Add writes, for the scope.
         case note(String)
+        /// The same for a package a link chose, with the scope's name and path: the page said nothing about where
+        /// it goes.
+        case target(String)
         /// What the last add said, with its skill names as the toast emphasizes them, and from the second add on
         /// the count of skills (`· 3 skills added`), which the footer never truncates.
         case added(text: String, emphasis: [String], count: String?)
@@ -126,6 +129,9 @@ import SkillcaskDomain
     }
 
     var footer: Footer {
+        if search.packageToCheck != nil {
+            return .target(AddSkillCopy.footerTarget(search.store.scope))
+        }
         guard let last = added.last else {
             return .note(search.store.scope.isPersonal ? AddSkillCopy.footerPersonal : AddSkillCopy.footerProject)
         }
@@ -138,6 +144,12 @@ import SkillcaskDomain
     /// The footer's close button: Cancel (it stops a run in flight), Done once something was added.
     var closeTitle: String {
         run.isRunning || added.isEmpty ? SheetCopy.cancel : AddSkillCopy.done
+    }
+
+    /// Return adds. Not in a sheet that shows a link's package, where Return does nothing: a web page chose that one,
+    /// and a stray Return must not add it (⌘↩ does).
+    var isAddDefault: Bool {
+        search.linkedPackage == nil
     }
 
     // MARK: - Actions

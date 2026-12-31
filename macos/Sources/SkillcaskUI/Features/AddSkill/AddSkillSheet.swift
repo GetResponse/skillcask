@@ -33,6 +33,8 @@ struct AddSkillSheet: View {
     let store: ScopeStore
 
     @Environment(ActionRunner.self) private var runner
+    /// Holds the link that arrived while the sheet is open; nil in previews and tests that host the sheet alone.
+    @Environment(AppStore.self) private var app: AppStore?
     @State private var search: SearchStore
     /// The sheet's run and what it added so far; it shares `search`.
     @State private var visit: AddSkillVisit
@@ -48,16 +50,17 @@ struct AddSkillSheet: View {
     /// The most the sheet grows to.
     private let maximum: CGSize
 
-    /// The live sheet; `query` is the text the field starts with ("Find “…” in sources"), nil for an empty field.
+    /// The live sheet; `start` is what the field starts with, and whether its preview may load by itself
+    /// (`SearchStore.begin()`).
     /// `onClose` closes the sheet (`AppStore.presentedSheet = nil`); the visit calls it.
     init(
-        query: String?, store: ScopeStore, ideal: CGSize = Size.addSkillSheet,
+        start: AppStore.AddSkillStart, store: ScopeStore, ideal: CGSize = Size.addSkillSheet,
         maximum: CGSize = Size.addSkillSheetMax, onClose: @escaping () -> Void
     ) {
         self.store = store
         self.ideal = ideal
         self.maximum = maximum
-        let search = SearchStore(store: store, query: query)
+        let search = SearchStore(store: store, start: start)
         _search = State(initialValue: search)
         _visit = State(initialValue: AddSkillVisit(search: search, onClose: onClose))
         previewState = nil
@@ -87,6 +90,12 @@ struct AddSkillSheet: View {
         VStack(spacing: 0) {
             header
             hairline
+            if let offer = app?.linkOffer(runner: runner), offer.place == .sheet {
+                LinkStrip(offer: offer, onShow: showLink, onDismiss: { app?.links.dismiss() })
+                    .padding(.vertical, Spacing.cardGap)
+                    .padding(.horizontal, Spacing.xl)
+                hairline
+            }
             // The columns stay in the hierarchy under the progress, hidden and inert: when the run ends the list is
             // the one that was there, at the same scroll position.
             ZStack {
@@ -114,6 +123,7 @@ struct AddSkillSheet: View {
             minHeight: Size.addSkillSheet.height, idealHeight: ideal.height, maxHeight: maximum.height
         )
         .background(Color.surfaceWindow)
+        .background(KeyboardRest(isWanted: search.linkedPackage != nil))
         .interactiveDismissDisabled(isRunning)
         .modifier(RefusedRunQuestion(run: visit.run, onConfirm: { visit.confirmRefused($0) }))
         .task { search.begin() }
@@ -130,6 +140,25 @@ struct AddSkillSheet: View {
                     AccessibilityNotification.Announcement(said).post()
                 }
             }
+        }
+        .onChange(of: search.linkedPackage, initial: true) { _, package in
+            guard let package else {
+                app?.links.sheetMovedOn()
+                return
+            }
+            app?.links.sheetShows(package)
+            // After what VoiceOver says about the sheet itself, which would cut it off.
+            Task { @MainActor in
+                AccessibilityNotification.Announcement.link(LinkCopy.opened(package)).post()
+            }
+        }
+        .onChange(of: search.awaitsPreview, initial: true) { _, awaitsPreview in
+            app?.searchAwaitingPreview = awaitsPreview ? search : nil
+        }
+        .onChange(of: search.info) { _, info in
+            guard let package = search.linkedPackage, let info else { return }
+            AccessibilityNotification.Announcement
+                .link(LinkCopy.previewLoaded(package, skills: info.skills.count)).post()
         }
         .onChange(of: search.query) { failedSpec = nil }
         .onChange(of: search.selection) { failedSpec = nil }
@@ -208,8 +237,11 @@ struct AddSkillSheet: View {
                 .foregroundStyle(Color.textPrimary)
             if !isRunning {
                 // Before the first run the field appearing is the sheet opening; later it comes back after a run,
-                // and the keyboard goes where the visit says (`onChange` above).
-                SearchField(query: $search.query, focus: $focus, takesFocusOnAppear: visit.run.phase == .idle)
+                // and the keyboard goes where the visit says (`onChange` above). A link's sheet opens by itself, so
+                // the field leaves the keyboard alone: what the user was typing elsewhere must not be searched.
+                SearchField(
+                    query: $search.query, focus: $focus,
+                    takesFocusOnAppear: visit.run.phase == .idle && search.linkedPackage == nil)
                 summary
             }
         }
@@ -253,6 +285,14 @@ struct AddSkillSheet: View {
                         .font(Font.Token.callout)
                         .foregroundStyle(Color.textSecondary)
                         .lineLimit(2)
+                case .target(let target):
+                    // A long path gives way in its middle; the help has it whole.
+                    Text(target)
+                        .font(Font.Token.callout)
+                        .foregroundStyle(Color.textSecondary)
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                        .help(target)
                 case .added(let text, let emphasis, let count):
                     added(text, emphasis: emphasis, count: count)
                 }
@@ -260,15 +300,38 @@ struct AddSkillSheet: View {
             Spacer(minLength: Spacing.s)
             Button(visit.closeTitle) { visit.cancelOrClose(runner: runner) }
                 .keyboardShortcut(.cancelAction)
-            Button(addTitle, action: add)
-                .keyboardShortcut(.defaultAction)
-                .buttonStyle(.borderedProminent)
-                .tint(Color.accent)
+            addButton
                 .disabled(!canAdd)
         }
         .padding(.vertical, Spacing.m)
         .padding(.horizontal, Spacing.xl)
         .background(Color.surfaceGrouped)
+    }
+
+    /// The accent-filled default button; bordered with ⌘↩ while a link chose the package (`isAddDefault`), since the
+    /// fill promises Return.
+    @ViewBuilder private var addButton: some View {
+        let button = Button(addTitle, action: add)
+        if visit.isAddDefault {
+            button
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent)
+                .tint(Color.accent)
+        } else {
+            button
+                .buttonStyle(.bordered)
+                .help(canAdd ? LinkCopy.addHelp : "")
+                .background {
+                    // The key on a button of its own: the system fills a bordered button whose key is Return, with ⌘
+                    // or without, as the default one.
+                    button
+                        .keyboardShortcut(.return, modifiers: .command)
+                        .buttonStyle(.plain)
+                        .opacity(0)
+                        .focusable(false)
+                        .accessibilityHidden(true)
+                }
+        }
     }
 
     /// What the last add said, worded and styled as its toast (names semibold, up to two lines), then the count,
@@ -301,6 +364,13 @@ struct AddSkillSheet: View {
     }
 
     // MARK: - Actions
+
+    /// Show on a link that arrived while the sheet is open: its package replaces the field, and its preview loads.
+    /// Not once the sheet is closing, still drawn: the link goes on waiting in the list.
+    private func showLink() {
+        guard let app, case .addSkill = app.presentation?.sheet, let package = app.links.take() else { return }
+        search.show(linkedPackage: package)
+    }
 
     /// Runs `add` through the runner (`AddSkillVisit.add(runner:)`); on exit 0 the sheet stays open.
     private func add() {

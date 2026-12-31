@@ -16,13 +16,13 @@ change fails until both are updated.
 | Id | Screen |
 |---|---|
 | S1 | Scope Overview: health strip and cards (Health, Updates, Security, Sources, Policy, Agents) |
-| S2 | Skills list: rows with status dot, filter chips, search, sort; empty, no matches, refreshing (not a live refresh: quiet, no fade, no Checking line), offline |
+| S2 | Skills list: rows with status dot, filter chips, search, sort; empty, no matches, refreshing (not a live refresh: quiet, no fade, no Checking line), offline; over them the strip of a link that waits or is not valid |
 | S3 | Skill detail: header with state and actions (Sync when not installed, Repair for a broken link), tabs; project, dependency, untracked, adoptable, abandoned |
 | S4 | Contents tab: SKILL.md front matter as a table and the body as read-only Markdown |
 | S5 | Security tab: audit findings grouped by rule, reach as chip groups, changed-on-disk actions |
 | S6 | Versions tab: installed, within range, latest, cooldown, tag moved |
 | S7 | Review Update sheet: per-file diff before `update`; Update All |
-| S8 | Add Skill sheet: search, source filter, consent for skills.sh, preview of the provided skills, progress, failures; stays open after an add, with what was added in the footer |
+| S8 | Add Skill sheet: search, source filter, consent for skills.sh, preview of the provided skills, progress, failures; stays open after an add, with what was added in the footer; opened from a link: a notice, Load Preview, no default button for either step (G23) |
 | S9 | Adopt sheet: single (known or unknown source) and batch |
 | S10 | Remove alert: single and multi |
 | S11 | Running: progress in the list header or the sheet, toast, failure banner, integrity failure. Exit 0 closes the Review Update and Adopt sheets with the toast; the Add Skill sheet stays open and toasts when it closes |
@@ -261,6 +261,17 @@ Code comments cite these by number.
   after the selection or when a search or filter that hid it is cleared. The detail's strips are
   neutral; the adoptable one promises
   updates, and security checks only when `audit` answered without the skill.
+- **G23** Links that ask for a package (spec D80; no board draws them, all their words are in
+  `LinkCopy` and `AddSkillCopy.footerTarget`). The strip over the skills list is a `MessageStrip` with
+  its buttons under the text, as the failure banner has them (Dismiss, Show Preview), since the 300 pt
+  column has no room beside it; in the Add Skill sheet they are on the text's line (Dismiss, Show). A
+  link that waits is in the info tone, one that is not valid in the warning tone with Dismiss alone.
+  In a sheet that shows a link's package, Add is a bordered button, not the accent-filled default,
+  because the fill promises Return. The system also draws a bordered button whose key is ⌘↩ as the
+  default one, so the key is on an undrawn button behind it, outside the Tab order and hidden from
+  VoiceOver; Add's tooltip names the key while Add is enabled. A package name from a link is never
+  cut in the strips, the notice or the preview pane: it wraps. The footer cuts a long path in the
+  middle, and its tooltip has it whole.
 
 ## Open questions
 
@@ -530,7 +541,9 @@ them by number; the numbers have gaps.
   says what the last add added, worded and styled as its toast (a batch's words: `Added 3 results`),
   and from the second add on the count (`· 3 skills added`) once every add that named no skill is
   settled (G19), which is never truncated; VoiceOver reads them as one element and hears them
-  after each add. Cancel reads Done, except while a run is in flight, when it reads Cancel and stops
+  after each add. A package a link put in the field, also after an add in the same visit, has the
+  scope it would go to there instead, by name and path, until it is added. Cancel reads
+  Done, except while a run is in flight, when it reads Cancel and stops
   that run only. No toast shows over the open sheet. When it closes (Done, Esc, or its scope going
   away): one add leaves its own toast, several leave one summary (`Added 3 skills to api`, each
   skill counted once; `Added skills to api` while the count is not known), and the skills list
@@ -539,6 +552,71 @@ them by number; the numbers have gaps.
   what was added before it stays counted. A skill that skills.toml renames is known to `status` only
   by its new name: its result does not read Installed, and an add that leaves the scope without the
   skill it named is neither worded, counted nor selected as that skill.
+- A link (`skillcask://add?package=<vendor>/<name>`, spec D80) reaches the app through
+  `application(_:open:)`, never as an argument. `LinkReceiver` reads the last URL of the bundle's own
+  scheme; files opened with the app are ignored. No scene takes URLs itself
+  (`handlesExternalEvents(matching: [])`), since SwiftUI would open another window for each. A URL
+  that comes before the first window is held, the newest only, until that window attaches the stores.
+- There is one main window for a link: the open one comes forward, a hidden app is shown again, a
+  window in the Dock is restored, and a new window opens only when there is none. At launch, before
+  a window has attached, and in a hidden app the receiver first waits up to a second for a window
+  that is about to appear. On macOS 27 a launch by a link was observed to open the window by itself;
+  the receiver's own way stays for a system that does not. While a file panel is up nothing is raised
+  over it: the window comes forward once the panel closes.
+- What becomes of a link is decided by `LinkInbox`, which is pure, from what keeps Add Skill from
+  opening (`AppStore.addSkillBlock`, the same check as the toolbar's button and ⌘N). It opens the
+  sheet by itself when nothing does, or as soon as the app has started and read the selected scope,
+  within 10 s of its arrival; the strip says meanwhile what it waits for. A link that met anything
+  else (a command, a sheet, an alert, a file panel, the onboarding, a scope that is not set up, not
+  found or not readable) or ran out of time waits for a click, for good: it never opens a sheet
+  later, also when the way is free again. A file panel counts at the link's arrival and again when Add
+  Skill would open by itself: one that is up at that moment makes the link wait too, and the strip says
+  that a file panel was open once nothing else keeps Add Skill from opening. One opened after the
+  arrival and closed before then changes nothing. Show Preview opens nothing under a panel either, and
+  the link stays as it was; its menu item stays enabled, since nothing tells the app when the panel
+  closes. A panel is AppKit's modal window, so the stores ask `LinkReceiver` for it.
+- One link is held, in memory. A newer one replaces it, valid or not; the same one again is judged
+  anew, so it opens in an app that has become idle; one for the package the open sheet shows asks for
+  nothing. A link that is not valid shows until Dismiss, a newer link, or the next Add Skill sheet.
+- A waiting link's strip is above the list, or above the empty column of a scope without one, with
+  the reason; Show Preview is enabled once Add Skill can open. The strip lies behind a sheet, so Review
+  Update, Update All, Adopt, Find Projects, the app-update sheet and the onboarding say in one line at
+  their top that the link waits. The system's alerts say nothing; the strip is there when they close.
+  While Add Skill is open the strip is in that sheet instead: Show replaces the field and loads the
+  preview, and is disabled while the sheet's own add runs.
+- Skill › Show Link Preview (⇧⌘N) is the strip's Show Preview, or the open sheet's Load Preview, and
+  enabled when that button is. While a link waits in the open sheet the item is disabled, and the key
+  is that of the strip's Show. Skill › Dismiss Link is the strip's Dismiss, in the sheet too. The
+  strip needs them: with macOS's Keyboard navigation off, Tab does not reach its buttons.
+- An Add Skill sheet opened by a link has the package in the field and has looked nothing up. Its
+  notice stands where a typed source's note does: "Opened from a link. Any web page can offer one.
+  Check that acme/review-tools is the package you want."; after the add only the first sentence
+  stays. The preview pane names the package over Load Preview, and the footer names the scope, a
+  project with its path. Show Preview and Show are clicks in the app, so they load the preview at once.
+- In a sheet whose field names a link's package, Return does nothing. Load Preview takes a click,
+  ⇧⌘N, or Tab to it and Space; while a second link waits in the sheet, ⇧⌘N is its Show instead. Add
+  takes a click or ⌘↩. The package is a link's while the text before the first `@`, trimmed, is a
+  name that a link put into this sheet (`SearchStore.linkedPackage`): a version, a stray space,
+  clearing and typing it again, or a second link in between change nothing.
+  A constraint still being typed (`acme/review-tools@`) runs nothing. The click counts for the
+  package as long as the sheet is open, so a constraint changed after it is looked up as in a typed
+  sheet. Another name, a search or a `github:` source is the user's and behaves as typed.
+- The field of a sheet opened from a link does not take the keyboard, since the user may still be
+  typing elsewhere: it rests on an unseen view (`KeyboardRest`), where letters do nothing. Tab and
+  Shift-Tab lead from there into the sheet's controls, a click into the field. AppKit builds no Tab
+  order for a window that names its first responder, so that view has it built before the keyboard
+  leaves it.
+- VoiceOver hears of a waiting or invalid link once, whichever window shows it: the strip's title and
+  text. These announcements have high priority, because the app comes forward at the same moment. In
+  the sheet it hears "Opened from a link. Check that acme/review-tools is the package you want.", and
+  "Preview of acme/review-tools loaded. 2 skills." after the lookup. The strip's buttons are a group
+  named by its title.
+- Tests cover the link's grammar, what becomes of a link in each state, the words, the receiver over
+  a fake of AppKit's windows, and the sheet with real key events in a hosted window. Only the running
+  app shows that macOS delivers a link and one window answers it, that a link is settled while a real
+  file panel is still up, the Tab order with Keyboard navigation on, and what VoiceOver says: a test
+  process is not active and has no key window. Try it with a build that has a scheme of its own
+  ([README.md](README.md#build-the-app)).
 - Add Skill's source filter is client-side over one `search` document: All, then one chip per
   allowed repository, skills.sh when searched and any other source the results name, each with its
   count. Single select; clicking the active chip goes back to All. The filter persists across
@@ -588,6 +666,10 @@ them by number; the numbers have gaps.
 
 - Package content is data only. The app never runs anything from a package; it reveals package
   folders in Finder but never opens them, and opens a SKILL.md only in the plain-text editor.
+- A link is untrusted: any web page can offer one. One exact form is read (`AddLink`), and nothing of
+  any other is shown. A link fills a field and brings the window forward; the package is looked up
+  only after a click in the app and added only by Add (spec D80). It cannot choose the scope, a
+  version or a source.
 - The app reads a SKILL.md itself only at the path `audit` reports, at most 256 KiB, with control
   and invisible characters escaped.
 - Every child gets stdin closed, except `auth set`, whose token goes to the CLI on stdin and never

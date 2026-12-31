@@ -16,6 +16,55 @@ public enum ToolbarRules {
         isLoaded(snapshot) && !isBusy
     }
 
+    /// Why the toolbar's Add Skill…, ⌘N and a link cannot open the sheet now (`AppStore.addSkillBlock(runner:)`).
+    enum AddSkillBlock: Hashable, CaseIterable {
+        /// The Add Skill sheet is open.
+        case addSkillOpen
+        /// The onboarding sheet is up: the CLI is missing or too old.
+        case onboarding
+        /// Another sheet, an alert or the app-update sheet is up.
+        case presenting
+        /// No scope is shown: the CLI is being located, or none is selected yet.
+        case noScope
+        /// The project's folder is not on disk.
+        case folderMissing
+        /// The scope has no skills.toml yet.
+        case notSetUp
+        /// A command, or the read in front of one, is in flight in any scope.
+        case busy
+        /// The scope's first read is in flight.
+        case loading
+        /// The scope's first read failed.
+        case notLoaded
+
+        /// The app is only starting up or reading the scope: it ends by itself, within moments.
+        var isStartingUp: Bool {
+            switch self {
+            case .noScope, .loading: true
+            case .addSkillOpen, .onboarding, .presenting, .folderMissing, .notSetUp, .busy, .notLoaded: false
+            }
+        }
+    }
+
+    /// The scope part of `AppStore.addSkillBlock(runner:)`: the first thing about the selected scope, or a run in
+    /// flight, that keeps Add Skill… from opening.
+    static func addSkillBlock(
+        _ snapshot: ScopeSnapshot?, presentation: Presentation, isSetUp: Bool, hasFolder: Bool, isBusy: Bool
+    ) -> AddSkillBlock? {
+        guard Self.isSetUp(isSetUp, snapshot: snapshot, presentation: presentation) else {
+            return hasFolder ? .notSetUp : .folderMissing
+        }
+        if isBusy { return .busy }
+        if isLoaded(snapshot) { return nil }
+        return presentation == .loading ? .loading : .notLoaded
+    }
+
+    /// Whether a scope counts as set up: the manifest check behind `AppStore.isSetUp(_:)` says so (`isListed`), and
+    /// the scope's first read did not find skills.toml missing, which that check does not cover for My Skills.
+    static func isSetUp(_ isListed: Bool, snapshot: ScopeSnapshot?, presentation: Presentation) -> Bool {
+        isListed && (isLoaded(snapshot) || presentation != .noManifest)
+    }
+
     /// The lock and the files disagree: a row is not installed, changed on disk or needs sync.
     public static func canSync(_ snapshot: ScopeSnapshot?) -> Bool {
         (snapshot?.entries ?? [])

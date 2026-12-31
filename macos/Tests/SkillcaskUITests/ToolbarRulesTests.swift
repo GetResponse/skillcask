@@ -42,6 +42,26 @@ import Testing
         #expect(Self.block(Self.website(changelog: "a new state")) == .notFixable)
     }
 
+    /// Sync, Add Skill… and the Overview read one rule about what counts as set up.
+    @Test func aScopeWithoutSkillsTomlBlocksAddSkillAndSyncAlike() {
+        func addSkill(
+            _ snapshot: ScopeSnapshot?, _ presentation: Presentation = .loading, isSetUp: Bool = true,
+            hasFolder: Bool = true, isBusy: Bool = false
+        ) -> ToolbarRules.AddSkillBlock? {
+            ToolbarRules.addSkillBlock(
+                snapshot, presentation: presentation, isSetUp: isSetUp, hasFolder: hasFolder, isBusy: isBusy)
+        }
+        #expect(addSkill(DesignFixtures.api) == nil)
+        #expect(addSkill(DesignFixtures.api, isBusy: true) == .busy)
+        #expect(addSkill(nil) == .loading && addSkill(nil, isBusy: true) == .busy)
+        #expect(addSkill(nil, .error(.noDocument)) == .notLoaded)
+        #expect(addSkill(nil, isSetUp: false) == .notSetUp)
+        #expect(addSkill(nil, isSetUp: false, hasFolder: false, isBusy: true) == .folderMissing)
+        #expect(addSkill(nil, .noManifest, isBusy: true) == .notSetUp, "My Skills before its first Set Up")
+        #expect(ToolbarRules.isSetUp(true, snapshot: DesignFixtures.api, presentation: .noManifest))
+        #expect(!ToolbarRules.isSetUp(false, snapshot: DesignFixtures.api, presentation: .loading))
+    }
+
     @Test func eachReasonHasItsOwnTooltip() {
         let expected: [ToolbarRules.SyncBlock: String] = [
             .noScope: "Nothing to sync: no skills are open.",

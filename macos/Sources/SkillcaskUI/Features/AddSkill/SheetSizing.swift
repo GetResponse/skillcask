@@ -60,7 +60,7 @@ enum SheetSizing {
 /// layout of a presentation (`Opening`); nothing here reads or writes the main window's layout. The size is
 /// written only when the user ends a live resize of the sheet, so a sheet nobody resized keeps following the window.
 struct AddSkillSheetHost: View {
-    let query: String?
+    let start: AppStore.AddSkillStart
     let store: ScopeStore
     /// The window presenting the sheet (`MainWindow`'s own); nil falls back to `Opening.fallbackWindow()`.
     let presenter: WindowRef?
@@ -75,7 +75,7 @@ struct AddSkillSheetHost: View {
             Opening.read(from: presenter?.window ?? Opening.fallbackWindow(), saved: settings.addSkillSheetSize)
         }
         AddSkillSheet(
-            query: query, store: store, ideal: opening.ideal, maximum: opening.maximum, onClose: onClose
+            start: start, store: store, ideal: opening.ideal, maximum: opening.maximum, onClose: onClose
         )
         .background(
             WindowObserver(onLiveResizeEnd: { sheet in

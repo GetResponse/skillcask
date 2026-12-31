@@ -26,11 +26,6 @@ struct ScopeToolbar: ToolbarContent {
         store.map { app.hasFolder($0.scope) } ?? false
     }
 
-    /// Add Skill…: `ToolbarRules.canAddSkill`, the rule ⌘N and the empty list share.
-    private var canAddSkill: Bool {
-        isSetUp && ToolbarRules.canAddSkill(snapshot, isBusy: runner.isRunning)
-    }
-
     /// The scope is set up, has data and no run is in flight.
     private var isIdle: Bool {
         isSetUp && ToolbarRules.isLoaded(snapshot) && !runner.isRunning
@@ -52,13 +47,13 @@ struct ScopeToolbar: ToolbarContent {
         store.flatMap { app.sync($0, runner: runner) }
     }
 
-    /// Why Sync is disabled; nil enables it. A scope whose first read found no skills.toml counts as not set up:
-    /// My Skills before its first Set Up, which the manifest check behind `isSetUp` does not cover.
+    /// Why Sync is disabled; nil enables it.
     var syncBlock: ToolbarRules.SyncBlock? {
         guard let store else { return .noScope }
-        let foundNoManifest = store.snapshot == nil && store.presentation == .noManifest
         return ToolbarRules.syncBlock(
-            store.snapshot, isSetUp: isSetUp && !foundNoManifest, hasFolder: hasFolder, isBusy: runner.isRunning)
+            store.snapshot,
+            isSetUp: ToolbarRules.isSetUp(isSetUp, snapshot: store.snapshot, presentation: store.presentation),
+            hasFolder: hasFolder, isBusy: runner.isRunning)
     }
 
     /// The Sync button's tooltip: why it is disabled, else what it does.
@@ -80,7 +75,7 @@ struct ScopeToolbar: ToolbarContent {
             }
             .buttonStyle(.borderedProminent)
             .tint(Color.accent)
-            .disabled(!app.isReady || !canAddSkill || app.isPresenting)
+            .disabled(app.addSkillBlock(runner: runner) != nil)
             Button {
                 app.request(.updateAll)
             } label: {

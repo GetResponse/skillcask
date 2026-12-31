@@ -104,6 +104,214 @@ private func deselect(_ results: String) -> String {
         #expect(search.info?.package == "team/sql-review")
     }
 
+    // MARK: - Links
+
+    static let linked = "acme/review-tools"
+    static let linkedInfo = #"{"package":"acme/review-tools","skills":[]}"#
+
+    /// The search of a sheet a link just opened.
+    func linkedSearch() -> SearchStore {
+        SearchStore(store: store(), start: .link(package: Self.linked, loadsPreview: false), debounce: .zero)
+    }
+
+    /// A page chose the package, so nothing runs for it (no `info`, no `search`) before a click in the app.
+    @Test(.timeLimit(.minutes(1))) func aLinkedPackageRunsNothingUntilThePreviewIsAskedFor() async {
+        await client.json(.info(.package(Self.linked)), in: scope, Self.linkedInfo)
+        let search = linkedSearch()
+        search.begin()
+        search.begin()
+        search.retry()
+        search.retryPreview()
+        search.snapshotChanged()
+        await search.searchTask?.value
+        await search.infoTask?.value
+        #expect(await client.commands.isEmpty)
+        #expect(search.query == Self.linked && search.linkedPackage == Self.linked && search.awaitsPreview)
+        #expect(search.preview == .none && search.command == nil, "nothing to add yet")
+        search.loadPreview()
+        search.loadPreview()
+        await search.searchTask?.value
+        await search.infoTask?.value
+        #expect(await client.commands == [.info(.package(Self.linked))])
+        #expect(search.info?.package == Self.linked && !search.awaitsPreview)
+        #expect(search.linkedPackage == Self.linked, "the sheet still shows what the link named")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aLinkShownByAClickLoadsItsPreview() async {
+        await client.json(.info(.package(Self.linked)), in: scope, Self.linkedInfo)
+        let search = SearchStore(store: store(), start: .link(package: Self.linked, loadsPreview: true))
+        search.begin()
+        await search.searchTask?.value
+        await search.infoTask?.value
+        #expect(await client.commands == [.info(.package(Self.linked))])
+        #expect(search.linkedPackage == Self.linked && !search.awaitsPreview)
+    }
+
+    static let searchReview = Invocation.Command.search(query: "review", skillsSh: nil, remember: false)
+    static let noResults = #"{"results":[]}"#
+
+    /// A field that names something else holds what the user typed, which is searched or previewed as ever. The
+    /// link's own package stays the one a web page chose, also when it is typed again.
+    @Test(.timeLimit(.minutes(1))) func typingOverALinkedPackageEndsTheLink() async {
+        await client.json(Self.searchReview, in: scope, Self.noResults)
+        let search = linkedSearch()
+        search.begin()
+        search.query = "review"
+        #expect(search.linkedPackage == nil && !search.awaitsPreview)
+        await search.searchTask?.value
+        #expect(await client.commands == [Self.searchReview])
+        search.query = Self.linked
+        #expect(search.linkedPackage == Self.linked && search.awaitsPreview)
+        await search.searchTask?.value
+        #expect(await client.commands == [Self.searchReview] && search.results == .idle)
+    }
+
+    /// A space or a constraint names the same package, and so does each step of typing one.
+    @Test(
+        .timeLimit(.minutes(1)),
+        arguments: [
+            "acme/review-tools ", "acme/review-tools@", "acme/review-tools@1", "acme/review-tools@1.2.0",
+            "acme/review-tools @", " acme/review-tools @1.2.0",
+        ])
+    func editingAroundALinkedPackageKeepsTheLink(query: String) async {
+        let search = linkedSearch()
+        search.begin()
+        search.query = query
+        await search.searchTask?.value
+        await search.infoTask?.value
+        #expect(search.linkedPackage == Self.linked && search.awaitsPreview)
+        #expect(await client.commands.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theClickLoadsThePreviewOfTheConstraintTyped() async {
+        let pinned = Self.linked + "@1.2.0"
+        await client.json(.info(.package(pinned)), in: scope, Self.linkedInfo)
+        let search = linkedSearch()
+        search.query = Self.linked + "@"
+        search.loadPreview()
+        #expect(search.awaitsPreview, "no source to look up yet")
+        search.query = pinned
+        search.loadPreview()
+        await search.searchTask?.value
+        await search.infoTask?.value
+        #expect(await client.commands == [.info(.package(pinned))])
+        #expect(search.linkedPackage == Self.linked && search.info != nil)
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: ["acme/review", "acme/review-tools2", "github:acme/review-tools"])
+    func anotherPackageOrSourceIsTheUsers(query: String) {
+        let search = linkedSearch()
+        search.query = query
+        #expect(search.linkedPackage == nil && !search.awaitsPreview)
+        search.end()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func showingALinkReplacesTheQueryAndLoadsItsPreview() async {
+        await client.json(Self.searchReview, in: scope, Self.noResults)
+        await client.json(.info(.package(Self.linked)), in: scope, Self.linkedInfo)
+        let search = search()
+        search.query = "review"
+        await search.searchTask?.value
+        search.show(linkedPackage: Self.linked)
+        await search.searchTask?.value
+        await search.infoTask?.value
+        #expect(search.query == Self.linked && search.linkedPackage == Self.linked && !search.awaitsPreview)
+        #expect(await client.commands == [Self.searchReview, .info(.package(Self.linked))])
+        #expect(search.info?.package == Self.linked && search.results == .idle)
+    }
+
+    /// Show on another link does not make the first one's package the user's.
+    @Test(.timeLimit(.minutes(1))) func everyPackageALinkPutInTheSheetStaysALinks() async {
+        let second = "acme/pdf-tools"
+        await client.json(.info(.package(second)), in: scope, #"{"package":"acme/pdf-tools","skills":[]}"#)
+        let search = linkedSearch()
+        search.begin()
+        search.show(linkedPackage: second)
+        await search.searchTask?.value
+        await search.infoTask?.value
+        search.query = Self.linked
+        await search.searchTask?.value
+        #expect(search.linkedPackage == Self.linked && search.awaitsPreview)
+        #expect(await client.commands == [.info(.package(second))])
+        search.query = second
+        #expect(search.linkedPackage == second && !search.awaitsPreview, "its click was made")
+        search.end()
+    }
+
+    /// Show on a link for the package already typed there, whose preview failed: the click reads it again.
+    @Test(.timeLimit(.minutes(1))) func showingALinkReadsAFailedPreviewAgain() async {
+        await client.script(.info(.package(Self.linked)), in: scope, .error(.noDocument))
+        await client.json(.info(.package(Self.linked)), in: scope, Self.linkedInfo)
+        let search = search()
+        search.query = Self.linked
+        await search.searchTask?.value
+        await search.infoTask?.value
+        guard case .failed = search.preview else {
+            Issue.record("expected a failed preview, got \(search.preview)")
+            return
+        }
+        search.show(linkedPackage: Self.linked)
+        await search.searchTask?.value
+        await search.infoTask?.value
+        #expect(search.info?.package == Self.linked && search.linkedPackage == Self.linked)
+    }
+
+    /// Another package's `info` is still running when the link is shown, or the field edited: its late answer is
+    /// not the preview.
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+    func aLatePreviewNeverShowsForAnotherPackage(showsLink: Bool) async {
+        let first = "acme/pdf-tools"
+        let gate = Gate()
+        await client.json(
+            .info(.package(first)), in: scope, #"{"package":"acme/pdf-tools","skills":[]}"#, gate: gate)
+        await client.json(.info(.package(Self.linked)), in: scope, Self.linkedInfo)
+        let search = SearchStore(
+            store: store(), start: .link(package: first, loadsPreview: false), debounce: .zero)
+        search.begin()
+        search.loadPreview()
+        await gate.arrived()
+        let late = search.infoTask
+        if showsLink {
+            search.show(linkedPackage: Self.linked)
+        } else {
+            search.query = Self.linked
+        }
+        await search.searchTask?.value
+        await gate.open()
+        await late?.value
+        await search.infoTask?.value
+        #expect(search.selection == Self.linked && search.info?.package == Self.linked)
+        #expect(search.infos[first] == nil)
+    }
+
+    /// The registries do not have the package, or the scope's policy refuses it: said as for a typed one.
+    @Test(
+        .timeLimit(.minutes(1)),
+        arguments: [
+            "package acme/review-tools not found in repositories packagist",
+            "acme/review-tools is not from an allowed source (policy.allow-sources)",
+        ])
+    func aLinkedPackageThatFailsReadsAsATypedOne(message: String) async throws {
+        var shown: [UserMessage] = []
+        for start in [
+            AppStore.AddSkillStart.query(Self.linked), .link(package: Self.linked, loadsPreview: true),
+        ] {
+            await client.script(
+                .info(.package(Self.linked)), in: scope,
+                .error(.failed(code: .problem, message: message, hint: nil, stderr: message)))
+            let search = SearchStore(store: store(), start: start, debounce: .zero)
+            search.begin()
+            await search.searchTask?.value
+            await search.infoTask?.value
+            guard case .failed(let failure) = search.preview else {
+                Issue.record("expected a failed preview, got \(search.preview)")
+                return
+            }
+            shown.append(failure)
+        }
+        #expect(shown.count == 2 && shown.first == shown.last)
+    }
+
     @Test(.timeLimit(.minutes(1))) func resultsSortByInstallsAndKeepTheCLIOrderAfterThem() async {
         await client.json(Self.searchJira, in: scope, Self.searchJSON)
         let search = search()

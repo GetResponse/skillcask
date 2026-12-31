@@ -48,6 +48,14 @@ The version is the one in `Cargo.toml`. `SKILLCASK_CLI=<path>` bundles a prebuil
 installed (`rustup target add aarch64-apple-darwin x86_64-apple-darwin`) unless `SKILLCASK_CLI` is
 set.
 
+The app registers the `skillcask` URL scheme. macOS may give a link to any copy that registers it, so
+a build for trying links out should have a scheme, a bundle identifier and a name of its own:
+
+```sh
+SKILLCASK_APP_NAME="Skillcask Dev" SKILLCASK_BUNDLE_ID=com.example.skillcask-dev \
+  SKILLCASK_URL_SCHEME=skillcask-dev macos/bundle.sh   # macos/.build/Skillcask Dev.app
+```
+
 ## Build the installer package
 
 ```sh
@@ -73,9 +81,10 @@ name and the two install paths stay as they are: receipts and deployment recipes
 
 `check-pkg.sh <pkg>` reads a package without installing it: payload, install locations,
 identifiers and versions, no scripts, no relocatable bundle, ownership and modes, and, on the
-extracted payload, extended attributes and signatures. With `--install` it also installs the
-package with `sudo installer` and checks the result (`CHECK_PKG_ABSENT=<path>` adds a path that
-must be gone afterwards); that is for a throwaway runner (the `macos-pkg` job in
+extracted payload, the app's URL scheme (`skillcask` alone), extended attributes and signatures.
+With `--install` it also installs the package with `sudo installer` and checks the result
+(`CHECK_PKG_ABSENT=<path>` adds a path that must be gone afterwards); that is for a throwaway runner
+(the `macos-pkg` job in
 `.github/workflows/macos-pkg.yml`, which runs on pull requests that touch `macos/`, a workflow or
 `Cargo.toml`, and on every push to `master`, or the release job), never for a personal Mac.
 

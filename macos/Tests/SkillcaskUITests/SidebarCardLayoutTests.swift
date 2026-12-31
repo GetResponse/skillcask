@@ -131,13 +131,13 @@ import Testing
     /// default), shown and settled, for `body`; then the window closes and the activation policy is restored.
     static func withMainWindow(
         updates: AppUpdateStore, stores: Boot.Stores = Boot.fixtures(), size: CGSize = reporterSize,
-        _ body: (NSWindow) throws -> Void
+        links: LinkReceiver? = nil, _ body: (NSWindow) throws -> Void
     ) throws {
         _ = NSApplication.shared
         let policy = NSApp.activationPolicy()
         NSApp.setActivationPolicy(.accessory)
         defer { NSApp.setActivationPolicy(policy) }
-        let root = MainWindow()
+        let root = MainWindow(links: links)
             .skillcaskEnvironment(
                 app: stores.app, runner: stores.runner, settings: stores.settings, client: stores.client,
                 updates: updates)

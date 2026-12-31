@@ -10,6 +10,9 @@ import SwiftUI
 public struct SkillcaskCommands: Commands {
     /// Remove…: ⌘⌫ (Remove board, "⌘⌫ from the list"); a plain ⌫ would fire while typing in a field.
     static let removeShortcut = KeyboardShortcut(.delete, modifiers: .command)
+    /// Show Link Preview, and Load Preview or Show in an open Add Skill sheet: with macOS's Keyboard navigation off,
+    /// Tab does not reach a link's buttons.
+    static let linkShortcut = KeyboardShortcut("n", modifiers: [.command, .shift])
 
     @FocusedValue(\.appStore) private var app
     @FocusedValue(\.scopeStore) private var store
@@ -18,10 +21,15 @@ public struct SkillcaskCommands: Commands {
     @Environment(\.openWindow) private var openWindow
     /// The app-update check (D51): app-wide, not per window, so the app menu item works from any window.
     private let updates: AppUpdateStore?
+    /// Gets this menu bar's way to open a main window, which works while none is open.
+    private let links: LinkReceiver?
 
-    /// - Parameter updates: The app's update store; nil or a disabled one hides Check for Updates….
-    public init(updates: AppUpdateStore? = nil) {
+    /// - Parameters:
+    ///   - updates: The app's update store; nil or a disabled one hides Check for Updates….
+    ///   - links: The app's link receiver, which opens a main window for a link when there is none.
+    public init(updates: AppUpdateStore? = nil, links: LinkReceiver? = nil) {
         self.updates = updates
+        self.links = links
     }
 
     /// The selected row, only in a set-up scope: a folder without skills.toml offers no skill action.
@@ -47,6 +55,7 @@ public struct SkillcaskCommands: Commands {
     }
 
     public var body: some Commands {
+        let _ = links?.openWindows { openWindow(id: MainWindow.sceneID) }
         // U4: under About Skillcask. `Update to X…` opens the sheet on a known update and checks again meanwhile.
         CommandGroup(after: .appInfo) {
             if let updates, updates.isEnabled {
@@ -83,7 +92,16 @@ public struct SkillcaskCommands: Commands {
         CommandMenu(ShellCopy.skillMenu) {
             Button(ShellCopy.addSkill) { app?.request(.addSkill(query: nil)) }
                 .keyboardShortcut("n")
-                .disabled(!ToolbarRules.canAddSkill(snapshot, isBusy: isBusy) || isPresenting)
+                .disabled(!canAddSkill)
+            Button(LinkCopy.menuShow) {
+                if let app, let runner {
+                    app.showLink(runner: runner)
+                }
+            }
+            .keyboardShortcut(Self.linkShortcut)
+            .disabled(!canShowLink)
+            Button(LinkCopy.menuDismiss) { app?.links.dismiss() }
+                .disabled(app?.links.held == nil)
             Button(ShellCopy.update) {
                 if let selected, selected.package != nil {
                     app?.request(.update(for: selected))
@@ -188,6 +206,18 @@ public struct SkillcaskCommands: Commands {
 
     /// The project README, where Skillcask Help and README both go until the app has help of its own.
     static let readme = URL(string: "https://github.com/GetResponse/skillcask#readme") ?? URL(fileURLWithPath: "/")
+
+    /// Add Skill…, as the toolbar's (`AppStore.addSkillBlock(runner:)`); disabled without a focused window.
+    private var canAddSkill: Bool {
+        guard let app, let runner else { return false }
+        return app.addSkillBlock(runner: runner) == nil
+    }
+
+    /// Show Link Preview (`AppStore.canShowLink(runner:)`); disabled without a focused window.
+    private var canShowLink: Bool {
+        guard let app, let runner else { return false }
+        return app.canShowLink(runner: runner)
+    }
 
     private var isBusy: Bool {
         guard store != nil, let runner else { return true }

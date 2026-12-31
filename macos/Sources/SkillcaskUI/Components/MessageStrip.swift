@@ -3,8 +3,10 @@ import SwiftUI
 
 /// A one-line status-tinted message (Components "Progress block, toast, banners", List-States, Overview-States,
 /// Contents, Detail-States): a symbol in the status text colour, an optional bold lead, the sentence, and at most
-/// one trailing control (two for a failed check: Open Settings and Details). The lighter sibling of `FailureBanner`: no
-/// title row, no action row, no dismissal of its own. The text wraps when the column is too narrow for one line.
+/// one trailing control (two for a failed check: Open Settings and Details, and for a link that waits: Dismiss and
+/// Show). The lighter sibling of `FailureBanner`: no title row, no action row, no dismissal of its own;
+/// `controlsBelow` gives it the first two, for a strip with two controls in the list column. The text wraps when the
+/// column is too narrow for one line.
 ///
 /// Three densities, one per board: `.banner` is the Components callout (the adopt banner), `.strip` the
 /// Detail-States and Contents line under a header, `.compact` the List-States offline line in the list header.
@@ -95,6 +97,8 @@ public struct MessageStrip: View {
     private let secondary: Trailing?
     private let trailing: Trailing?
     private let isTrailingEnabled: Bool
+    private let trailingShortcut: KeyboardShortcut?
+    private let controlsBelow: Bool
 
     /// - Parameters:
     ///   - kind: The tint and text colour.
@@ -106,13 +110,16 @@ public struct MessageStrip: View {
     ///   - symbol: An SF Symbol replacing the kind's default (`invisibleSymbol`, `abandonedSymbol`,
     ///     `cooldownSymbol`, `tagMovedSymbol`); nil keeps the default.
     ///   - density: Which board's proportions.
-    ///   - secondary: A control before `trailing`; only the failed-check strip has one.
+    ///   - secondary: A control before `trailing`; only the failed-check strip and a link's have one.
     ///   - trailing: The one control at the trailing end; nil when the board draws none.
     ///   - isTrailingEnabled: Whether `trailing` can be pressed; the text stays readable and selectable.
+    ///   - trailingShortcut: The key that presses `trailing`; the strip does not name it.
+    ///   - controlsBelow: The title on a line of its own and the controls under the text, at its trailing end, as
+    ///     `FailureBanner` stacks them: beside two controls the list column leaves the text no room.
     public init(
         _ kind: Kind, title: String? = nil, text: String, monoFragment: String? = nil, emphasis: String? = nil,
         symbol: String? = nil, density: Density = .banner, secondary: Trailing? = nil, trailing: Trailing? = nil,
-        isTrailingEnabled: Bool = true
+        isTrailingEnabled: Bool = true, trailingShortcut: KeyboardShortcut? = nil, controlsBelow: Bool = false
     ) {
         self.kind = kind
         self.title = title
@@ -124,6 +131,8 @@ public struct MessageStrip: View {
         self.secondary = secondary
         self.trailing = trailing
         self.isTrailingEnabled = isTrailingEnabled
+        self.trailingShortcut = trailingShortcut
+        self.controlsBelow = controlsBelow
     }
 
     /// The kind's default symbol, as the Components board draws it.
@@ -143,24 +152,28 @@ public struct MessageStrip: View {
     }
 
     public var body: some View {
-        HStack(alignment: .center, spacing: gap) {
+        HStack(alignment: controlsBelow ? .top : .center, spacing: gap) {
             Image(systemName: symbol)
                 .resizable()
                 .aspectRatio(contentMode: .fit)
                 .frame(width: iconSize, height: iconSize)
                 .foregroundStyle(statusColor)
                 .accessibilityHidden(true)
-            label
-                .foregroundStyle(Color.textPrimary)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if let secondary {
-                control(secondary)
-            }
-            if trailingTitle != nil, let trailing {
-                control(trailing)
-                    .disabled(!isTrailingEnabled)
+            if controlsBelow {
+                VStack(alignment: .leading, spacing: Spacing.xs) {
+                    if let title, !title.isEmpty {
+                        wrapping(Text(title).font(titleFont))
+                    }
+                    wrapping(styledSentence)
+                    HStack(spacing: Spacing.s) {
+                        Spacer(minLength: 0)
+                        controls
+                    }
+                    .padding(.top, Spacing.xs)
+                }
+            } else {
+                wrapping(label)
+                controls
             }
         }
         .padding(.vertical, verticalPadding)
@@ -173,6 +186,25 @@ public struct MessageStrip: View {
     // MARK: - Subviews
 
     private var statusColor: Color { Color.statusText(kind.severity) }
+
+    private func wrapping(_ text: Text) -> some View {
+        text
+            .foregroundStyle(Color.textPrimary)
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var controls: some View {
+        if let secondary {
+            control(secondary)
+        }
+        if trailingTitle != nil, let trailing {
+            control(trailing)
+                .keyboardShortcut(trailingShortcut)
+                .disabled(!isTrailingEnabled)
+        }
+    }
 
     private var label: Text {
         let sentence = styledSentence

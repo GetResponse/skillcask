@@ -19,6 +19,8 @@ struct ResultPreview: View {
     /// Adds again (Retry on a network failure of Add).
     let onRetryAdd: () -> Void
 
+    /// Holds the link that arrived while the sheet is open; nil in previews and tests that host the sheet alone.
+    @Environment(AppStore.self) private var app: AppStore?
     @State private var showsDetails = false
 
     var body: some View {
@@ -32,14 +34,11 @@ struct ResultPreview: View {
     @ViewBuilder private var single: some View {
         switch search.preview {
         case .none:
-            VStack(spacing: Spacing.m) {
-                failureBlock
-                Text(AddSkillCopy.noSelection)
-                    .font(Font.Token.callout)
-                    .foregroundStyle(Color.textSecondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if let package = search.linkedPackage, search.awaitsPreview {
+                linkedPrompt(package)
+            } else {
+                noSelection
             }
-            .padding(Spacing.l)
         case .loading:
             Spinner(label: AddSkillCopy.loadingPreview)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -80,6 +79,43 @@ struct ResultPreview: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+    }
+
+    private var noSelection: some View {
+        VStack(spacing: Spacing.m) {
+            failureBlock
+            Text(AddSkillCopy.noSelection)
+                .font(Font.Token.callout)
+                .foregroundStyle(Color.textSecondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .padding(Spacing.l)
+    }
+
+    /// A link's package before its preview is asked for: the whole name, and Load Preview. Not the default button,
+    /// nor filled like one: a Return still held from the browser's question must not start the lookup. ⇧⌘N does,
+    /// unless a second link waits in the sheet: its Show has that key then.
+    private func linkedPrompt(_ package: String) -> some View {
+        let hasKey = app?.links.package == nil
+        return VStack(spacing: Spacing.m) {
+            Text(package)
+                .font(Font.Token.mono)
+                .fontWeight(.medium)
+                .foregroundStyle(Color.textPrimary)
+                .textSelection(.enabled)
+            Text(LinkCopy.notLoaded)
+                .font(Font.Token.callout)
+                .foregroundStyle(Color.textSecondary)
+            Button(LinkCopy.loadPreview, action: search.loadPreview)
+                .keyboardShortcut(hasKey ? SkillcaskCommands.linkShortcut : nil)
+                .buttonStyle(.bordered)
+                .help(hasKey ? LinkCopy.loadPreviewHelp : "")
+                .disabled(!search.canLoadPreview)
+        }
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(Spacing.l)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: - Batch
