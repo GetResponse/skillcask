@@ -365,6 +365,17 @@ import Testing
         #expect(!Info.canBeMain(canBecomeMain: false, isVisible: true, isMinimized: false))
     }
 
+    /// With one main window in the Dock and one on screen, the one on screen comes forward and the other stays put.
+    @Test func aVisibleMainWindowIsRaisedBeforeAMinimizedOne() {
+        typealias Info = Workspace.WindowInfo
+        let inDock = Info(isMainScene: true, isKey: false, canBeMain: true, isMinimized: true)
+        let onScreen = Info(isMainScene: true, isKey: false, canBeMain: true)
+        let keySettings = Info(isMainScene: false, isKey: true, canBeMain: true)
+        #expect(Workspace.mainWindowChoice([inDock, keySettings, onScreen]) == .raise(2))
+        #expect(Workspace.mainWindowChoice([onScreen, inDock]) == .raise(0))
+        #expect(Workspace.mainWindowChoice([keySettings, inDock]) == .raise(1))
+    }
+
     /// `Update to X…` re-checks with the sheet open: a newer answer replaces the version it offers.
     @Test func aNewerAnswerUpdatesTheOpenSheet() async {
         await answer(#"{"version":"0.10.2","latest":"0.10.4","newer":true}"#)
